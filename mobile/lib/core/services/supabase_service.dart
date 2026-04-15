@@ -1,5 +1,5 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../../config/constants/app_constants.dart';
+import '../../config/constants/app_constants.dart';
 
 /// Service quản lý kết nối Supabase.
 /// Singleton pattern — khởi tạo 1 lần trong main().
