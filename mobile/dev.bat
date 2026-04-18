@@ -1,0 +1,2 @@
+@echo off
+flutter run --dart-define-from-file=config/env/app_config.dev.json %*

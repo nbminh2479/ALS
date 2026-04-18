@@ -43,3 +43,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Local app config via --dart-define-from-file
+/config/env/*.json
+!/config/env/app_config.example.json
