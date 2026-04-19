@@ -26,6 +26,7 @@ class _ProfilePageWidgetState extends State<ProfilePageWidget> {
   bool _isSigningOut = false;
 
   static const Color _primaryBlue = Color(0xFF392ACA);
+  static const Color _dangerRed = Color(0xFFDF1519);
 
   @override
   void initState() {
@@ -72,36 +73,8 @@ class _ProfilePageWidgetState extends State<ProfilePageWidget> {
                   padding: const EdgeInsets.fromLTRB(8, 8, 12, 10),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.end,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Row(
-                        children: [
-                          Semantics(
-                            button: true,
-                            label: 'Quay lại',
-                            child: IconButton(
-                              onPressed: () {
-                                AppNavigator.goBack(context);
-                              },
-                              icon: const Icon(
-                                Icons.arrow_back_rounded,
-                                color: Colors.white,
-                                size: 30,
-                              ),
-                              tooltip: 'Quay lại',
-                            ),
-                          ),
-                          Text(
-                            'Quay lại',
-                            style: textTheme.titleMedium?.copyWith(
-                              fontFamily: GoogleFonts.interTight().fontFamily,
-                              color: Colors.white,
-                              fontSize: 16,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
                       Align(
                         alignment: Alignment.center,
                         child: Semantics(
@@ -177,6 +150,7 @@ class _ProfilePageWidgetState extends State<ProfilePageWidget> {
                             semanticLabel: 'Đăng xuất',
                             buttonSize: logoutButtonSize,
                             borderRadius: 12,
+                            fillColor: _dangerRed,
                             onPressed: _isSigningOut ? null : _handleSignOut,
                           ),
                         ),
@@ -184,6 +158,27 @@ class _ProfilePageWidgetState extends State<ProfilePageWidget> {
                           const SizedBox(height: 14),
                           const Center(child: CircularProgressIndicator()),
                         ],
+                        SizedBox(height: sectionSpacing * 1.6),
+                        Center(
+                          child: AccessibleActionButton(
+                            icon: Icons.arrow_back_rounded,
+                            semanticLabel: 'Quay lại',
+                            buttonSize: logoutButtonSize,
+                            borderRadius: 12,
+                            onPressed: () {
+                              AppNavigator.goBack(context);
+                            },
+                          ),
+                        ),
+                        SizedBox(height: sectionSpacing * 0.8),
+                        Center(
+                          child: Text(
+                            'Quay lại',
+                            style: textTheme.titleMedium?.copyWith(
+                              fontFamily: GoogleFonts.interTight().fontFamily,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
