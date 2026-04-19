@@ -1,0 +1,47 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+class AppNavigator {
+  const AppNavigator._();
+
+  static Future<T?> goToNextPageNamed<T>(
+    BuildContext context,
+    String routeName, {
+    Object? arguments,
+  }) {
+    return Navigator.of(context).pushNamed<T>(routeName, arguments: arguments);
+  }
+
+  static Future<T?> replaceWithNamed<T>(
+    BuildContext context,
+    String routeName, {
+    Object? arguments,
+  }) {
+    return Navigator.of(
+      context,
+    ).pushReplacementNamed<T, Object?>(routeName, arguments: arguments);
+  }
+
+  static void goBack<T extends Object?>(BuildContext context, [T? result]) {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop<T>(result);
+    }
+  }
+
+  static Future<void> exitApp() async {
+    await SystemNavigator.pop();
+  }
+
+  static Future<T?> resetToNamed<T>(
+    BuildContext context,
+    String routeName, {
+    Object? arguments,
+  }) {
+    return Navigator.of(context).pushNamedAndRemoveUntil<T>(
+      routeName,
+      (route) => false,
+      arguments: arguments,
+    );
+  }
+}

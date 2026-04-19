@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'config/routes/app_routes.dart';
 import 'core/services/supabase_service.dart';
+import 'core/utils/app_navigator.dart';
+import 'presentation/screens/home/home_page.dart';
+import 'presentation/screens/profile/profile_page.dart';
 
 const String _kRunCommand =
     'flutter run --dart-define-from-file=config/env/app_config.dev.json';
@@ -28,6 +34,11 @@ class MainApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasActiveSession = SupabaseService.currentUser != null;
+    final startupHome = startupError != null
+        ? StartupConfigErrorPage(error: startupError.toString())
+        : null;
+
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'ALS Learning',
@@ -35,9 +46,17 @@ class MainApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
         useMaterial3: true,
       ),
-      home: startupError == null
-          ? const LoginDemoPage()
-          : StartupConfigErrorPage(error: startupError.toString()),
+      // Định nghĩa routes dùng để chuyển đổi giữa các màn hình trong ứng dụng
+      routes: {
+        AppRoutes.login: (_) => const LoginPage(),
+        AppRoutes.home: (_) => const HomePageWidget(),
+        AppRoutes.profile: (_) => const ProfilePageWidget(),
+        
+      },
+      home: startupHome,
+      initialRoute: startupHome == null
+          ? (hasActiveSession ? AppRoutes.home : AppRoutes.login)
+          : null,
     );
   }
 }
@@ -50,9 +69,7 @@ class StartupConfigErrorPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Lỗi cấu hình ứng dụng'),
-      ),
+      appBar: AppBar(title: const Text('Lỗi cấu hình ứng dụng')),
       body: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
@@ -73,9 +90,7 @@ class StartupConfigErrorPage extends StatelessWidget {
             const Text('Chi tiết lỗi:'),
             const SizedBox(height: 8),
             Expanded(
-              child: SingleChildScrollView(
-                child: SelectableText(error),
-              ),
+              child: SingleChildScrollView(child: SelectableText(error)),
             ),
           ],
         ),
@@ -84,26 +99,39 @@ class StartupConfigErrorPage extends StatelessWidget {
   }
 }
 
-class LoginDemoPage extends StatefulWidget {
-  const LoginDemoPage({super.key});
+class LoginPage extends StatefulWidget {
+  const LoginPage({super.key});
 
   @override
-  State<LoginDemoPage> createState() => _LoginDemoPageState();
+  State<LoginPage> createState() => _LoginPageState();
 }
 
-class _LoginDemoPageState extends State<LoginDemoPage> {
+class _LoginPageState extends State<LoginPage> {
   bool _loading = false;
   late final Stream<AuthState> _authStream;
+  StreamSubscription<AuthState>? _authSubscription;
+  bool _navigatedToHome = false;
 
   @override
   void initState() {
     super.initState();
     _authStream = SupabaseService.onAuthStateChange;
-    _authStream.listen((authState) {
+    _authSubscription = _authStream.listen((authState) {
       if (mounted) {
         setState(() {}); // Rebuild UI khi auth state thay đổi
       }
+      _navigateToHomeIfSignedIn();
     });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _navigateToHomeIfSignedIn();
+    });
+  }
+
+  @override
+  void dispose() {
+    _authSubscription?.cancel();
+    super.dispose();
   }
 
   @override
@@ -111,9 +139,7 @@ class _LoginDemoPageState extends State<LoginDemoPage> {
     final user = SupabaseService.currentUser;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Login Google cho người khiếm thị'),
-      ),
+      appBar: AppBar(title: const Text('Đăng nhập vào ALS')),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -169,15 +195,6 @@ class _LoginDemoPageState extends State<LoginDemoPage> {
         const SizedBox(height: 8),
         Text(email ?? 'Không có email'),
         const SizedBox(height: 20),
-        Semantics(
-          label: 'Nút đăng xuất',
-          button: true,
-          enabled: !_loading,
-          child: OutlinedButton(
-            onPressed: _loading ? null : _handleSignOut,
-            child: const Text('Đăng xuất'),
-          ),
-        ),
       ],
     );
   }
@@ -186,11 +203,12 @@ class _LoginDemoPageState extends State<LoginDemoPage> {
     setState(() => _loading = true);
     try {
       await SupabaseService.signInWithGoogle();
+      _navigateToHomeIfSignedIn();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Đăng nhập thất bại: $error')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Đăng nhập thất bại: $error')));
     } finally {
       if (mounted) {
         setState(() => _loading = false);
@@ -198,19 +216,13 @@ class _LoginDemoPageState extends State<LoginDemoPage> {
     }
   }
 
-  Future<void> _handleSignOut() async {
-    setState(() => _loading = true);
-    try {
-      await SupabaseService.signOut();
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Đăng xuất thất bại: $error')),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _loading = false);
-      }
-    }
+  void _navigateToHomeIfSignedIn() {
+    if (!mounted || _navigatedToHome) return;
+
+    final user = SupabaseService.currentUser;
+    if (user == null) return;
+
+    _navigatedToHome = true;
+    AppNavigator.replaceWithNamed<void>(context, AppRoutes.home);
   }
 }
