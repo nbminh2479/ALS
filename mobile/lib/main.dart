@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'config/routes/app_routes.dart';
 import 'core/services/supabase_service.dart';
 import 'core/utils/app_navigator.dart';
+import 'presentation/screens/favorite/favorite_items.dart';
 import 'presentation/screens/home/home_page.dart';
 import 'presentation/screens/profile/profile_page.dart';
 
@@ -50,8 +51,8 @@ class MainApp extends StatelessWidget {
       routes: {
         AppRoutes.login: (_) => const LoginPage(),
         AppRoutes.home: (_) => const HomePageWidget(),
+        AppRoutes.favorites: (_) => const FavorieItemsWidget(),
         AppRoutes.profile: (_) => const ProfilePageWidget(),
-        
       },
       home: startupHome,
       initialRoute: startupHome == null

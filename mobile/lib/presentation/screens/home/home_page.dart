@@ -3,11 +3,8 @@ import 'package:flutter/semantics.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/utils/app_navigator.dart';
-import '../../widgets/accessible_action_button.dart';
 import '../favorite/favorite_tab.dart';
-import '../history/history_tab.dart';
-import '../playlist/playlist_tab.dart';
-import 'home_tab.dart';
+import '../../widgets/accessible_action_button.dart';
 
 import 'home_page_model.dart';
 export 'home_page_model.dart';
@@ -30,7 +27,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
   int _currentTabIndex = 0;
 
   static const List<String> _tabLabels = <String>[
-    'Màn hình chính',
+    'Trang chủ',
     'Yêu thích',
     'Kênh nội dung',
     'Lịch sử',
@@ -47,7 +44,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
     _model = HomePageModel()..initState(context);
     _tabController = TabController(length: 4, vsync: this);
     _tabController.addListener(_handleTabChanged);
-    _tabController.animation?.addListener(_handleTabAnimation);
 
     _model.searchFieldTextController ??= TextEditingController();
     _model.searchFieldFocusNode ??= FocusNode();
@@ -55,7 +51,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
   @override
   void dispose() {
-    _tabController.animation?.removeListener(_handleTabAnimation);
     _tabController.removeListener(_handleTabChanged);
     _tabController.dispose();
     _model.dispose();
@@ -76,33 +71,13 @@ class _HomePageWidgetState extends State<HomePageWidget>
     _announceCurrentTab();
   }
 
-  /// Monitors the tab animation value to catch swipe-based tab changes.
-  /// When the animation settles near an integer value (within 0.01),
-  /// it triggers the announcement — more reliable than the standard
-  /// TabController listener for two-finger swipe gestures in TalkBack.
-  void _handleTabAnimation() {
-    if (!mounted) return;
-    final animValue = _tabController.animation!.value;
-    final newIndex = animValue.round();
-    if (newIndex != _currentTabIndex && (animValue - newIndex).abs() < 0.01) {
-      if (_lastAnnouncedTabIndex == newIndex) return;
-      _lastAnnouncedTabIndex = newIndex;
-      setState(() {
-        _currentTabIndex = newIndex;
-      });
-      _announceCurrentTab();
-    }
-  }
-
   void _announceCurrentTab() {
     if (!mounted) return;
     final textDirection = Directionality.maybeOf(context) ?? TextDirection.ltr;
-    // Use Future.delayed instead of addPostFrameCallback to avoid
-    // timing conflict with TalkBack's own scroll feedback processing.
-    Future.delayed(const Duration(milliseconds: 500), () {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       SemanticsService.announce(
-        'Đang ở trang ${_tabLabels[_currentTabIndex]}',
+        'Đang ở tab ${_tabLabels[_currentTabIndex]}',
         textDirection,
       );
     });
@@ -130,10 +105,10 @@ class _HomePageWidgetState extends State<HomePageWidget>
             title: Semantics(
               header: true,
               namesRoute: true,
-              label: '',
+              label: 'Trang chủ',
               child: ExcludeSemantics(
                 child: Text(
-                  '',
+                  'Trang chủ',
                   style: textTheme.headlineMedium?.copyWith(
                     fontFamily: GoogleFonts.roboto().fontFamily,
                     color: Colors.white,
@@ -199,7 +174,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
                             tabs: const [
                               Tab(
                                 icon: Icon(Icons.home_outlined),
-                                text: 'Màn hình chính',
+                                text: 'Trang chủ',
                               ),
                               Tab(
                                 icon: Icon(Icons.favorite_border_outlined),
@@ -221,21 +196,28 @@ class _HomePageWidgetState extends State<HomePageWidget>
                           child: TabBarView(
                             controller: _tabController,
                             children: [
-                              HomeTab(
-                                searchFieldController:
-                                    _model.searchFieldTextController,
-                                searchFieldFocusNode:
-                                    _model.searchFieldFocusNode,
-                                searchFieldValidator:
-                                    _model.searchFieldTextControllerValidator,
+                              _buildHomeTab(
+                                textTheme: textTheme,
+                                colorScheme: colorScheme,
                                 searchBarHeight: searchBarHeight,
                                 searchFieldWidth: searchFieldWidth,
                                 actionButtonSize: actionButtonSize,
                                 sectionSpacing: sectionSpacing,
                               ),
                               const FavoriteTab(),
-                              const PlaylistTab(),
-                              const HistoryTab(),
+                              
+                              _buildPlaceholderTab(
+                                title: 'Trang kênh nội dung',
+                                description:
+                                    'Danh sách kênh sẽ hiển thị tại đây.',
+                                textTheme: textTheme,
+                              ),
+                              _buildPlaceholderTab(
+                                title: 'Trang lịch sử',
+                                description:
+                                    'Lịch sử nghe của bạn sẽ hiển thị tại đây.',
+                                textTheme: textTheme,
+                              ),
                             ],
                           ),
                         ),
@@ -246,37 +228,42 @@ class _HomePageWidgetState extends State<HomePageWidget>
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              AccessibleActionButton(
-                                icon: Icons.person,
-                                onPressed: () {
-                                  AppNavigator.goToNextPageNamed(
-                                    context,
-                                    AppRoutes.profile,
-                                  );
-                                },
-                                buttonSize: actionButtonSize,
-                                semanticLabel: 'Tài khoản',
-                                borderRadius: 8,
+                              Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: AccessibleActionButton(
+                                  icon: Icons.person,
+                                  onPressed: () {
+                                    AppNavigator.goToNextPageNamed(
+                                      context,
+                                      AppRoutes.profile,
+                                    );
+                                  },
+                                  buttonSize: actionButtonSize,
+                                  semanticLabel: 'Tài khoản',
+                                  borderRadius: 8,
+                                ),
                               ),
-                              AccessibleActionButton(
-                                icon: Icons.exit_to_app,
-                                onPressed: () {
-                                  AppNavigator.exitApp();
-                                },
-                                buttonSize: actionButtonSize,
-                                semanticLabel: 'Thoát',
-                                borderRadius: 8,
-                                fillColor: _dangerRed,
+                              Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: AccessibleActionButton(
+                                  icon: Icons.exit_to_app,
+                                  onPressed: () {
+                                    AppNavigator.exitApp();
+                                  },
+                                  buttonSize: actionButtonSize,
+                                  semanticLabel: 'Thoát',
+                                  borderRadius: 8,
+                                  fillColor: _dangerRed,
+                                ),
                               ),
                             ],
                           ),
                         ),
                         Semantics(
-                          key: ValueKey('tab_live_region_$_currentTabIndex'),
                           container: true,
                           liveRegion: true,
-                          label: 'Đang ở trang ${_tabLabels[_currentTabIndex]}',
-                          child: const SizedBox(width: 1, height: 1),
+                          label: 'Đang ở tab ${_tabLabels[_currentTabIndex]}',
+                          child: const SizedBox.shrink(),
                         ),
                         SizedBox(height: sectionSpacing),
                       ],
@@ -290,5 +277,186 @@ class _HomePageWidgetState extends State<HomePageWidget>
       ),
     );
   }
+  Widget _buildHomeTab({
+    required TextTheme textTheme,
+    required ColorScheme colorScheme,
+    required double searchBarHeight,
+    required double searchFieldWidth,
+    required double actionButtonSize,
+    required double sectionSpacing,
+  }) {
+    const items = <Map<String, String>>[
+      {'title': 'Bài học số 1', 'subtitle': 'Giới thiệu cơ bản'},
+      
+    ];
 
+    return Column(
+      children: [
+        Container(
+          height: searchBarHeight,
+          color: colorScheme.surface,
+          child: Stack(
+            children: [
+              Align(
+                alignment: const AlignmentDirectional(-0.5, 0),
+                child: Semantics(
+                  textField: true,
+                  label: 'Ô tìm kiếm',
+                  hint: 'Nhập nội dung cần tìm',
+                  child: SizedBox(
+                    width: searchFieldWidth,
+                    child: TextFormField(
+                      controller: _model.searchFieldTextController,
+                      focusNode: _model.searchFieldFocusNode,
+                      autofocus: false,
+                      obscureText: false,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: 'Nhập nội dung cần tìm',
+                        hintStyle: textTheme.labelMedium?.copyWith(
+                          fontFamily: GoogleFonts.inter().fontFamily,
+                          fontSize: 18,
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderSide: const BorderSide(
+                            color: _primaryBlue,
+                            width: 1,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderSide: const BorderSide(
+                            color: Colors.transparent,
+                            width: 1,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        errorBorder: OutlineInputBorder(
+                          borderSide: BorderSide(
+                            color: colorScheme.error,
+                            width: 1,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        focusedErrorBorder: OutlineInputBorder(
+                          borderSide: BorderSide(
+                            color: colorScheme.error,
+                            width: 1,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        filled: true,
+                        fillColor: colorScheme.surface,
+                      ),
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontFamily: GoogleFonts.roboto().fontFamily,
+                      ),
+                      textAlign: TextAlign.start,
+                      cursorColor: colorScheme.onSurface,
+                      enableInteractiveSelection: true,
+                      validator: (value) => _model
+                          .searchFieldTextControllerValidator
+                          ?.call(context, value),
+                    ),
+                  ),
+                ),
+              ),
+              Align(
+                alignment: const AlignmentDirectional(0.92, 0),
+                child: AccessibleActionButton(
+                  icon: Icons.mic,
+                  onPressed: () {},
+                  buttonSize: actionButtonSize,
+                  semanticLabel: 'Tìm kiếm bằng giọng nói',
+                  borderRadius: 8,
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: sectionSpacing),
+        Expanded(
+          child: Container(
+            color: colorScheme.surfaceContainerHighest,
+            child: ListView.separated(
+              padding: const EdgeInsets.all(10),
+              itemCount: items.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
+                final item = items[index];
+                return Material(
+                  color: Colors.transparent,
+                  child: Semantics(
+                    container: true,
+                    readOnly: true,
+                    label: '${item['title']}. ${item['subtitle']}',
+                    child: ListTile(
+                      title: Text(item['title']!, style: textTheme.titleLarge),
+                      subtitle: Text(
+                        item['subtitle']!,
+                        style: textTheme.labelMedium,
+                      ),
+                      trailing: ExcludeSemantics(
+                        child: Icon(
+                          Icons.arrow_forward_ios_rounded,
+                          color: colorScheme.onSurface.withValues(alpha: 0.7),
+                          size: 24,
+                        ),
+                      ),
+                      tileColor: colorScheme.surface,
+                      contentPadding: const EdgeInsetsDirectional.fromSTEB(
+                        12,
+                        0,
+                        12,
+                        0,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPlaceholderTab({
+    required String title,
+    required String description,
+    required TextTheme textTheme,
+  }) {
+    return Semantics(
+      container: true,
+      label: title,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: textTheme.headlineSmall?.copyWith(
+                  fontFamily: GoogleFonts.roboto().fontFamily,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                description,
+                textAlign: TextAlign.center,
+                style: textTheme.bodyMedium?.copyWith(
+                  fontFamily: GoogleFonts.inter().fontFamily,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
