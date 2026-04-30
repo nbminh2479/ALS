@@ -41,7 +41,7 @@ export default function AuthLayout({
             <BookOpen className="w-8 h-8 text-white" />
           </div>
           <h1 className="text-2xl font-bold text-white tracking-tight">
-            ALS Admin
+            ALS
           </h1>
           <p className="text-sm text-indigo-200 mt-1">
             Hệ thống học tập hỗ trợ người khiếm thị

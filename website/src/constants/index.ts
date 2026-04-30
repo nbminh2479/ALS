@@ -1,4 +1,4 @@
-export const APP_NAME = "ALS Admin";
+export const APP_NAME = "ALS";
 export const DEFAULT_PAGE_SIZE = 20;
 
 export const USER_ROLES = {

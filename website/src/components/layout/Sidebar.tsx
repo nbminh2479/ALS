@@ -63,7 +63,7 @@ export default function Sidebar({ role, username }: SidebarProps) {
               )}
               <div className="space-y-1">
                 {group.items.map((item) => {
-                  const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
+                  const isActive = pathname === item.href || (item.href !== "/users" && item.href !== "/overview" && pathname.startsWith(item.href + "/"));
                   const Icon = item.icon;
                   return (
                     <Link
@@ -118,7 +118,7 @@ export default function Sidebar({ role, username }: SidebarProps) {
         style={{ background: "var(--sidebar-bg)", borderColor: "rgba(255,255,255,0.1)" }}
       >
         {navGroups[0]?.items.concat(navGroups[1]?.items || []).slice(0, 5).map((item) => {
-          const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
+          const isActive = pathname === item.href || (item.href !== "/users" && item.href !== "/overview" && pathname.startsWith(item.href + "/"));
           const Icon = item.icon;
           return (
             <Link
