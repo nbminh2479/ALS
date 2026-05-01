@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Eye, EyeOff, UserPlus, Loader2, Check, X } from "lucide-react";
 import { registerAction } from "@/app/actions/auth";
 import { useToast } from "@/components/ui/Toast";
+import { useAnime } from "@/hooks/useAnime";
 
 /** Kiểm tra các tiêu chí mật khẩu chuẩn quốc tế */
 function getPasswordChecks(password: string) {
@@ -25,6 +26,9 @@ export default function RegisterPage() {
   const [error, setError] = useState("");
   const router = useRouter();
   const { showToast } = useToast();
+  
+  // Áp dụng animation trượt tuần tự cho form đăng ký
+  const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 100 });
 
   const checks = getPasswordChecks(password);
   const allChecksPass = checks.every((c) => c.ok);
@@ -62,7 +66,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div>
+    <div ref={containerRef}>
       <h2 className="text-2xl font-bold text-center text-gray-900 mb-2">Đăng ký tài khoản</h2>
       <p className="text-sm text-gray-500 text-center mb-6">Tạo tài khoản để truy cập hệ thống</p>
 

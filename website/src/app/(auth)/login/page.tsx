@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, LogIn, Loader2, CheckCircle } from "lucide-react";
 import { loginAction } from "@/app/actions/auth";
 import { useToast } from "@/components/ui/Toast";
+import { useAnime } from "@/hooks/useAnime";
 
 /** Banner thông báo từ URL params */
 function AuthBanner() {
@@ -15,7 +16,7 @@ function AuthBanner() {
 
   if (verified === "true") {
     return (
-      <div className="mb-4 p-3 rounded-lg text-sm font-medium animate-fade-in flex items-center gap-2"
+      <div className="mb-4 p-3 rounded-lg text-sm font-medium flex items-center gap-2"
         style={{ background: "#dcfce7", color: "#166534", border: "1px solid #bbf7d0" }}>
         <CheckCircle className="w-4 h-4 flex-shrink-0" />
         Xác thực tài khoản thành công! Bạn có thể đăng nhập ngay.
@@ -24,7 +25,7 @@ function AuthBanner() {
   }
   if (callbackError) {
     return (
-      <div className="mb-4 p-3 rounded-lg text-sm font-medium animate-fade-in"
+      <div className="mb-4 p-3 rounded-lg text-sm font-medium"
         style={{ background: "var(--danger-light)", color: "#991b1b", border: "1px solid #fecaca" }}>
         Xác thực thất bại. Vui lòng thử lại hoặc yêu cầu gửi lại link.
       </div>
@@ -43,6 +44,9 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const router = useRouter();
   const { showToast } = useToast();
+  
+  // Áp dụng animation trượt tuần tự cho form đăng nhập
+  const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 100 });
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -61,7 +65,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div>
+    <div ref={containerRef}>
       <h2 className="text-2xl font-bold text-center text-gray-900 mb-2">
         Đăng nhập
       </h2>
@@ -155,11 +159,12 @@ export default function LoginPage() {
       </form>
 
       {/* Link đăng ký */}
-      <p className="mt-6 text-center text-sm text-gray-500">
+      <p className="mt-6 text-center text-sm text-gray-600 leading-relaxed">
         Chưa có tài khoản?{" "}
-        <Link href="/register" className="text-indigo-600 hover:text-indigo-700 font-semibold transition-colors">
+        <Link href="/register" className="text-indigo-600 hover:text-indigo-700 font-bold transition-colors underline decoration-2 underline-offset-2">
           Đăng ký ngay
         </Link>
+        {" "}để trở thành cộng tác viên hợp tác với chúng tôi
       </p>
     </div>
   );

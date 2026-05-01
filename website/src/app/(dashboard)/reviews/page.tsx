@@ -2,9 +2,10 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { ClipboardCheck, CheckCircle, XCircle, Play, Loader2 } from "lucide-react";
+import { ClipboardCheck, CheckCircle, XCircle, Play, Loader2, Info } from "lucide-react";
 import { formatDateTime } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
+import { useAnime } from "@/hooks/useAnime";
 
 /**
  * Trang duyệt bài — dành cho Content Reviewer (và Admin)
@@ -19,12 +20,14 @@ export default function ReviewsPage() {
   const [rejectionReason, setRejectionReason] = useState("");
   const [processing, setProcessing] = useState(false);
 
+  const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 60 });
+
   const fetchLessons = useCallback(async () => {
     setLoading(true);
     const { data: { user } } = await supabase.auth.getUser();
     let query = supabase
       .from("lessons")
-      .select("*, profiles!lessons_creator_id_fkey(full_name, username), topics!lessons_topic_id_fkey(name)")
+      .select("*, profiles!lessons_creator_id_fkey(full_name, username, avatar_url), topics!lessons_topic_id_fkey(name)")
       .order("created_at", { ascending: false });
 
     if (tab === "pending") {
@@ -78,50 +81,65 @@ export default function ReviewsPage() {
 
   return (
     <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">Duyệt bài học</h1>
-        <p className="text-sm text-gray-500 mt-1">Xem xét và phê duyệt bài học audio</p>
+      <div className="mb-8">
+        <h1 className="text-3xl font-bold text-gray-900 drop-shadow-sm">Duyệt bài học</h1>
+        <p className="text-sm text-gray-500 mt-2">Xem xét và phê duyệt bài học audio từ Content Creator</p>
       </div>
 
-      <div className="flex gap-2 mb-4">
+      <div className="flex gap-3 mb-6 p-1 bg-white/40 backdrop-blur-md rounded-xl inline-flex border border-white/50">
         <button onClick={() => setTab("pending")}
-          className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${tab === "pending" ? "bg-indigo-100 text-indigo-700" : "bg-white text-gray-500 hover:bg-gray-50"}`}
-          style={{ border: "1px solid var(--border)" }}>Chờ duyệt</button>
+          className={`px-5 py-2.5 text-sm font-bold rounded-lg transition-all ${tab === "pending" ? "bg-white text-indigo-700 shadow-sm" : "text-gray-500 hover:text-gray-700"}`}>
+          Chờ duyệt
+        </button>
         <button onClick={() => setTab("reviewed")}
-          className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${tab === "reviewed" ? "bg-indigo-100 text-indigo-700" : "bg-white text-gray-500 hover:bg-gray-50"}`}
-          style={{ border: "1px solid var(--border)" }}>Đã duyệt</button>
+          className={`px-5 py-2.5 text-sm font-bold rounded-lg transition-all ${tab === "reviewed" ? "bg-white text-indigo-700 shadow-sm" : "text-gray-500 hover:text-gray-700"}`}>
+          Đã duyệt
+        </button>
       </div>
 
-      <div className="space-y-3">
+      <div ref={containerRef} className="space-y-4">
         {loading ? Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="p-5 rounded-xl border bg-white" style={{ borderColor: "var(--border)" }}>
-            <div className="skeleton h-5 w-48 mb-2" /><div className="skeleton h-4 w-32" />
+          <div key={i} className="p-6 rounded-2xl glass border border-white/40">
+            <div className="skeleton h-6 w-1/3 mb-3" /><div className="skeleton h-4 w-1/4" />
           </div>
         )) : lessons.length === 0 ? (
-          <div className="text-center py-12">
-            <ClipboardCheck className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-            <p className="text-gray-500">{tab === "pending" ? "Không có bài chờ duyệt" : "Chưa duyệt bài nào"}</p>
+          <div className="text-center py-16 glass rounded-2xl border border-white/40">
+            <ClipboardCheck className="w-16 h-16 text-indigo-200 mx-auto mb-4" />
+            <p className="text-gray-600 font-medium">{tab === "pending" ? "Hiện không có bài nào chờ duyệt." : "Bạn chưa duyệt bài học nào."}</p>
           </div>
         ) : lessons.map((l) => (
-          <div key={l.id} className="p-5 rounded-xl border bg-white" style={{ borderColor: "var(--border)" }}>
-            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-3">
-              <div>
-                <p className="text-base font-semibold text-gray-900">{l.title}</p>
-                <p className="text-xs text-gray-400">
-                  {l.profiles?.full_name || l.profiles?.username} · {l.topics?.name || "—"} · {formatDateTime(l.created_at)}
-                </p>
+          <div key={l.id} className="p-6 rounded-2xl glass border border-white/40 hover:shadow-lg transition-all">
+            <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 mb-4">
+              <div className="flex gap-4">
+                <div className="w-12 h-12 rounded-full flex items-center justify-center text-white font-bold flex-shrink-0 bg-gradient-to-br from-indigo-500 to-purple-600 shadow-inner">
+                  {l.profiles?.full_name?.charAt(0) || l.profiles?.username?.charAt(0) || "U"}
+                </div>
+                <div>
+                  <h3 className="text-xl font-bold text-gray-900 leading-tight mb-1">{l.title}</h3>
+                  <div className="flex items-center gap-2 flex-wrap text-xs text-gray-500">
+                    <span className="font-semibold text-gray-700">{l.profiles?.full_name || l.profiles?.username}</span>
+                    <span>•</span>
+                    <span className="bg-white/60 px-2 py-0.5 rounded-md">{l.topics?.name || "—"}</span>
+                    <span>•</span>
+                    <span>{formatDateTime(l.created_at)}</span>
+                  </div>
+                </div>
               </div>
-              <span className={`text-xs font-semibold px-2 py-1 rounded-full self-start ${l.is_approved ? "bg-green-100 text-green-700" : "bg-yellow-100 text-yellow-700"}`}>
+              <span className={`text-xs font-bold px-3 py-1.5 rounded-full uppercase tracking-wider self-start flex-shrink-0 ${l.is_approved ? "bg-emerald-100/80 text-emerald-700" : "bg-amber-100/80 text-amber-700"}`}>
                 {l.is_approved ? "Đã duyệt" : "Chờ duyệt"}
               </span>
             </div>
 
-            {l.description && <p className="text-sm text-gray-600 mb-3">{l.description}</p>}
+            {l.description && (
+              <div className="mb-4 p-4 bg-white/40 rounded-xl border border-white/50">
+                <p className="text-sm text-gray-700 leading-relaxed">{l.description}</p>
+              </div>
+            )}
 
             {/* Audio player */}
             {l.audio_url && (
-              <div className="mb-3">
-                <audio controls className="w-full h-10 rounded-lg" preload="none">
+              <div className="mb-4 bg-white/60 p-2 rounded-xl border border-white/60 shadow-sm">
+                <audio controls className="w-full h-10" preload="none" style={{ borderRadius: "8px" }}>
                   <source src={l.audio_url} />
                 </audio>
               </div>
@@ -129,21 +147,24 @@ export default function ReviewsPage() {
 
             {/* Rejection reason hiển thị */}
             {l.rejection_reason && (
-              <div className="mb-3 p-3 rounded-lg text-sm" style={{ background: "var(--danger-light)" }}>
-                <p className="text-xs font-semibold text-red-700 mb-1">Lý do từ chối:</p>
-                <p className="text-red-800">{l.rejection_reason}</p>
+              <div className="mb-4 p-4 rounded-xl border border-red-100 bg-red-50/80 backdrop-blur-sm flex gap-3 items-start">
+                <Info className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-bold text-red-800 mb-1">Lý do từ chối:</p>
+                  <p className="text-sm text-red-700">{l.rejection_reason}</p>
+                </div>
               </div>
             )}
 
             {/* Actions cho bài chờ duyệt */}
             {!l.is_approved && tab === "pending" && (
-              <div className="flex gap-2 mt-3">
+              <div className="flex flex-wrap gap-3 mt-4 pt-4 border-t border-white/50">
                 <button onClick={() => handleApprove(l.id)} disabled={processing}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:opacity-50">
-                  {processing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Duyệt
+                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold rounded-xl bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-50 transition-all hover:scale-105 active:scale-95 shadow-md shadow-emerald-500/20">
+                  {processing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Duyệt bài
                 </button>
                 <button onClick={() => setSelected(selected?.id === l.id ? null : l)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-red-600 text-white hover:bg-red-700">
+                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold rounded-xl bg-white text-red-600 border border-red-200 hover:bg-red-50 transition-all hover:scale-105 active:scale-95">
                   <XCircle className="w-4 h-4" /> Từ chối
                 </button>
               </div>
@@ -151,15 +172,21 @@ export default function ReviewsPage() {
 
             {/* Form lý do từ chối */}
             {selected?.id === l.id && (
-              <div className="mt-3 animate-fade-in">
+              <div className="mt-4 p-4 bg-white/60 rounded-xl border border-red-100 animate-fade-in shadow-inner">
+                <label className="block text-sm font-semibold text-gray-800 mb-2">Lý do từ chối <span className="text-red-500">*</span></label>
                 <textarea value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)}
-                  placeholder="Nhập lý do từ chối..." rows={2}
-                  className="w-full px-4 py-2.5 text-sm rounded-xl border bg-gray-50 focus:outline-none focus:ring-2 focus:ring-red-500 mb-2"
-                  style={{ borderColor: "var(--border)" }} />
-                <button onClick={() => handleReject(l.id)} disabled={processing}
-                  className="px-4 py-2 text-sm font-semibold rounded-lg bg-red-600 text-white hover:bg-red-700 disabled:opacity-50">
-                  {processing ? <Loader2 className="w-4 h-4 animate-spin" /> : "Xác nhận từ chối"}
-                </button>
+                  placeholder="Ghi rõ lý do bài học không đạt yêu cầu..." rows={3}
+                  className="w-full px-4 py-3 text-sm rounded-xl border border-red-200 bg-white focus:outline-none focus:ring-2 focus:ring-red-500 mb-3 transition-all" />
+                <div className="flex gap-2">
+                  <button onClick={() => handleReject(l.id)} disabled={processing}
+                    className="px-5 py-2.5 text-sm font-bold rounded-xl bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 transition-all shadow-md shadow-red-600/20">
+                    {processing ? <Loader2 className="w-4 h-4 animate-spin" /> : "Xác nhận từ chối"}
+                  </button>
+                  <button onClick={() => setSelected(null)}
+                    className="px-5 py-2.5 text-sm font-bold rounded-xl bg-white text-gray-600 border border-gray-200 hover:bg-gray-50 transition-all">
+                    Hủy
+                  </button>
+                </div>
               </div>
             )}
           </div>

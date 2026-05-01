@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { Upload, Loader2, Music } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/Toast";
+import { useAnime } from "@/hooks/useAnime";
 
 /**
  * Trang đăng bài mới — Creator upload audio + chọn topic
@@ -16,6 +17,9 @@ export default function UploadLessonPage() {
   const [topics, setTopics] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [audioFile, setAudioFile] = useState<File | null>(null);
+
+  // Áp dụng animation
+  const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 80 });
 
   useEffect(() => {
     supabase.from("topics").select("id, name").order("name").then(({ data }) => setTopics(data || []));
@@ -70,27 +74,25 @@ export default function UploadLessonPage() {
   }
 
   return (
-    <div className="max-w-2xl">
+    <div className="max-w-2xl mx-auto" ref={containerRef}>
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">Đăng bài học mới</h1>
-        <p className="text-sm text-gray-500 mt-1">Upload audio và điền thông tin bài học</p>
+        <h1 className="text-3xl font-bold text-gray-900 drop-shadow-sm">Đăng bài học mới</h1>
+        <p className="text-sm text-gray-500 mt-2">Upload audio và điền thông tin bài học</p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} className="space-y-6 glass p-8 rounded-2xl shadow-xl border border-white/40">
         {/* Title */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Tiêu đề bài học *</label>
+          <label className="block text-sm font-semibold text-gray-800 mb-2">Tiêu đề bài học <span className="text-red-500">*</span></label>
           <input name="title" required placeholder="Nhập tiêu đề bài học"
-            className="w-full px-4 py-3 text-sm rounded-xl border bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            style={{ borderColor: "var(--border)" }} />
+            className="w-full px-4 py-3 text-sm rounded-xl border border-gray-200 bg-white/70 backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all hover:bg-white/90" />
         </div>
 
         {/* Topic */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Chủ đề *</label>
+          <label className="block text-sm font-semibold text-gray-800 mb-2">Chủ đề <span className="text-red-500">*</span></label>
           <select name="topic_id" required
-            className="w-full px-4 py-3 text-sm rounded-xl border bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            style={{ borderColor: "var(--border)" }}>
+            className="w-full px-4 py-3 text-sm rounded-xl border border-gray-200 bg-white/70 backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all hover:bg-white/90">
             <option value="">— Chọn chủ đề —</option>
             {topics.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
@@ -98,42 +100,48 @@ export default function UploadLessonPage() {
 
         {/* Description */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Mô tả</label>
+          <label className="block text-sm font-semibold text-gray-800 mb-2">Mô tả</label>
           <textarea name="description" rows={3} placeholder="Mô tả ngắn gọn nội dung bài học"
-            className="w-full px-4 py-3 text-sm rounded-xl border bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            style={{ borderColor: "var(--border)" }} />
+            className="w-full px-4 py-3 text-sm rounded-xl border border-gray-200 bg-white/70 backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all hover:bg-white/90" />
         </div>
 
         {/* Audio upload */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">File audio *</label>
-          <div className="border-2 border-dashed rounded-xl p-6 text-center hover:border-indigo-400 transition-colors cursor-pointer"
-            style={{ borderColor: audioFile ? "var(--primary)" : "var(--border)", background: audioFile ? "var(--primary-50)" : "var(--border-light)" }}
+          <label className="block text-sm font-semibold text-gray-800 mb-2">File audio <span className="text-red-500">*</span></label>
+          <div className="border-2 border-dashed rounded-xl p-8 text-center transition-all cursor-pointer group"
+            style={{ 
+              borderColor: audioFile ? "var(--primary)" : "rgba(99, 102, 241, 0.3)", 
+              background: audioFile ? "rgba(238, 242, 255, 0.7)" : "rgba(255, 255, 255, 0.4)" 
+            }}
             onClick={() => document.getElementById("audio-input")?.click()}>
             <input id="audio-input" type="file" accept="audio/*" className="hidden"
               onChange={(e) => setAudioFile(e.target.files?.[0] || null)} />
             {audioFile ? (
-              <div className="flex items-center justify-center gap-3">
-                <Music className="w-8 h-8" style={{ color: "var(--primary)" }} />
+              <div className="flex items-center justify-center gap-4 animate-scale-in">
+                <div className="p-3 bg-indigo-100 rounded-full">
+                  <Music className="w-8 h-8 text-indigo-600" />
+                </div>
                 <div className="text-left">
-                  <p className="text-sm font-medium text-gray-900">{audioFile.name}</p>
-                  <p className="text-xs text-gray-500">{(audioFile.size / 1048576).toFixed(1)} MB</p>
+                  <p className="text-sm font-bold text-gray-900">{audioFile.name}</p>
+                  <p className="text-xs text-indigo-600 font-medium">{(audioFile.size / 1048576).toFixed(1)} MB</p>
                 </div>
               </div>
             ) : (
-              <>
-                <Upload className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-                <p className="text-sm text-gray-500">Nhấn để chọn file audio</p>
-                <p className="text-xs text-gray-400 mt-1">MP3, WAV, OGG, AAC — Tối đa 50MB</p>
-              </>
+              <div className="group-hover:scale-105 transition-transform duration-300">
+                <div className="w-16 h-16 bg-white/60 rounded-full flex items-center justify-center mx-auto mb-3 shadow-sm border border-white">
+                  <Upload className="w-8 h-8 text-indigo-400" />
+                </div>
+                <p className="text-sm font-medium text-gray-700">Nhấn để chọn file audio</p>
+                <p className="text-xs text-gray-500 mt-1">MP3, WAV, OGG, AAC — Tối đa 50MB</p>
+              </div>
             )}
           </div>
         </div>
 
         {/* Submit */}
         <button type="submit" disabled={loading}
-          className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-white font-semibold text-sm transition-all disabled:opacity-60"
-          style={{ background: loading ? "#94a3b8" : "linear-gradient(135deg, #6366f1, #4f46e5)", boxShadow: loading ? "none" : "0 4px 14px rgba(99, 102, 241, 0.4)" }}>
+          className="w-full flex items-center justify-center gap-2 px-4 py-4 rounded-xl text-white font-bold text-sm transition-all disabled:opacity-60 hover:scale-[1.02] active:scale-[0.98]"
+          style={{ background: loading ? "#94a3b8" : "linear-gradient(135deg, #6366f1, #4f46e5)", boxShadow: loading ? "none" : "0 8px 20px rgba(99, 102, 241, 0.3)" }}>
           {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Upload className="w-5 h-5" />}
           {loading ? "Đang đăng bài..." : "Đăng bài & Gửi duyệt"}
         </button>
