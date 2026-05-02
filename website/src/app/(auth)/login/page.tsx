@@ -97,8 +97,6 @@ export default function LoginPage() {
             id="login-identifier"
             name="identifier"
             type="text"
-            required
-            placeholder="email@example.com hoặc username"
             className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 text-gray-900 text-sm
               focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent
               transition-all placeholder:text-gray-400"
@@ -116,7 +114,6 @@ export default function LoginPage() {
               name="password"
               type={showPassword ? "text" : "password"}
               required
-              placeholder="••••••••"
               className="w-full px-4 py-3 pr-12 rounded-xl border border-gray-200 bg-gray-50 text-gray-900 text-sm
                 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent
                 transition-all placeholder:text-gray-400"

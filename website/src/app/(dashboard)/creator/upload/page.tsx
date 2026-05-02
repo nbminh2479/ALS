@@ -28,14 +28,20 @@ export default function UploadLessonPage() {
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!audioFile) { showToast("warning", "Vui lòng chọn file audio"); return; }
+
+    // Rút trích dữ liệu từ form ngay lập tức (trước khi gọi await)
+    // vì e.currentTarget sẽ bị null sau khi hàm bất đồng bộ tạm dừng.
+    const fd = new FormData(e.currentTarget);
+    const title = fd.get("title") as string;
+    const description = fd.get("description") as string;
+    const topicId = fd.get("topic_id") as string;
+    const allowComments = fd.get("allow_comments") === "on";
+    const isHidden = fd.get("is_hidden") === "on";
+
     setLoading(true);
 
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      const fd = new FormData(e.currentTarget);
-      const title = fd.get("title") as string;
-      const description = fd.get("description") as string;
-      const topicId = fd.get("topic_id") as string;
 
       // Upload audio lên Supabase Storage
       const fileExt = audioFile.name.split(".").pop();
@@ -61,14 +67,17 @@ export default function UploadLessonPage() {
         topic_id: topicId,
         creator_id: user!.id,
         is_approved: false,
+        allow_comments: allowComments,
+        is_hidden: isHidden,
       });
 
       if (insertError) { showToast("error", insertError.message); setLoading(false); return; }
 
       showToast("success", "Đã đăng bài thành công! Bài đang chờ duyệt.");
       router.push("/creator/my-lessons");
-    } catch (err) {
-      showToast("error", "Có lỗi xảy ra");
+    } catch (err: any) {
+      console.error("Upload error details:", err);
+      showToast("error", "Có lỗi xảy ra: " + (err.message || String(err)));
     }
     setLoading(false);
   }
@@ -136,6 +145,26 @@ export default function UploadLessonPage() {
               </div>
             )}
           </div>
+        </div>
+        {/* Tùy chỉnh (Settings) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-white/50">
+          {/* Tùy chỉnh ẩn bài học */}
+          <label className="flex items-start gap-3 p-4 bg-white/50 backdrop-blur-sm rounded-xl border border-gray-100 cursor-pointer hover:bg-white/70 transition-colors">
+            <input type="checkbox" name="is_hidden" className="w-5 h-5 mt-0.5 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300" />
+            <div>
+              <p className="text-sm font-semibold text-gray-800">Ẩn bài học</p>
+              <p className="text-xs text-gray-500 mt-1">Chỉ những ai có link mới có thể nghe</p>
+            </div>
+          </label>
+
+          {/* Cho phép bình luận */}
+          <label className="flex items-start gap-3 p-4 bg-white/50 backdrop-blur-sm rounded-xl border border-gray-100 cursor-pointer hover:bg-white/70 transition-colors">
+            <input type="checkbox" name="allow_comments" defaultChecked className="w-5 h-5 mt-0.5 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300" />
+            <div>
+              <p className="text-sm font-semibold text-gray-800">Cho phép bình luận</p>
+              <p className="text-xs text-gray-500 mt-1">Người dùng có thể thảo luận bên dưới</p>
+            </div>
+          </label>
         </div>
 
         {/* Submit */}

@@ -36,26 +36,40 @@ export default function Sidebar({ role, username }: SidebarProps) {
         }`}
         style={{ background: "var(--sidebar-bg)" }}
       >
-        {/* Logo */}
-        <div className="flex items-center gap-3 px-4 h-16 border-b border-white/10 flex-shrink-0">
-          <div
-            className="flex items-center justify-center w-9 h-9 rounded-lg flex-shrink-0"
-            style={{ background: "linear-gradient(135deg, #6366f1, #818cf8)" }}
-          >
-            <BookOpen className="w-5 h-5 text-white" />
+        {/* Logo / Channel Info */}
+        {role === "content_creator" ? (
+          <div className={`flex flex-col items-center justify-center py-6 border-b border-white/10 flex-shrink-0 transition-all ${collapsed ? "px-2" : "px-4"}`}>
+            <div className={`rounded-full bg-indigo-500 flex items-center justify-center text-white font-bold overflow-hidden mb-3 ${collapsed ? "w-10 h-10 text-sm" : "w-24 h-24 text-3xl"} shadow-lg border-2 border-white/20 transition-all`}>
+              {username ? username.charAt(0).toUpperCase() : "C"}
+            </div>
+            {!collapsed && (
+              <div className="text-center animate-fade-in w-full px-2">
+                <p className="text-white font-bold text-base tracking-tight mb-0.5 truncate">Kênh của bạn</p>
+                <p className="text-indigo-200 text-xs font-medium truncate">@{username || "creator"}</p>
+              </div>
+            )}
           </div>
-          {!collapsed && (
-            <span className="text-white font-bold text-lg tracking-tight">
-              ALS Admin
-            </span>
-          )}
-        </div>
+        ) : (
+          <div className="flex items-center gap-3 px-4 h-16 border-b border-white/10 flex-shrink-0">
+            <div
+              className="flex items-center justify-center w-9 h-9 rounded-lg flex-shrink-0"
+              style={{ background: "linear-gradient(135deg, #6366f1, #818cf8)" }}
+            >
+              <BookOpen className="w-5 h-5 text-white" />
+            </div>
+            {!collapsed && (
+              <span className="text-white font-bold text-lg tracking-tight">
+                ALS Admin
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Navigation */}
         <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-6">
-          {navGroups.map((group) => (
-            <div key={group.title}>
-              {!collapsed && (
+          {navGroups.map((group, index) => (
+            <div key={group.title} className={role === "content_creator" && index > 0 ? "pt-4 border-t border-white/10" : ""}>
+              {!collapsed && role !== "content_creator" && (
                 <p className="text-xs font-semibold uppercase tracking-wider mb-2 px-3"
                   style={{ color: "var(--muted-light)" }}>
                   {group.title}

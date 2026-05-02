@@ -15,32 +15,69 @@ export default function ReviewsPage() {
   const { showToast } = useToast();
   const [lessons, setLessons] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [tab, setTab] = useState<"pending" | "reviewed">("pending");
   const [selected, setSelected] = useState<any>(null);
   const [rejectionReason, setRejectionReason] = useState("");
   const [processing, setProcessing] = useState(false);
+  
+  // Phân trang
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const PAGE_SIZE = 10;
 
   const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 60 });
 
-  const fetchLessons = useCallback(async () => {
-    setLoading(true);
+  const fetchLessons = useCallback(async (isLoadMore = false) => {
+    if (!isLoadMore) {
+      setLoading(true);
+      setPage(0);
+    } else {
+      setLoadingMore(true);
+    }
+
+    const currentPage = isLoadMore ? page + 1 : 0;
+    const from = currentPage * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+
     const { data: { user } } = await supabase.auth.getUser();
     let query = supabase
       .from("lessons")
-      .select("*, profiles!lessons_creator_id_fkey(full_name, username, avatar_url), topics!lessons_topic_id_fkey(name)")
-      .order("created_at", { ascending: false });
+      .select("*, profiles!lessons_creator_id_fkey(full_name, username, avatar_url), topics!lessons_topic_id_fkey(name)", { count: 'exact' })
+      .order("created_at", { ascending: false })
+      .range(from, to);
 
     if (tab === "pending") {
       query = query.eq("is_approved", false);
     } else {
       query = query.eq("approved_by", user!.id);
     }
-    const { data } = await query;
-    setLessons(data || []);
+    
+    const { data, count } = await query;
+    
+    if (isLoadMore) {
+      setLessons(prev => [...prev, ...(data || [])]);
+    } else {
+      setLessons(data || []);
+    }
+    
+    setPage(currentPage);
+    setHasMore(count !== null && (from + (data?.length || 0)) < count);
     setLoading(false);
+    setLoadingMore(false);
+  }, [tab, page]);
+
+  // Khi đổi tab, load lại trang đầu
+  useEffect(() => { 
+    fetchLessons(false); 
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
-  useEffect(() => { fetchLessons(); }, [fetchLessons]);
+  const loadMore = () => {
+    if (!loadingMore && hasMore) {
+      fetchLessons(true);
+    }
+  };
 
   async function handleApprove(lessonId: string) {
     setProcessing(true);
@@ -49,8 +86,15 @@ export default function ReviewsPage() {
       .from("lessons")
       .update({ is_approved: true, approved_by: user!.id, approved_at: new Date().toISOString() })
       .eq("id", lessonId);
-    if (error) showToast("error", error.message);
-    else { showToast("success", "Đã duyệt bài học"); setSelected(null); fetchLessons(); }
+      
+    if (error) {
+      showToast("error", error.message);
+    } else { 
+      showToast("success", "Đã duyệt bài học"); 
+      setSelected(null); 
+      // Xóa bài vừa duyệt khỏi danh sách hiện tại để không phải load lại từ đầu
+      setLessons(prev => prev.filter(l => l.id !== lessonId));
+    }
     setProcessing(false);
   }
 
@@ -74,8 +118,15 @@ export default function ReviewsPage() {
       });
     }
 
-    if (error) showToast("error", error.message);
-    else { showToast("success", "Đã từ chối bài học"); setSelected(null); setRejectionReason(""); fetchLessons(); }
+    if (error) {
+      showToast("error", error.message);
+    } else { 
+      showToast("success", "Đã từ chối bài học"); 
+      setSelected(null); 
+      setRejectionReason(""); 
+      // Xóa bài vừa từ chối khỏi danh sách
+      setLessons(prev => prev.filter(l => l.id !== lessonId));
+    }
     setProcessing(false);
   }
 
@@ -192,6 +243,19 @@ export default function ReviewsPage() {
           </div>
         ))}
       </div>
+
+      {hasMore && lessons.length > 0 && !loading && (
+        <div className="mt-8 text-center animate-fade-in">
+          <button
+            onClick={loadMore}
+            disabled={loadingMore}
+            className="inline-flex items-center justify-center gap-2 px-8 py-3 text-sm font-bold rounded-xl bg-white/60 text-indigo-700 hover:bg-white/80 transition-all border border-indigo-200 shadow-sm hover:shadow-md disabled:opacity-50 glass"
+          >
+            {loadingMore ? <Loader2 className="w-5 h-5 animate-spin" /> : null}
+            {loadingMore ? "Đang tải..." : "Tải thêm bài học"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

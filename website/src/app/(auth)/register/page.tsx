@@ -81,7 +81,7 @@ export default function RegisterPage() {
         {/* Email */}
         <div>
           <label htmlFor="reg-email" className="block text-sm font-medium text-gray-700 mb-1.5">Email</label>
-          <input id="reg-email" name="email" type="email" required placeholder="email@example.com"
+          <input id="reg-email" name="email" type="email" required 
             className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 text-gray-900 text-sm
               focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all placeholder:text-gray-400" />
         </div>
@@ -89,7 +89,7 @@ export default function RegisterPage() {
         {/* Username */}
         <div>
           <label htmlFor="reg-username" className="block text-sm font-medium text-gray-700 mb-1.5">Username</label>
-          <input id="reg-username" name="username" type="text" required placeholder="username123"
+          <input id="reg-username" name="username" type="text" required 
             pattern="^[a-zA-Z0-9_]+$" minLength={3} maxLength={30}
             className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 text-gray-900 text-sm
               focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all placeholder:text-gray-400" />
@@ -101,7 +101,7 @@ export default function RegisterPage() {
           <label htmlFor="reg-password" className="block text-sm font-medium text-gray-700 mb-1.5">Mật khẩu</label>
           <div className="relative">
             <input id="reg-password" name="password" type={showPassword ? "text" : "password"} required
-              value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••"
+              value={password} onChange={(e) => setPassword(e.target.value)} 
               className="w-full px-4 py-3 pr-12 rounded-xl border border-gray-200 bg-gray-50 text-gray-900 text-sm
                 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all placeholder:text-gray-400" />
             <button type="button" onClick={() => setShowPassword(!showPassword)}
@@ -125,7 +125,7 @@ export default function RegisterPage() {
         {/* Xác nhận mật khẩu */}
         <div>
           <label htmlFor="reg-confirm" className="block text-sm font-medium text-gray-700 mb-1.5">Xác nhận mật khẩu</label>
-          <input id="reg-confirm" name="confirmPassword" type="password" required placeholder="••••••••"
+          <input id="reg-confirm" name="confirmPassword" type="password" required
             className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 text-gray-900 text-sm
               focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all placeholder:text-gray-400" />
         </div>
