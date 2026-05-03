@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { BookOpen, Eye, EyeOff, Trash2, Search, Headphones, Star } from "lucide-react";
+import { BookOpen, Eye, EyeOff, Trash2, Search, Headphones, Star, PlayCircle } from "lucide-react";
 import { formatDateTime } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
 import Link from "next/link";
@@ -22,6 +22,7 @@ export default function MyLessonsPage() {
   
   const [mainTab, setMainTab] = useState<"audio" | "playlists" | "quizzes" | "comments">("audio");
   const [selectedLesson, setSelectedLesson] = useState<any | null>(null);
+  const [playingId, setPlayingId] = useState<string | null>(null);
 
   const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 50 });
 
@@ -35,7 +36,8 @@ export default function MyLessonsPage() {
       .order("created_at", { ascending: false });
     if (search) query = query.ilike("title", `%${search}%`);
     const { data } = await query;
-    setLessons(data || []);
+    const visibleLessons = (data || []).filter((l: any) => !l.rejection_reason?.startsWith("[BANNED]"));
+    setLessons(visibleLessons);
     setLoading(false);
   }, [search]);
 
@@ -180,21 +182,25 @@ export default function MyLessonsPage() {
                                <div className="absolute inset-0 opacity-10 bg-indigo-500"></div>
                               <Headphones className="w-6 h-6 relative z-10" />
                             </div>
-                            <div className="min-w-0 flex flex-col justify-center">
+                            <div className="min-w-0 flex flex-col justify-center w-full">
                               <p className="font-bold text-gray-900 line-clamp-2" title={l.title}>{l.title}</p>
                               <p className="text-[11px] text-gray-500 truncate mt-0.5">{l.topics?.name || "Chưa phân loại"}</p>
                               
                               {/* Hover Actions (YouTube Studio Style) */}
                               <div className="flex items-center gap-4 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <Link href={`/creator/my-lessons/${l.id}`} onClick={(e) => e.stopPropagation()} 
+                                  className="text-[11px] font-bold text-indigo-500 hover:text-indigo-700 flex items-center gap-1 uppercase tracking-wider">
+                                  <PlayCircle className="w-3.5 h-3.5"/> Xem Chi Tiết
+                                </Link>
                                 <button onClick={(e) => toggleHidden(l.id, l.is_hidden, e)} 
                                   className="text-[11px] font-bold text-gray-500 hover:text-indigo-600 flex items-center gap-1 uppercase tracking-wider">
                                   {l.is_hidden ? <Eye className="w-3.5 h-3.5"/> : <EyeOff className="w-3.5 h-3.5"/>} {l.is_hidden ? "Hiện" : "Ẩn"}
                                 </button>
                                 <button onClick={(e) => deleteLesson(l.id, e)} 
                                   className="text-[11px] font-bold text-gray-500 hover:text-red-600 flex items-center gap-1 uppercase tracking-wider">
-                                  <Trash2 className="w-3.5 h-3.5" /> Xóa
-                                </button>
-                              </div>
+                                    <Trash2 className="w-3.5 h-3.5" /> Xóa
+                                  </button>
+                                </div>
                             </div>
                           </div>
                           {l.rejection_reason && (

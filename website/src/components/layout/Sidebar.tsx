@@ -16,13 +16,14 @@ import { logoutAction } from "@/app/actions/auth";
 interface SidebarProps {
   role: UserRole;
   username?: string | null;
+  avatarUrl?: string | null;
 }
 
 /**
  * Sidebar navigation — responsive, collapsible.
  * Menu items thay đổi theo role người dùng.
  */
-export default function Sidebar({ role, username }: SidebarProps) {
+export default function Sidebar({ role, username, avatarUrl }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(false);
   const pathname = usePathname();
   const navGroups: NavGroup[] = getNavigationByRole(role);
@@ -40,7 +41,11 @@ export default function Sidebar({ role, username }: SidebarProps) {
         {role === "content_creator" ? (
           <div className={`flex flex-col items-center justify-center py-6 border-b border-white/10 flex-shrink-0 transition-all ${collapsed ? "px-2" : "px-4"}`}>
             <div className={`rounded-full bg-indigo-500 flex items-center justify-center text-white font-bold overflow-hidden mb-3 ${collapsed ? "w-10 h-10 text-sm" : "w-24 h-24 text-3xl"} shadow-lg border-2 border-white/20 transition-all`}>
-              {username ? username.charAt(0).toUpperCase() : "C"}
+              {avatarUrl ? (
+                <img src={avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
+              ) : (
+                username ? username.charAt(0).toUpperCase() : "C"
+              )}
             </div>
             {!collapsed && (
               <div className="text-center animate-fade-in w-full px-2">

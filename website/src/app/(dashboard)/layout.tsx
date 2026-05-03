@@ -38,7 +38,7 @@ export default async function DashboardLayout({
   return (
     <div className="flex min-h-screen" style={{ background: "var(--background)" }}>
       {/* Sidebar */}
-      <Sidebar role={role} username={profile?.username} />
+      <Sidebar role={role} username={profile?.username} avatarUrl={profile?.avatar_url} />
 
       {/* Main area — dịch sang phải khi có sidebar */}
       <div className="flex-1 flex flex-col lg:ml-64 min-h-screen pb-16 lg:pb-0">

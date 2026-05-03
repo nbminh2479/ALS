@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { ArrowLeft, Search, Plus, Trash2, GripVertical, Headphones } from "lucide-react";
+import { ArrowLeft, Search, Plus, Trash2, GripVertical, Headphones, PlayCircle } from "lucide-react";
 import { formatDateTime } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
 import { createClient } from "@/lib/supabase/client";
@@ -24,6 +24,7 @@ export default function PlaylistDetailManager({
   const [showAddModal, setShowAddModal] = useState(false);
   const [availableLessons, setAvailableLessons] = useState<any[]>([]);
   const [searchLesson, setSearchLesson] = useState("");
+  const [playingId, setPlayingId] = useState<string | null>(null);
 
   const fetchItems = useCallback(async () => {
     setLoading(true);
@@ -175,13 +176,32 @@ export default function PlaylistDetailManager({
                   <div className="w-16 h-12 bg-indigo-50 rounded-lg flex items-center justify-center text-indigo-400 flex-shrink-0">
                     <Headphones className="w-5 h-5" />
                   </div>
-                  <div className="flex-1 min-w-0">
+                  <div className="flex-1 min-w-0 flex flex-col justify-center">
                     <p className="font-bold text-gray-900 truncate">{item.lessons?.title}</p>
                     <p className="text-[11px] text-gray-500">{item.lessons?.is_hidden ? "Riêng tư" : "Công khai"} • Đăng ngày {formatDateTime(item.lessons?.created_at).split(" ")[0]}</p>
+                    
+                    {playingId === item.id ? (
+                      <div className="mt-2 animate-fade-in" onClick={(e) => e.stopPropagation()}>
+                        <audio 
+                          controls 
+                          autoPlay 
+                          src={item.lessons?.audio_url || supabase.storage.from("audio-lessons").getPublicUrl(item.lessons?.file_path || "").data.publicUrl} 
+                          className="h-8 w-full max-w-[250px]" 
+                          onEnded={() => setPlayingId(null)}
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-4 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <button onClick={(e) => { e.stopPropagation(); setPlayingId(item.id); }} 
+                          className="text-[11px] font-bold text-indigo-500 hover:text-indigo-700 flex items-center gap-1 uppercase tracking-wider">
+                          <PlayCircle className="w-3.5 h-3.5"/> Nghe
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <button 
                     onClick={() => removeLesson(item.id)}
-                    className="p-2 text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="p-2 text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity self-start"
                     title="Xóa khỏi danh sách phát"
                   >
                     <Trash2 className="w-4 h-4" />

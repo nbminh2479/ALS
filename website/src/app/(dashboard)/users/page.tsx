@@ -168,7 +168,11 @@ export default function UsersPage() {
                   </tr>
                 ))
               ) : users.map((u) => (
-                <tr key={u.id} className="border-b hover:bg-gray-50 transition-colors" style={{ borderColor: "var(--border-light)" }}>
+                <tr key={u.id} 
+                  className="border-b hover:bg-gray-50 transition-colors cursor-pointer" 
+                  style={{ borderColor: "var(--border-light)" }}
+                  onClick={() => window.location.href = `/users/${u.id}`}
+                >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
                       <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
@@ -192,7 +196,7 @@ export default function UsersPage() {
                     </span>
                   </td>
                   <td className="px-4 py-3 hidden lg:table-cell text-xs text-gray-400">{formatDateTime(u.updated_at)}</td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                     <div className="relative inline-block">
                       <button onClick={() => setActionMenu(actionMenu === u.id ? null : u.id)}
                         className="p-1.5 rounded-lg hover:bg-gray-100 transition-colors">

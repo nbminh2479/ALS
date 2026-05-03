@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { Settings } from "lucide-react";
+import AvatarUploader from "./AvatarUploader";
 
 /**
  * Trang cài đặt — hiện tại hiển thị thông tin profile
@@ -22,10 +23,11 @@ export default async function SettingsPage() {
 
       <div className="p-6 rounded-xl border bg-white" style={{ borderColor: "var(--border)" }}>
         <div className="flex items-center gap-4 mb-6 pb-6 border-b" style={{ borderColor: "var(--border)" }}>
-          <div className="w-16 h-16 rounded-full flex items-center justify-center text-white text-2xl font-bold"
-            style={{ background: "linear-gradient(135deg, #6366f1, #818cf8)" }}>
-            {profile?.full_name?.charAt(0)?.toUpperCase() || profile?.username?.charAt(0)?.toUpperCase() || "U"}
-          </div>
+          <AvatarUploader 
+            currentAvatarUrl={profile?.avatar_url}
+            userId={user!.id}
+            initials={profile?.full_name?.charAt(0)?.toUpperCase() || profile?.username?.charAt(0)?.toUpperCase() || "U"}
+          />
           <div>
             <p className="text-lg font-semibold text-gray-900">{profile?.full_name || profile?.username}</p>
             <p className="text-sm text-gray-500">@{profile?.username || "—"}</p>
