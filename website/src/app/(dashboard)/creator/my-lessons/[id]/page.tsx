@@ -379,10 +379,11 @@ export default function AudioDetailUniqueStylePage() {
 
   return (
     <div className="max-w-7xl mx-auto pb-10 animate-fade-in p-2 sm:p-6 relative">
-      <button onClick={() => router.back()} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold text-gray-600 bg-white border hover:bg-gray-50 mb-6 shadow-sm w-max">
+       <button onClick={() => router.back()} className="flex items-center  gap-2 px-4 py-2 rounded-xl text-sm font-bold text-gray-600 bg-white border hover:bg-gray-50 mb-6 shadow-sm w-max">
         <ArrowLeft className="w-4 h-4" /> Trở về Danh sách
       </button>
 
+     
       <div className="flex flex-col lg:flex-row gap-6">
         
         {/* CỘT TRÁI: PLAYER & INFO */}

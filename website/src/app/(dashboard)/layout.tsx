@@ -40,8 +40,8 @@ export default async function DashboardLayout({
       {/* Sidebar */}
       <Sidebar role={role} username={profile?.username} avatarUrl={profile?.avatar_url} />
 
-      {/* Main area — dịch sang phải khi có sidebar */}
-      <div className="flex-1 flex flex-col lg:ml-64 min-h-screen pb-16 lg:pb-0">
+      {/* Main area */}
+      <div className="flex-1 flex flex-col min-h-screen w-full min-w-0">
         {/* Header */}
         <Header
           role={role}
@@ -51,7 +51,7 @@ export default async function DashboardLayout({
         />
 
         {/* Page content */}
-        <main className="flex-1 p-4 lg:p-6 animate-fade-in">
+        <main className="flex-1 p-4 lg:p-6 animate-fade-in w-full min-w-0 overflow-x-hidden">
           {children}
         </main>
       </div>

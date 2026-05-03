@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   LogOut,
+  X
 } from "lucide-react";
 import { getNavigationByRole, type NavGroup } from "@/constants/navigation";
 import type { UserRole } from "@/types/database";
@@ -25,18 +26,47 @@ interface SidebarProps {
  */
 export default function Sidebar({ role, username, avatarUrl }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = usePathname();
   const navGroups: NavGroup[] = getNavigationByRole(role);
 
+  useEffect(() => {
+    const handleToggle = () => setMobileOpen(prev => !prev);
+    window.addEventListener('toggle-mobile-sidebar', handleToggle);
+    return () => window.removeEventListener('toggle-mobile-sidebar', handleToggle);
+  }, []);
+
+  // Đóng sidebar trên mobile khi chuyển trang
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
   return (
     <>
-      {/* Sidebar desktop */}
+      {/* Mobile overlay */}
+      {mobileOpen && (
+        <div 
+          className="lg:hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-sm transition-opacity" 
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
       <aside
-        className={`hidden lg:flex flex-col fixed top-0 left-0 h-screen z-40 transition-all duration-300 ${
-          collapsed ? "w-[72px]" : "w-64"
-        }`}
+        className={`fixed inset-y-0 lg:sticky lg:top-0 lg:h-screen left-0 z-50 flex flex-col transition-all duration-300 shadow-2xl lg:shadow-none flex-shrink-0
+          ${mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}
+          ${collapsed ? "w-[72px]" : "w-64"}
+        `}
         style={{ background: "var(--sidebar-bg)" }}
       >
+        {/* Mobile Close Button */}
+        <button 
+          className="lg:hidden absolute top-4 right-4 p-1 rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors z-50"
+          onClick={() => setMobileOpen(false)}
+        >
+          <X className="w-5 h-5" />
+        </button>
+
         {/* Logo / Channel Info */}
         {role === "content_creator" ? (
           <div className={`flex flex-col items-center justify-center py-6 border-b border-white/10 flex-shrink-0 transition-all ${collapsed ? "px-2" : "px-4"}`}>
@@ -130,28 +160,6 @@ export default function Sidebar({ role, username, avatarUrl }: SidebarProps) {
           </button>
         </div>
       </aside>
-
-      {/* Mobile bottom nav — simplified */}
-      <nav
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t flex justify-around py-2 px-1"
-        style={{ background: "var(--sidebar-bg)", borderColor: "rgba(255,255,255,0.1)" }}
-      >
-        {navGroups[0]?.items.concat(navGroups[1]?.items || []).slice(0, 5).map((item) => {
-          const isActive = pathname === item.href || (item.href !== "/users" && item.href !== "/overview" && pathname.startsWith(item.href + "/"));
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className="flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-xs transition-all"
-              style={{ color: isActive ? "#818cf8" : "var(--sidebar-text)" }}
-            >
-              <Icon className="w-5 h-5" />
-              <span className="truncate max-w-[56px]">{item.label}</span>
-            </Link>
-          );
-        })}
-      </nav>
     </>
   );
 }

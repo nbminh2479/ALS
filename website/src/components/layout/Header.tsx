@@ -84,7 +84,7 @@ export default function Header({ role, username, fullName, avatarUrl }: HeaderPr
       {/* Mobile menu toggle */}
       <button
         className="lg:hidden p-2 rounded-lg hover:bg-gray-100 transition-colors"
-        onClick={() => setShowMobileMenu(!showMobileMenu)}
+        onClick={() => window.dispatchEvent(new CustomEvent('toggle-mobile-sidebar'))}
       >
         <Menu className="w-5 h-5 text-gray-600" />
       </button>
