@@ -117,6 +117,43 @@ export default function AudioDetailUniqueStylePage() {
       if (error) throw error;
       
       showToast("success", "Đã đăng bình luận");
+      
+      // Xử lý gửi thông báo khi trả lời / tag tên
+      const taggedUsernames = content.match(/@([a-zA-Z0-9_]+)/g)?.map(t => t.slice(1)) || [];
+      let notifiedUserIds = new Set<string>();
+
+      // 1. Thông báo cho người được trả lời (nếu có parentId)
+      if (parentId) {
+        const parentComment = comments.find(c => c.id === parentId);
+        if (parentComment && parentComment.user_id !== currentUser.id) {
+          notifiedUserIds.add(parentComment.user_id);
+          await supabase.from("notifications").insert({
+            user_id: parentComment.user_id,
+            type: "system",
+            title: "💬 Có người trả lời bình luận của bạn",
+            body: `${currentUser.full_name || currentUser.username} đã trả lời bình luận của bạn trong bài "${lesson.title}".`
+          });
+        }
+      }
+
+      // 2. Thông báo cho những người được tag tên (nếu chưa được thông báo ở bước 1)
+      if (taggedUsernames.length > 0) {
+        const { data: taggedUsers } = await supabase.from("profiles").select("id, username").in("username", taggedUsernames);
+        if (taggedUsers) {
+          const notifications = taggedUsers
+            .filter(u => u.id !== currentUser.id && !notifiedUserIds.has(u.id))
+            .map(u => ({
+              user_id: u.id,
+              type: "system",
+              title: "💬 Bạn được nhắc đến trong một bình luận",
+              body: `${currentUser.full_name || currentUser.username} đã nhắc đến bạn trong một bình luận ở bài "${lesson.title}".`
+            }));
+          if (notifications.length > 0) {
+            await supabase.from("notifications").insert(notifications);
+          }
+        }
+      }
+
       if (parentId) {
         setReplyContent("");
         setReplyingTo(null);
@@ -134,7 +171,7 @@ export default function AudioDetailUniqueStylePage() {
   const handleDeleteComment = async (commentId: string) => {
     if (!confirm("Bạn có chắc chắn muốn xóa bình luận này?")) return;
     setMenuOpen(null);
-    const { error } = await supabase.from("comments").update({ is_deleted: true }).eq("id", commentId);
+    const { error } = await supabase.from("comments").delete().eq("id", commentId);
     if (error) showToast("error", "Lỗi: " + error.message);
     else { showToast("success", "Đã xóa bình luận"); fetchComments(); }
   };
@@ -264,6 +301,17 @@ export default function AudioDetailUniqueStylePage() {
     const dislikesCount = interactions.filter((i: any) => i.interaction_type === 'dislike').length;
     const myInteraction = interactions.find((i: any) => i.user_id === currentUser?.id)?.interaction_type;
 
+    const renderCommentContent = (content: string) => {
+      if (!content) return null;
+      const parts = content.split(/(@\S+)/g);
+      return parts.map((part, index) => {
+        if (part.startsWith('@')) {
+          return <span key={index} className="text-indigo-600 font-semibold bg-indigo-50 px-1 rounded">{part}</span>;
+        }
+        return <span key={index}>{part}</span>;
+      });
+    };
+
     return (
       <div key={c.id} className={`flex gap-3 group ${isReply ? 'mt-3 relative before:absolute before:-left-5 before:top-4 before:w-4 before:h-px before:bg-gray-200' : ''}`}>
         <div className={`rounded-full overflow-hidden flex-shrink-0 bg-indigo-50 flex items-center justify-center text-indigo-500 font-bold border border-indigo-100 mt-1 z-10 ${isReply ? 'w-6 h-6 text-[10px]' : 'w-8 h-8 text-xs'}`}>
@@ -284,7 +332,7 @@ export default function AudioDetailUniqueStylePage() {
             <p className="text-xs text-red-500 italic bg-red-50 p-2 rounded-lg border border-red-100 inline-block">Bình luận đã bị gỡ bỏ.</p>
           ) : (
             <div className={`bg-gray-50 p-3 rounded-2xl rounded-tl-none border border-gray-100 text-sm text-gray-700 whitespace-pre-wrap break-words ${c.is_pinned ? 'border-indigo-100 bg-indigo-50/30' : ''}`}>
-              {c.content}
+              {renderCommentContent(c.content)}
             </div>
           )}
 
