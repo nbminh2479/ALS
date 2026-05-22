@@ -18,11 +18,11 @@ class TopicModel {
 
   factory TopicModel.fromJson(Map<String, dynamic> json) {
     return TopicModel(
-      id: json['id'] as String,
+      id: json['id']?.toString() ?? '',
       name: json['name'] as String,
       description: json['description'] as String?,
       iconUrl: json['icon_url'] as String?,
-      parentTopicId: json['parent_topic_id'] as String?,
+      parentTopicId: json['parent_topic_id']?.toString(),
       createdAt: DateTime.parse(json['created_at'] as String),
     );
   }

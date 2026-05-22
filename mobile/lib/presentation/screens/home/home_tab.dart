@@ -1,8 +1,14 @@
+import 'dart:convert';
+import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
 import '../../widgets/accessible_action_button.dart';
+import '../../../core/services/supabase_service.dart';
+import '../audio/audio_screen.dart';
 
-class HomeTab extends StatelessWidget {
+class HomeTab extends StatefulWidget {
   const HomeTab({
     super.key,
     required this.searchFieldController,
@@ -22,21 +28,463 @@ class HomeTab extends StatelessWidget {
   final double actionButtonSize;
   final double sectionSpacing;
 
+  @override
+  State<HomeTab> createState() => _HomeTabState();
+}
+
+class _HomeTabState extends State<HomeTab> {
   static const Color _primaryBlue = Color(0xFF392ACA);
+  static const int _homePageSize = 10;
+  static const int _searchPoolSize = 120;
+  static const String _fastApiUrlDefine = String.fromEnvironment(
+    'FASTAPI_URL',
+    defaultValue: '',
+  );
+  static const Duration _recommendTimeout = Duration(milliseconds: 1800);
+  int _recommendRequestSeq = 0;
+
+  List<Map<String, dynamic>> _lessons = [];
+  List<Map<String, dynamic>> _baseLessons = [];
+  List<_SearchEntry> _searchPool = <_SearchEntry>[];
+  bool _isLoading = true;
+  String _searchQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.searchFieldController?.addListener(_handleSearchChanged);
+    _loadHomeLessonsFast();
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.searchFieldController != widget.searchFieldController) {
+      oldWidget.searchFieldController?.removeListener(_handleSearchChanged);
+      widget.searchFieldController?.addListener(_handleSearchChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.searchFieldController?.removeListener(_handleSearchChanged);
+    super.dispose();
+  }
+
+  Future<void> _loadHomeLessonsFast() async {
+    setState(() => _isLoading = true);
+    await _fetchLatestLessons();
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    unawaited(_prefetchSearchPool());
+    unawaited(_fetchRecommendationsInBackground());
+  }
+
+  Future<void> _fetchRecommendationsInBackground() async {
+    try {
+      final userId = SupabaseService.currentUserId;
+      if (userId == null) {
+        return;
+      }
+
+      final historyResponse = await SupabaseService.client
+          .from('listening_history')
+          .select('lesson_id, lessons(topic_id)')
+          .eq('user_id', userId)
+          .order('listened_at', ascending: false)
+          .limit(1);
+          
+
+      if (historyResponse.isEmpty) {
+        debugPrint('User has no listening history.');
+      } else {
+        final lastLesson = historyResponse.first;
+        final topicId = lastLesson['lessons']['topic_id'];
+
+        if (topicId == null) return;
+
+        final requestId = ++_recommendRequestSeq;
+        final payload = {"source_topic_id": topicId, "top_k": 5};
+        final response = await _postPredictWithFallback(
+          requestId: requestId,
+          payload: payload,
+          tag: 'HomeTab',
+        );
+        if (response == null) return;
+
+        final data = jsonDecode(response.body);
+        final recommendations = data['recommendations'] as List;
+        final topicIds = recommendations.map((r) => r['topic_id']).toList();
+        debugPrint(
+          '[HomeTab][Recommend][$requestId] parsedTopicIds=$topicIds',
+        );
+
+        if (topicIds.isEmpty) return;
+
+        final recommendedLessons = await SupabaseService.client
+            .from('lessons')
+            .select(
+              'id, title, description, duration_seconds, created_at, '
+              'listen_count, avg_rating, rating_count, '
+              'profiles!lessons_creator_id_fkey(full_name)',
+            )
+            .filter('topic_id', 'in', '(${topicIds.join(',')})')
+            .eq('is_hidden', false)
+            .eq('is_approved', true)
+            .limit(_homePageSize);
+
+        if (!mounted) return;
+        _setBaseLessons(List<Map<String, dynamic>>.from(recommendedLessons));
+      }
+    } catch (e) {
+      debugPrint('Error fetching recommendations in background: $e');
+    }
+  }
+
+  List<Uri> _predictUris() {
+    final defined = _fastApiUrlDefine.trim();
+    if (defined.isNotEmpty) {
+      return [Uri.parse('$defined/predict')];
+    }
+
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return [
+        Uri.parse('http://10.0.2.2:8000/predict'),
+        Uri.parse('http://127.0.0.1:8000/predict'),
+      ];
+    }
+
+    return [Uri.parse('http://127.0.0.1:8000/predict')];
+  }
+
+  Future<http.Response?> _postPredictWithFallback({
+    required int requestId,
+    required Map<String, dynamic> payload,
+    required String tag,
+  }) async {
+    final uris = _predictUris();
+    Object? lastError;
+
+    for (final uri in uris) {
+      try {
+        final stopwatch = Stopwatch()..start();
+        debugPrint(
+          '[$tag][Recommend][$requestId] -> POST $uri payload=$payload',
+        );
+        final response = await http
+            .post(
+              uri,
+              headers: {"Content-Type": "application/json"},
+              body: jsonEncode(payload),
+            )
+            .timeout(_recommendTimeout);
+        stopwatch.stop();
+        debugPrint(
+          '[$tag][Recommend][$requestId] <- status=${response.statusCode} '
+          'timeMs=${stopwatch.elapsedMilliseconds} body=${response.body}',
+        );
+
+        if (response.statusCode == 200) {
+          return response;
+        }
+      } catch (error) {
+        lastError = error;
+        debugPrint('[$tag][Recommend][$requestId] !! $uri error=$error');
+      }
+    }
+
+    debugPrint(
+      '[$tag][Recommend][$requestId] All endpoints failed. '
+      'If testing on Android real device, run `adb reverse tcp:8000 tcp:8000` '
+      'or start FastAPI with `uvicorn main:app --host 0.0.0.0 --port 8000 --reload` '
+      'then set --dart-define FASTAPI_URL=http://<PC_LAN_IP>:8000 . '
+      'lastError=$lastError',
+    );
+    return null;
+  }
+
+  Future<void> _fetchLatestLessons() async {
+    try {
+      final latestLessons = await SupabaseService.client
+          .from('lessons')
+          .select(
+            'id, title, description, duration_seconds, created_at, '
+            'listen_count, avg_rating, rating_count, '
+            'profiles!lessons_creator_id_fkey(full_name)',
+          )
+          .eq('is_hidden', false)
+          .eq('is_approved', true)
+          .order('created_at', ascending: false)
+          .limit(_homePageSize);
+
+      if (mounted) {
+        _setBaseLessons(List<Map<String, dynamic>>.from(latestLessons));
+      }
+    } catch (e) {
+      debugPrint('Error fetching latest lessons: $e');
+    }
+  }
+
+  Future<void> _prefetchSearchPool() async {
+    try {
+      final response = await SupabaseService.client
+          .from('lessons')
+          .select(
+            'id, title, description, duration_seconds, created_at, '
+            'listen_count, avg_rating, rating_count, '
+            'profiles!lessons_creator_id_fkey(full_name)',
+          )
+          .eq('is_hidden', false)
+          .eq('is_approved', true)
+          .order('created_at', ascending: false)
+          .limit(_searchPoolSize);
+
+      final poolItems = List<Map<String, dynamic>>.from(response);
+      if (!mounted) return;
+      setState(() {
+        _searchPool = poolItems.map(_toSearchEntry).toList();
+      });
+
+      if (_searchQuery.trim().isNotEmpty) {
+        _applySearch(_searchQuery);
+      }
+    } catch (error) {
+      debugPrint('Error prefetching search pool: $error');
+    }
+  }
+
+  void _handleSearchChanged() {
+    final query = widget.searchFieldController?.text ?? '';
+    if (query == _searchQuery) return;
+    _searchQuery = query;
+    _applySearch(query);
+  }
+
+  void _setBaseLessons(List<Map<String, dynamic>> lessons) {
+    setState(() {
+      _baseLessons = lessons;
+      if (_searchQuery.trim().isEmpty) {
+        _lessons = lessons;
+      }
+    });
+  }
+
+  void _applySearch(String query) {
+    final normalized = _normalizeText(query).trim();
+    if (normalized.isEmpty) {
+      if (!mounted) return;
+      setState(() {
+        _lessons = _baseLessons;
+      });
+      return;
+    }
+
+    final source = _searchPool.isNotEmpty
+        ? _searchPool
+        : _baseLessons.map(_toSearchEntry).toList();
+    final scored = <_ScoredSearchEntry>[];
+    for (final entry in source) {
+      final score = _fuzzyScore(normalized, entry.searchBlob);
+      if (score > 0) {
+        scored.add(_ScoredSearchEntry(entry: entry, score: score));
+      }
+    }
+    scored.sort((a, b) => b.score.compareTo(a.score));
+
+    final result = scored
+        .take(_homePageSize)
+        .map((item) => item.entry.raw)
+        .toList(growable: false);
+
+    if (!mounted) return;
+    setState(() {
+      _lessons = result;
+    });
+  }
+
+  int _fuzzyScore(String query, String text) {
+    if (text.isEmpty || query.isEmpty) return 0;
+
+    var score = 0;
+    if (text.startsWith(query)) score += 160;
+    if (text.contains(query)) score += 120;
+
+    final queryTokens = query.split(RegExp(r'\s+')).where((t) => t.isNotEmpty);
+    final textTokens = text.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+
+    for (final token in queryTokens) {
+      if (text.contains(token)) {
+        score += 35;
+        continue;
+      }
+
+      var matched = false;
+      for (final word in textTokens) {
+        if (word.startsWith(token) || token.startsWith(word)) {
+          matched = true;
+          break;
+        }
+        final distance = _levenshtein(token, word);
+        if (distance <= 1 || (token.length >= 6 && distance <= 2)) {
+          matched = true;
+          break;
+        }
+      }
+      if (matched) score += 18;
+    }
+    return score;
+  }
+
+  int _levenshtein(String a, String b) {
+    if (a == b) return 0;
+    if (a.isEmpty) return b.length;
+    if (b.isEmpty) return a.length;
+    if ((a.length - b.length).abs() > 2) return 3;
+
+    final prev = List<int>.generate(b.length + 1, (i) => i);
+    final curr = List<int>.filled(b.length + 1, 0);
+
+    for (var i = 1; i <= a.length; i++) {
+      curr[0] = i;
+      for (var j = 1; j <= b.length; j++) {
+        final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
+        final deletion = prev[j] + 1;
+        final insertion = curr[j - 1] + 1;
+        final substitution = prev[j - 1] + cost;
+        curr[j] = deletion < insertion
+            ? (deletion < substitution ? deletion : substitution)
+            : (insertion < substitution ? insertion : substitution);
+      }
+
+      for (var j = 0; j <= b.length; j++) {
+        prev[j] = curr[j];
+      }
+    }
+    return prev[b.length];
+  }
+
+  String _normalizeText(String input) {
+    final lower = input.toLowerCase();
+    const map = <String, String>{
+      'à': 'a',
+      'á': 'a',
+      'ạ': 'a',
+      'ả': 'a',
+      'ã': 'a',
+      'â': 'a',
+      'ầ': 'a',
+      'ấ': 'a',
+      'ậ': 'a',
+      'ẩ': 'a',
+      'ẫ': 'a',
+      'ă': 'a',
+      'ằ': 'a',
+      'ắ': 'a',
+      'ặ': 'a',
+      'ẳ': 'a',
+      'ẵ': 'a',
+      'è': 'e',
+      'é': 'e',
+      'ẹ': 'e',
+      'ẻ': 'e',
+      'ẽ': 'e',
+      'ê': 'e',
+      'ề': 'e',
+      'ế': 'e',
+      'ệ': 'e',
+      'ể': 'e',
+      'ễ': 'e',
+      'ì': 'i',
+      'í': 'i',
+      'ị': 'i',
+      'ỉ': 'i',
+      'ĩ': 'i',
+      'ò': 'o',
+      'ó': 'o',
+      'ọ': 'o',
+      'ỏ': 'o',
+      'õ': 'o',
+      'ô': 'o',
+      'ồ': 'o',
+      'ố': 'o',
+      'ộ': 'o',
+      'ổ': 'o',
+      'ỗ': 'o',
+      'ơ': 'o',
+      'ờ': 'o',
+      'ớ': 'o',
+      'ợ': 'o',
+      'ở': 'o',
+      'ỡ': 'o',
+      'ù': 'u',
+      'ú': 'u',
+      'ụ': 'u',
+      'ủ': 'u',
+      'ũ': 'u',
+      'ư': 'u',
+      'ừ': 'u',
+      'ứ': 'u',
+      'ự': 'u',
+      'ử': 'u',
+      'ữ': 'u',
+      'ỳ': 'y',
+      'ý': 'y',
+      'ỵ': 'y',
+      'ỷ': 'y',
+      'ỹ': 'y',
+      'đ': 'd',
+    };
+
+    final buffer = StringBuffer();
+    for (final rune in lower.runes) {
+      final ch = String.fromCharCode(rune);
+      buffer.write(map[ch] ?? ch);
+    }
+    return buffer.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  String _channelName(Map<String, dynamic> lesson) {
+    final profile = lesson['profiles'];
+    if (profile is Map<String, dynamic>) {
+      return (profile['full_name'] ?? 'Kênh chưa rõ').toString();
+    }
+    if (profile is Map) {
+      return (profile['full_name'] ?? 'Kênh chưa rõ').toString();
+    }
+    return 'Kênh chưa rõ';
+  }
+
+  _SearchEntry _toSearchEntry(Map<String, dynamic> item) {
+    final title = (item['title'] ?? '').toString();
+    final channelName = _channelName(item);
+    return _SearchEntry(
+      raw: item,
+      searchBlob: _normalizeText('$title $channelName'),
+    );
+  }
+
+  Future<void> _onListenAudio(String lessonId) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AudioScreenWidget(lessonId: lessonId),
+      ),
+    );
+
+    if (!mounted) return;
+    unawaited(_fetchRecommendationsInBackground());
+  }
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final colorScheme = Theme.of(context).colorScheme;
 
-    const items = <Map<String, String>>[
-      {'title': 'Bài học số 1', 'subtitle': 'Giới thiệu cơ bản'},
-    ];
-
     return Column(
       children: [
         Container(
-          height: searchBarHeight,
+          height: widget.searchBarHeight,
           color: colorScheme.surface,
           child: Stack(
             children: [
@@ -44,15 +492,13 @@ class HomeTab extends StatelessWidget {
                 alignment: const AlignmentDirectional(-0.5, 0),
                 child: Semantics(
                   textField: true,
-                  label: 'Ô tìm kiếm',
+                  label: 'tìm kiếm',
                   hint: 'Nhập nội dung cần tìm',
                   child: SizedBox(
-                    width: searchFieldWidth,
+                    width: widget.searchFieldWidth,
                     child: TextFormField(
-                      controller: searchFieldController,
-                      focusNode: searchFieldFocusNode,
-                      autofocus: false,
-                      obscureText: false,
+                      controller: widget.searchFieldController,
+                      focusNode: widget.searchFieldFocusNode,
                       decoration: InputDecoration(
                         isDense: true,
                         hintText: 'Nhập nội dung cần tìm',
@@ -61,44 +507,17 @@ class HomeTab extends StatelessWidget {
                           fontSize: 18,
                         ),
                         enabledBorder: OutlineInputBorder(
-                          borderSide: const BorderSide(
-                            color: _primaryBlue,
-                            width: 1,
-                          ),
+                          borderSide: const BorderSide(color: _primaryBlue, width: 1),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         focusedBorder: OutlineInputBorder(
-                          borderSide: const BorderSide(
-                            color: Colors.transparent,
-                            width: 1,
-                          ),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        errorBorder: OutlineInputBorder(
-                          borderSide: BorderSide(
-                            color: colorScheme.error,
-                            width: 1,
-                          ),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        focusedErrorBorder: OutlineInputBorder(
-                          borderSide: BorderSide(
-                            color: colorScheme.error,
-                            width: 1,
-                          ),
+                          borderSide: const BorderSide(color: Colors.transparent, width: 1),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         filled: true,
                         fillColor: colorScheme.surface,
                       ),
-                      style: textTheme.bodyMedium?.copyWith(
-                        fontFamily: GoogleFonts.roboto().fontFamily,
-                      ),
-                      textAlign: TextAlign.start,
-                      cursorColor: colorScheme.onSurface,
-                      enableInteractiveSelection: true,
-                      validator: (value) =>
-                          searchFieldValidator?.call(context, value),
+                      style: textTheme.bodyMedium,
                     ),
                   ),
                 ),
@@ -108,64 +527,78 @@ class HomeTab extends StatelessWidget {
                 child: AccessibleActionButton(
                   icon: Icons.mic,
                   onPressed: () {},
-                  buttonSize: actionButtonSize,
+                  buttonSize: widget.actionButtonSize,
                   semanticLabel: 'Tìm kiếm bằng giọng nói',
-                  borderRadius: 8,
                 ),
               ),
             ],
           ),
         ),
-        SizedBox(height: sectionSpacing),
+        SizedBox(height: widget.sectionSpacing),
         Expanded(
           child: Container(
             color: colorScheme.surfaceContainerHighest,
-            child: ListView.separated(
-              padding: const EdgeInsets.all(10),
-              itemCount: items.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (context, index) {
-                final item = items[index];
-                return Material(
-                  color: Colors.transparent,
-                  child: Semantics(
-                    container: true,
-                    readOnly: true,
-                    label: '${item['title']}. ${item['subtitle']}',
-                    child: ListTile(
-                      title:
-                          Text(item['title']!, style: textTheme.titleLarge),
-                      subtitle: Text(
-                        item['subtitle']!,
-                        style: textTheme.labelMedium,
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
+                : _lessons.isEmpty
+                    ? Center(child: Text("Không có bài học", style: textTheme.titleMedium))
+                    : ListView.separated(
+                        padding: const EdgeInsets.all(10),
+                        itemCount: _lessons.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (context, index) {
+                          final item = _lessons[index];
+                          final title = item['title'] ?? 'Không có tiêu đề';
+                          final subtitle = item['description'] ?? '';
+                          final channelName = _channelName(item);
+                          final lessonId = item['id'].toString();
+
+                          return Material(
+                            color: Colors.transparent,
+                            child: Semantics(
+                              container: true,
+                              button: true,
+                              label: '$title. Kênh $channelName. $subtitle. Nhấn để phát',
+                              child: ListTile(
+                                onTap: () => _onListenAudio(lessonId),
+                                title: Text(title, style: textTheme.titleLarge),
+                                subtitle: Text(
+                                  subtitle.isNotEmpty
+                                      ? 'Kênh: $channelName\n$subtitle'
+                                      : 'Kênh: $channelName',
+                                  maxLines: 3,
+                                ),
+                                trailing: Icon(Icons.play_circle_fill, size: 32, color: colorScheme.onSurface.withValues(alpha: 0.7)),
+                                tileColor: colorScheme.surface,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                            ),
+                          );
+                        },
                       ),
-                      trailing: ExcludeSemantics(
-                        child: Icon(
-                          Icons.arrow_forward_ios_rounded,
-                          color:
-                              colorScheme.onSurface.withValues(alpha: 0.7),
-                          size: 24,
-                        ),
-                      ),
-                      tileColor: colorScheme.surface,
-                      contentPadding:
-                          const EdgeInsetsDirectional.fromSTEB(
-                        12,
-                        0,
-                        12,
-                        0,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
           ),
         ),
       ],
     );
   }
+}
+
+class _SearchEntry {
+  const _SearchEntry({
+    required this.raw,
+    required this.searchBlob,
+  });
+
+  final Map<String, dynamic> raw;
+  final String searchBlob;
+}
+
+class _ScoredSearchEntry {
+  const _ScoredSearchEntry({
+    required this.entry,
+    required this.score,
+  });
+
+  final _SearchEntry entry;
+  final int score;
 }

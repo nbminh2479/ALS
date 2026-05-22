@@ -53,7 +53,7 @@ class LessonModel {
       description: json['description'] as String?,
       audioUrl: json['audio_url'] as String,
       durationSeconds: json['duration_seconds'] as int? ?? 0,
-      topicId: json['topic_id'] as String,
+      topicId: json['topic_id']?.toString() ?? '',
       creatorId: json['creator_id'] as String,
       isApproved: json['is_approved'] as bool? ?? false,
       approvedBy: json['approved_by'] as String?,

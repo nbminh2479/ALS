@@ -1,0 +1,1574 @@
+﻿import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
+import 'package:just_audio/just_audio.dart';
+
+import '../../../core/services/supabase_service.dart';
+import '../../../data/models/comment_model.dart';
+import '../../../data/models/lesson_model.dart';
+import '../../../data/repositories/lesson_repository.dart';
+import '../channel/channel_detail_screen.dart';
+
+class AudioScreenWidget extends StatefulWidget {
+  const AudioScreenWidget({super.key, required this.lessonId});
+
+  final String lessonId;
+
+  @override
+  State<AudioScreenWidget> createState() => _AudioScreenWidgetState();
+}
+
+class _AudioScreenWidgetState extends State<AudioScreenWidget>
+    with SingleTickerProviderStateMixin {
+  static const Color _primaryBlue = Color(0xFF392ACA);
+  static const Color _dangerRed = Color(0xFFDF1519);
+  static const String _fastApiUrlDefine = String.fromEnvironment(
+    'FASTAPI_URL',
+    defaultValue: '',
+  );
+  static const Duration _recommendTimeout = Duration(milliseconds: 1800);
+
+  final LessonRepository _lessonRepository = LessonRepository();
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  final TextEditingController _commentController = TextEditingController();
+  final FocusNode _commentFocusNode = FocusNode();
+
+  late final TabController _tabController;
+  StreamSubscription<Duration>? _positionSubscription;
+  StreamSubscription<Duration?>? _durationSubscription;
+  StreamSubscription<PlayerState>? _playerStateSubscription;
+
+  final List<String> _lessonHistory = <String>[];
+  final Map<String, Duration> _savedPositions = <String, Duration>{};
+
+  int _historyIndex = -1;
+  int _currentTabIndex = 0;
+  String _currentLessonId = '';
+  String? _favoritePlaylistId;
+
+  LessonModel? _lesson;
+  List<_CommentThread> _commentThreads = <_CommentThread>[];
+  final Set<String> _expandedThreadIds = <String>{};
+  List<LessonModel> _relatedLessons = <LessonModel>[];
+
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
+
+  bool _isLoading = true;
+  bool _isSubmittingComment = false;
+  bool _isLoadingComments = false;
+  bool _isLoadingRelated = false;
+  bool _isPlaying = false;
+  bool _isFavorite = false;
+  bool _isLiked = false;
+  bool _isFollowingCreator = false;
+  bool _isFollowLoading = false;
+
+  int _followerCount = 0;
+  int _likeCount = 0;
+
+  String? _errorMessage;
+  int _activeLoadRequestId = 0;
+  int _recommendRequestSeq = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentLessonId = widget.lessonId;
+
+    _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(_handleTabChanged);
+
+    _positionSubscription = _audioPlayer.positionStream.listen((position) {
+      if (!mounted) return;
+      setState(() {
+        _position = position;
+      });
+    });
+
+    _durationSubscription = _audioPlayer.durationStream.listen((duration) {
+      if (!mounted) return;
+      setState(() {
+        _duration = duration ?? Duration.zero;
+      });
+    });
+
+    _playerStateSubscription = _audioPlayer.playerStateStream.listen((state) {
+      if (!mounted) return;
+
+      final isCompleted =
+          state.processingState == ProcessingState.completed &&
+          _duration > Duration.zero;
+
+      setState(() {
+        _isPlaying = state.playing;
+        if (isCompleted) {
+          _position = _duration;
+        }
+      });
+
+      if (isCompleted) {
+        _saveCurrentProgress(completed: true);
+      }
+    });
+
+    _pushToHistory(widget.lessonId);
+    _loadLessonById(widget.lessonId, restoreFromSession: false, addToHistory: false);
+  }
+
+  @override
+  void dispose() {
+    _tabController
+      ..removeListener(_handleTabChanged)
+      ..dispose();
+
+    _saveCurrentProgress();
+
+    _positionSubscription?.cancel();
+    _durationSubscription?.cancel();
+    _playerStateSubscription?.cancel();
+
+    _audioPlayer.dispose();
+    _commentController.dispose();
+    _commentFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _handleTabChanged() {
+    if (!mounted || _tabController.indexIsChanging) return;
+    if (_currentTabIndex == _tabController.index) return;
+
+    setState(() {
+      _currentTabIndex = _tabController.index;
+    });
+
+    final label = _currentTabIndex == 0 ? 'Bình luận' : 'Audio liên quan';
+    SemanticsService.announce(
+      'Đang ở tab $label',
+      Directionality.maybeOf(context) ?? TextDirection.ltr,
+    );
+  }
+
+  void _pushToHistory(String lessonId) {
+    if (_historyIndex >= 0 && _lessonHistory[_historyIndex] == lessonId) {
+      return;
+    }
+
+    if (_historyIndex < _lessonHistory.length - 1) {
+      _lessonHistory.removeRange(_historyIndex + 1, _lessonHistory.length);
+    }
+
+    _lessonHistory.add(lessonId);
+    _historyIndex = _lessonHistory.length - 1;
+  }
+
+  Future<void> _loadLessonById(
+    String lessonId, {
+    required bool restoreFromSession,
+    bool addToHistory = true,
+    bool autoPlay = true,
+  }) async {
+    final requestId = ++_activeLoadRequestId;
+    if (addToHistory) {
+      _pushToHistory(lessonId);
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+      _currentLessonId = lessonId;
+      _position = Duration.zero;
+      _duration = Duration.zero;
+    });
+
+    try {
+      final lesson = await _lessonRepository.getLessonById(lessonId);
+      if (requestId != _activeLoadRequestId) return;
+      if (lesson == null) {
+        throw Exception('Không tìm thấy audio cần phát.');
+      }
+
+      await _audioPlayer.setUrl(_resolveAudioUrl(lesson.audioUrl));
+      if (requestId != _activeLoadRequestId) return;
+
+      var resumePosition = Duration.zero;
+      if (restoreFromSession) {
+        resumePosition = _savedPositions[lessonId] ?? Duration.zero;
+      } else {
+        resumePosition = await _fetchPersistedPosition(lessonId);
+      }
+
+      if (resumePosition > Duration.zero) {
+        await _audioPlayer.seek(resumePosition);
+      }
+
+      if (autoPlay) {
+        unawaited(_audioPlayer.play());
+      }
+      if (requestId != _activeLoadRequestId) return;
+
+      if (!mounted) return;
+      setState(() {
+        _lesson = lesson;
+        _position = resumePosition;
+        _isLoading = false;
+      });
+
+      unawaited(_loadAuxiliaryDataForLesson(requestId));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Không thể tải audio. Chi tiết: $error';
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _loadAuxiliaryDataForLesson(int requestId) async {
+    try {
+      await Future.wait<void>(<Future<void>>[
+        _loadFollowSnapshot(),
+        _loadPlaylistState(),
+        _loadLikeState(),
+        _loadComments(),
+        _loadRelatedLessons(),
+      ]);
+    } catch (error) {
+      debugPrint('Load auxiliary data error: $error');
+    } finally {
+      if (requestId == _activeLoadRequestId && mounted) {
+        setState(() {});
+      }
+    }
+  }
+
+  Future<Duration> _fetchPersistedPosition(String lessonId) async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return Duration.zero;
+
+    try {
+      final List<dynamic> response = await SupabaseService.client
+          .from('listening_history')
+          .select('last_position_seconds')
+          .eq('user_id', userId)
+          .eq('lesson_id', lessonId)
+          .order('listened_at', ascending: false)
+          .limit(1);
+
+      if (response.isNotEmpty) {
+        final seconds = (response.first['last_position_seconds'] as num?)?.toInt() ?? 0;
+        return Duration(seconds: math.max(0, seconds));
+      }
+    } catch (error) {
+      debugPrint('Fetch persisted position error: $error');
+    }
+
+    return Duration.zero;
+  }
+
+  String _resolveAudioUrl(String audioPath) {
+    if (audioPath.startsWith('http://') || audioPath.startsWith('https://')) {
+      return audioPath;
+    }
+
+    final normalizedPath = audioPath.startsWith('audio-lessons/')
+        ? audioPath.replaceFirst('audio-lessons/', '')
+        : audioPath;
+    return SupabaseService.storage.from('audio-lessons').getPublicUrl(normalizedPath);
+  }
+
+  Future<void> _loadFollowSnapshot() async {
+    if (_lesson == null) return;
+
+    try {
+      final userId = SupabaseService.currentUserId;
+      final creatorId = _lesson!.creatorId;
+
+      final response = await SupabaseService.client
+          .from('follows')
+          .select('id')
+          .eq('following_id', creatorId);
+
+      var isFollowing = false;
+      if (userId != null && userId != creatorId) {
+        final existing = await SupabaseService.client
+            .from('follows')
+            .select('id')
+            .eq('following_id', creatorId)
+            .eq('follower_id', userId)
+            .limit(1);
+        isFollowing = (existing as List).isNotEmpty;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _followerCount = (response as List).length;
+        _isFollowingCreator = isFollowing;
+      });
+    } catch (error) {
+      debugPrint('Load follow snapshot error: $error');
+    }
+  }
+
+  Future<void> _toggleFollowCreator() async {
+    final userId = SupabaseService.currentUserId;
+    final lesson = _lesson;
+    if (lesson == null) return;
+
+    if (userId == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Vui lòng đăng nhập để theo dõi kênh.')),
+      );
+      return;
+    }
+
+    if (userId == lesson.creatorId) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Bạn không thể theo dõi kênh của chính mình.')),
+      );
+      return;
+    }
+
+    if (_isFollowLoading) return;
+
+    setState(() {
+      _isFollowLoading = true;
+    });
+
+    try {
+      if (_isFollowingCreator) {
+        await SupabaseService.client
+            .from('follows')
+            .delete()
+            .eq('following_id', lesson.creatorId)
+            .eq('follower_id', userId);
+      } else {
+        await SupabaseService.client.from('follows').insert({
+          'following_id': lesson.creatorId,
+          'follower_id': userId,
+        });
+      }
+
+      await _loadFollowSnapshot();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _isFollowingCreator ? 'Đang theo dõi kênh.' : 'Đã bỏ theo dõi kênh.',
+          ),
+        ),
+      );
+    } catch (error) {
+      debugPrint('Toggle follow creator error: $error');
+      await _loadFollowSnapshot();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không thể cập nhật theo dõi: $error')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isFollowLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _openCreatorChannel() async {
+    final lesson = _lesson;
+    if (lesson == null) return;
+
+    final selectedLessonId = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => CreatorChannelDetailScreen(
+          creatorId: lesson.creatorId,
+          creatorName: lesson.creatorName,
+          creatorAvatarUrl: lesson.creatorAvatarUrl,
+          currentLessonId: lesson.id,
+        ),
+      ),
+    );
+
+    if (!mounted || selectedLessonId == null || selectedLessonId == lesson.id) {
+      return;
+    }
+    await _openRelatedLesson(selectedLessonId);
+  }
+
+  Future<void> _loadPlaylistState() async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null || _lesson == null) return;
+
+    try {
+      final List<dynamic> playlists = await SupabaseService.client
+          .from('playlists')
+          .select('id')
+          .eq('owner_id', userId)
+          .eq('is_default_favorite', true)
+          .limit(1);
+
+      if (playlists.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _favoritePlaylistId = null;
+          _isFavorite = false;
+        });
+        return;
+      }
+
+      final playlistId = playlists.first['id'] as String;
+      final List<dynamic> items = await SupabaseService.client
+          .from('playlist_items')
+          .select('id')
+          .eq('playlist_id', playlistId)
+          .eq('lesson_id', _lesson!.id)
+          .limit(1);
+
+      if (!mounted) return;
+      setState(() {
+        _favoritePlaylistId = playlistId;
+        _isFavorite = items.isNotEmpty;
+      });
+    } catch (error) {
+      debugPrint('Load playlist state error: $error');
+    }
+  }
+
+  Future<void> _toggleFavorite() async {
+    if (_favoritePlaylistId == null || _lesson == null) return;
+
+    try {
+      if (_isFavorite) {
+        await SupabaseService.client
+            .from('playlist_items')
+            .delete()
+            .eq('playlist_id', _favoritePlaylistId!)
+            .eq('lesson_id', _lesson!.id);
+      } else {
+        await SupabaseService.client.from('playlist_items').insert({
+          'playlist_id': _favoritePlaylistId,
+          'lesson_id': _lesson!.id,
+        });
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _isFavorite = !_isFavorite;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không cập nhật được playlist yêu thích: $error')),
+      );
+    }
+  }
+
+  Future<void> _loadLikeState() async {
+    if (_lesson == null) return;
+
+    try {
+      final List<dynamic> likes = await SupabaseService.client
+          .from('ratings')
+          .select('id')
+          .eq('lesson_id', _lesson!.id)
+          .gte('score', 4);
+
+      var liked = false;
+      final userId = SupabaseService.currentUserId;
+      if (userId != null) {
+        final List<dynamic> userRating = await SupabaseService.client
+            .from('ratings')
+            .select('score')
+            .eq('lesson_id', _lesson!.id)
+            .eq('user_id', userId)
+            .limit(1);
+
+        if (userRating.isNotEmpty) {
+          final score = (userRating.first['score'] as num?)?.toInt() ?? 0;
+          liked = score >= 4;
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _likeCount = likes.length;
+        _isLiked = liked;
+      });
+    } catch (error) {
+      debugPrint('Load like state error: $error');
+    }
+  }
+
+  Future<void> _toggleLike() async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null || _lesson == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Vui lÃ²ng Ä‘Äƒng nháº­p Ä‘á»ƒ thÃ­ch audio.')),
+      );
+      return;
+    }
+
+    try {
+      if (_isLiked) {
+        await SupabaseService.client
+            .from('ratings')
+            .delete()
+            .eq('lesson_id', _lesson!.id)
+            .eq('user_id', userId);
+      } else {
+        await SupabaseService.client.from('ratings').upsert(
+          {
+            'lesson_id': _lesson!.id,
+            'user_id': userId,
+            'score': 5,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          onConflict: 'lesson_id,user_id',
+        );
+      }
+
+      await _loadLikeState();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không thể cập nhật lượt thích: $error')),
+      );
+    }
+  }
+
+  Future<void> _loadComments() async {
+    if (_lesson == null) return;
+
+    setState(() {
+      _isLoadingComments = true;
+    });
+
+    try {
+      final response = await SupabaseService.client
+          .from('comments')
+          .select(
+            'id, lesson_id, user_id, parent_comment_id, content, is_deleted, created_at, updated_at, '
+            'profiles!comments_user_id_fkey(full_name, avatar_url)',
+          )
+          .eq('lesson_id', _lesson!.id)
+          .eq('is_deleted', false)
+          .order('created_at', ascending: false);
+
+      final parsed = (response as List)
+          .map((item) => CommentModel.fromJson(Map<String, dynamic>.from(item)))
+          .toList();
+
+      if (!mounted) return;
+      setState(() {
+        _commentThreads = _buildCommentThreads(parsed);
+      });
+    } catch (error) {
+      debugPrint('Load comments error: $error');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingComments = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _submitComment() async {
+    final userId = SupabaseService.currentUserId;
+    final text = _commentController.text.trim();
+
+    if (_lesson == null || userId == null || text.isEmpty || _isSubmittingComment) {
+      return;
+    }
+
+    setState(() {
+      _isSubmittingComment = true;
+    });
+
+    try {
+      await SupabaseService.client.from('comments').insert({
+        'lesson_id': _lesson!.id,
+        'user_id': userId,
+        'content': text,
+      });
+
+      _commentController.clear();
+      _commentFocusNode.unfocus();
+      await _loadComments();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không thể gửi bình luận: $error')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmittingComment = false;
+        });
+      }
+    }
+  }
+
+  List<_CommentThread> _buildCommentThreads(List<CommentModel> comments) {
+    final byId = <String, CommentModel>{};
+    final repliesByParent = <String, List<CommentModel>>{};
+    final topLevel = <CommentModel>[];
+
+    for (final comment in comments) {
+      byId[comment.id] = comment;
+    }
+
+    for (final comment in comments) {
+      final parentId = comment.parentCommentId;
+      if (parentId == null || parentId.isEmpty || !byId.containsKey(parentId)) {
+        topLevel.add(comment);
+      } else {
+        repliesByParent.putIfAbsent(parentId, () => <CommentModel>[]).add(comment);
+      }
+    }
+
+    topLevel.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+    final threads = <_CommentThread>[];
+    for (final parent in topLevel) {
+      final replies = repliesByParent[parent.id] ?? <CommentModel>[];
+      replies.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      threads.add(_CommentThread(parent: parent, replies: replies));
+    }
+    return threads;
+  }
+
+  Future<void> _loadRelatedLessons() async {
+    if (_lesson == null) return;
+
+    setState(() {
+      _isLoadingRelated = true;
+    });
+
+    try {
+      final topicId = int.tryParse(_lesson!.topicId);
+      if (topicId == null) {
+        await _loadFallbackRelatedLessons();
+        return;
+      }
+
+      final requestId = ++_recommendRequestSeq;
+      final payload = {'source_topic_id': topicId, 'top_k': 8};
+      final response = await _postPredictWithFallback(
+        requestId: requestId,
+        payload: payload,
+      );
+      if (response == null) {
+        await _loadFallbackRelatedLessons();
+        return;
+      }
+
+      if (response.statusCode != 200) {
+        await _loadFallbackRelatedLessons();
+        return;
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final recommendations = data['recommendations'] as List<dynamic>? ?? <dynamic>[];
+      final topicIds = <int>[];
+
+      for (final item in recommendations) {
+        if (item is Map && item['topic_id'] is num) {
+          topicIds.add((item['topic_id'] as num).toInt());
+        }
+      }
+      debugPrint(
+        '[AudioScreen][Recommend][$requestId] parsedTopicIds=$topicIds',
+      );
+
+      if (topicIds.isEmpty) {
+        await _loadFallbackRelatedLessons();
+        return;
+      }
+
+      final lessonsResponse = await SupabaseService.client
+          .from('lessons')
+          .select('*, profiles!lessons_creator_id_fkey(full_name, avatar_url), topics(name)')
+          .filter('topic_id', 'in', '(${topicIds.join(',')})')
+          .eq('is_approved', true)
+          .eq('is_hidden', false)
+          .neq('id', _lesson!.id)
+          .order('created_at', ascending: false)
+          .limit(15);
+
+      final lessons = (lessonsResponse as List)
+          .map((item) => LessonModel.fromJson(Map<String, dynamic>.from(item)))
+          .where((lesson) => lesson.id != _lesson!.id)
+          .toList();
+
+      if (!mounted) return;
+      setState(() {
+        _relatedLessons = lessons;
+      });
+    } catch (error) {
+      debugPrint('Load related lessons error: $error');
+      await _loadFallbackRelatedLessons();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingRelated = false;
+        });
+      }
+    }
+  }
+
+  List<Uri> _predictUris() {
+    final defined = _fastApiUrlDefine.trim();
+    if (defined.isNotEmpty) {
+      return [Uri.parse('$defined/predict')];
+    }
+
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return [
+        Uri.parse('http://10.0.2.2:8000/predict'),
+        Uri.parse('http://127.0.0.1:8000/predict'),
+      ];
+    }
+
+    return [Uri.parse('http://127.0.0.1:8000/predict')];
+  }
+
+  Future<http.Response?> _postPredictWithFallback({
+    required int requestId,
+    required Map<String, dynamic> payload,
+  }) async {
+    final uris = _predictUris();
+    Object? lastError;
+
+    for (final uri in uris) {
+      try {
+        final stopwatch = Stopwatch()..start();
+        debugPrint(
+          '[AudioScreen][Recommend][$requestId] lessonId=${_lesson?.id} '
+          '-> POST $uri payload=$payload',
+        );
+        final response = await http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(payload),
+            )
+            .timeout(_recommendTimeout);
+        stopwatch.stop();
+        debugPrint(
+          '[AudioScreen][Recommend][$requestId] <- status=${response.statusCode} '
+          'timeMs=${stopwatch.elapsedMilliseconds} body=${response.body}',
+        );
+
+        if (response.statusCode == 200) {
+          return response;
+        }
+      } catch (error) {
+        lastError = error;
+        debugPrint('[AudioScreen][Recommend][$requestId] !! $uri error=$error');
+      }
+    }
+
+    debugPrint(
+      '[AudioScreen][Recommend][$requestId] All endpoints failed. '
+      'If testing on Android real device, run `adb reverse tcp:8000 tcp:8000` '
+      'or start FastAPI with `uvicorn main:app --host 0.0.0.0 --port 8000 --reload` '
+      'then set --dart-define FASTAPI_URL=http://<PC_LAN_IP>:8000 . '
+      'lastError=$lastError',
+    );
+    return null;
+  }
+
+  Future<void> _loadFallbackRelatedLessons() async {
+    if (_lesson == null) return;
+
+    try {
+      final parsedTopicId = int.tryParse(_lesson!.topicId);
+      final query = SupabaseService.client
+          .from('lessons')
+          .select('*, profiles!lessons_creator_id_fkey(full_name, avatar_url), topics(name)')
+          .eq('is_approved', true)
+          .eq('is_hidden', false)
+          .neq('id', _lesson!.id);
+
+      if (parsedTopicId != null) {
+        query.eq('topic_id', parsedTopicId);
+      } else {
+        query.eq('topic_id', _lesson!.topicId);
+      }
+
+      final response = await query.order('created_at', ascending: false).limit(10);
+      final lessons = (response as List)
+          .map((item) => LessonModel.fromJson(Map<String, dynamic>.from(item)))
+          .where((lesson) => lesson.id != _lesson!.id)
+          .toList();
+
+      if (!mounted) return;
+      setState(() {
+        _relatedLessons = lessons;
+      });
+    } catch (error) {
+      debugPrint('Fallback related lessons error: $error');
+      if (!mounted) return;
+      setState(() {
+        _relatedLessons = <LessonModel>[];
+      });
+    }
+  }
+
+  Future<void> _saveCurrentProgress({bool completed = false}) async {
+    if (_lesson == null) return;
+
+    _savedPositions[_currentLessonId] = _position;
+
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return;
+
+    final lastPosition = _position.inSeconds;
+    final durationSeconds = _duration.inSeconds;
+
+    try {
+      await SupabaseService.client.from('listening_history').insert({
+        'user_id': userId,
+        'lesson_id': _lesson!.id,
+        'listened_duration_seconds': math.max(lastPosition, 0),
+        'last_position_seconds': math.max(lastPosition, 0),
+        'completed': completed || (durationSeconds > 0 && lastPosition >= durationSeconds),
+        'listened_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    } catch (error) {
+      debugPrint('Save listening history error: $error');
+    }
+  }
+
+  Future<void> _togglePlayPause() async {
+    if (_audioPlayer.playing) {
+      await _audioPlayer.pause();
+      await _saveCurrentProgress();
+      return;
+    }
+    unawaited(_audioPlayer.play());
+  }
+
+  Future<void> _seekBySeconds(int offset) async {
+    final target = _position + Duration(seconds: offset);
+    final maxSeconds = _duration.inSeconds > 0 ? _duration.inSeconds : 0;
+    final clampedSeconds = target.inSeconds.clamp(0, maxSeconds).toInt();
+    await _audioPlayer.seek(Duration(seconds: clampedSeconds));
+  }
+
+  Future<void> _goToPreviousAudio() async {
+    if (_historyIndex <= 0) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Không có audio trước đó trong phiên nghe.')),
+      );
+      return;
+    }
+
+    await _saveCurrentProgress();
+    _historyIndex -= 1;
+
+    final targetLessonId = _lessonHistory[_historyIndex];
+    await _loadLessonById(
+      targetLessonId,
+      restoreFromSession: true,
+      addToHistory: false,
+      autoPlay: true,
+    );
+  }
+
+  Future<void> _goToNextAudio() async {
+    if (_historyIndex < _lessonHistory.length - 1) {
+      await _saveCurrentProgress();
+      _historyIndex += 1;
+      final targetLessonId = _lessonHistory[_historyIndex];
+      await _loadLessonById(
+        targetLessonId,
+        restoreFromSession: true,
+        addToHistory: false,
+        autoPlay: true,
+      );
+      return;
+    }
+
+    if (_relatedLessons.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Không có audio tiếp theo để phát.')),
+      );
+      return;
+    }
+
+    await _openRelatedLesson(_relatedLessons.first.id);
+  }
+
+  Future<void> _openRelatedLesson(String lessonId) async {
+    if (_lesson?.id == lessonId) return;
+
+    await _saveCurrentProgress();
+    _pushToHistory(lessonId);
+    await _loadLessonById(
+      lessonId,
+      restoreFromSession: false,
+      addToHistory: false,
+      autoPlay: true,
+    );
+  }
+
+  String _formatDuration(Duration duration) {
+    final totalSeconds = duration.inSeconds;
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
+
+    if (hours > 0) {
+      return '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    }
+    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  String _formatRelativeTime(DateTime time) {
+    final diff = DateTime.now().difference(time);
+    if (diff.inDays > 0) return '${diff.inDays} ngày';
+    if (diff.inHours > 0) return '${diff.inHours} giờ';
+    if (diff.inMinutes > 0) return '${diff.inMinutes} phút';
+    return '${math.max(diff.inSeconds, 1)} giây';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF9F9F9),
+      appBar: AppBar(
+        backgroundColor: _primaryBlue,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+          onPressed: () => Navigator.of(context).pop(),
+          tooltip: 'Quay láº¡i',
+        ),
+        title: Text(
+          _lesson?.title ?? 'Audio',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleLarge?.copyWith(
+            color: Colors.white,
+            fontFamily: GoogleFonts.roboto().fontFamily,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+      body: SafeArea(
+        child: _isLoading
+            ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
+            : _errorMessage != null
+            ? _buildErrorView(_errorMessage!)
+            : _lesson == null
+            ? _buildErrorView('Không tìm thấy dữ liệu audio.')
+            : Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildPlayerCard(theme),
+                          const SizedBox(height: 12),
+                          _buildMetaAndActions(theme),
+                          const SizedBox(height: 18),
+                          _buildTabs(theme),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Semantics(
+                    container: true,
+                    liveRegion: true,
+                    label: _currentTabIndex == 0
+                        ? 'Đang ở tab Bình luận'
+                        : 'Đang ở tab Audio liên quan',
+                    child: const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _buildErrorView(String message) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlayerCard(ThemeData theme) {
+    final durationSeconds = _duration.inSeconds;
+    final positionSeconds = _position.inSeconds.clamp(
+      0,
+      durationSeconds > 0 ? durationSeconds : 0,
+    );
+
+    return Semantics(
+      container: true,
+      label: 'Trình phát audio',
+      child: Card(
+        color: Colors.white,
+        elevation: 2,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _lesson?.title ?? '',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontFamily: GoogleFonts.roboto().fontFamily,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              InkWell(
+                onTap: _openCreatorChannel,
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 18,
+                        backgroundColor: const Color(0xFFE4E7F3),
+                        backgroundImage: _lesson?.creatorAvatarUrl?.isNotEmpty == true
+                            ? NetworkImage(_lesson!.creatorAvatarUrl!)
+                            : null,
+                        child: _lesson?.creatorAvatarUrl?.isNotEmpty == true
+                            ? null
+                            : Text(
+                                (_lesson?.creatorName?.trim().isNotEmpty == true
+                                        ? _lesson!.creatorName!
+                                        : 'K')
+                                    .characters
+                                    .first
+                                    .toUpperCase(),
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _lesson?.creatorName ?? 'Kênh chưa rõ',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              '$_followerCount người theo dõi',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                    ],
+                  ),
+                ),
+              ),
+              if (SupabaseService.currentUserId != null &&
+                  SupabaseService.currentUserId != _lesson?.creatorId)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Semantics(
+                    button: true,
+                    label: _isFollowingCreator
+                        ? 'Bỏ theo dõi kênh'
+                        : 'Theo dõi kênh',
+                    child: ElevatedButton.icon(
+                      onPressed: _isFollowLoading ? null : _toggleFollowCreator,
+                      icon: _isFollowLoading
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(
+                              _isFollowingCreator
+                                  ? Icons.check_circle_rounded
+                                  : Icons.person_add_alt_1_rounded,
+                            ),
+                      label: Text(_isFollowingCreator ? 'Đang theo dõi' : 'Theo dõi'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _isFollowingCreator
+                            ? const Color(0xFF2A2A2A)
+                            : _primaryBlue,
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              Slider(
+                value: positionSeconds.toDouble(),
+                min: 0,
+                max: durationSeconds > 0 ? durationSeconds.toDouble() : 1,
+                onChanged: durationSeconds > 0
+                    ? (value) async {
+                        await _audioPlayer.seek(Duration(seconds: value.toInt()));
+                      }
+                    : null,
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(_formatDuration(_position), style: theme.textTheme.bodySmall),
+                  Text(_formatDuration(_duration), style: theme.textTheme.bodySmall),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _buildControlButton(
+                    icon: Icons.skip_previous_rounded,
+                    semanticLabel: 'Audio trước đó',
+                    onPressed: _goToPreviousAudio,
+                  ),
+                  _buildControlButton(
+                    icon: Icons.replay_10_rounded,
+                    semanticLabel: 'Tua lùi 10 giây',
+                    onPressed: () => _seekBySeconds(-10),
+                  ),
+                  _buildControlButton(
+                    icon: _isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
+                    semanticLabel: _isPlaying ? 'Tạm dừng' : 'Phát',
+                    buttonSize: 72,
+                    iconSize: 42,
+                    fillColor: _dangerRed,
+                    onPressed: _togglePlayPause,
+                  ),
+                  _buildControlButton(
+                    icon: Icons.forward_10_rounded,
+                    semanticLabel: 'Tua tới 10 giây',
+                    onPressed: () => _seekBySeconds(10),
+                  ),
+                  _buildControlButton(
+                    icon: Icons.skip_next_rounded,
+                    semanticLabel: 'Audio tiếp theo',
+                    onPressed: _goToNextAudio,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+  Widget _buildControlButton({
+    required IconData icon,
+    required String semanticLabel,
+    required Future<void> Function() onPressed,
+    double buttonSize = 52,
+    double iconSize = 28,
+    Color fillColor = _primaryBlue,
+  }) {
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: SizedBox(
+        width: buttonSize,
+        height: buttonSize,
+        child: Material(
+          color: fillColor,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () {
+              onPressed();
+            },
+            child: Icon(icon, color: Colors.white, size: iconSize),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMetaAndActions(ThemeData theme) {
+    final lesson = _lesson!;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Mô tả audio',
+          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          lesson.description?.trim().isNotEmpty == true
+              ? lesson.description!
+              : 'Chưa có mô tả cho audio này.',
+          style: theme.textTheme.bodyMedium,
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            Semantics(
+              button: true,
+              label: _isFavorite
+                  ? 'Đã thêm vào playlist yêu thích, nhấn để bỏ'
+                  : 'Thêm vào playlist yêu thích',
+              child: ElevatedButton.icon(
+                onPressed: _favoritePlaylistId == null ? null : _toggleFavorite,
+                icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border),
+                label: Text(_isFavorite ? 'Đã yêu thích' : 'Yêu thích'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _isFavorite ? _dangerRed : _primaryBlue,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ),
+            Semantics(
+              button: true,
+              label: _isLiked ? 'Đã thích audio, nhấn để bỏ thích' : 'Thích audio',
+              child: ElevatedButton.icon(
+                onPressed: _toggleLike,
+                icon: Icon(_isLiked ? Icons.thumb_up : Icons.thumb_up_outlined),
+                label: Text('$_likeCount lượt thích'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _isLiked ? _dangerRed : _primaryBlue,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTabs(ThemeData theme) {
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TabBar(
+            controller: _tabController,
+            labelColor: _primaryBlue,
+            indicatorColor: _primaryBlue,
+            tabs: const [
+              Tab(text: 'Bình luận'),
+              Tab(text: 'Audio liên quan'),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 390,
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                _buildCommentsTab(theme),
+                _buildRelatedTab(theme),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCommentsTab(ThemeData theme) {
+    final commentsEnabled = _lesson?.allowComments ?? false;
+
+    return Column(
+      children: [
+        if (commentsEnabled)
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _commentController,
+                  focusNode: _commentFocusNode,
+                  decoration: const InputDecoration(
+                    hintText: 'Nhập bình luận...',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  minLines: 1,
+                  maxLines: 3,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Semantics(
+                button: true,
+                label: 'Gửi bình luận',
+                child: IconButton(
+                  onPressed: _isSubmittingComment ? null : _submitComment,
+                  icon: _isSubmittingComment
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.send_rounded),
+                ),
+              ),
+            ],
+          ),
+        if (!commentsEnabled)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'Audio này đang tắt bình luận.',
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: _isLoadingComments
+              ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
+              : _commentThreads.isEmpty
+              ? Center(
+                  child: Text('Chưa có bình luận nào.', style: theme.textTheme.bodyMedium),
+                )
+              : ListView.separated(
+                  itemCount: _commentThreads.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final thread = _commentThreads[index];
+                    final repliesCount = thread.replies.length;
+                    final isExpanded = _expandedThreadIds.contains(thread.parent.id);
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildCommentCard(
+                          theme: theme,
+                          comment: thread.parent,
+                          isReply: false,
+                          repliesCount: repliesCount,
+                        ),
+                        if (repliesCount > 0)
+                          Padding(
+                            padding: const EdgeInsetsDirectional.fromSTEB(44, 2, 0, 6),
+                            child: TextButton.icon(
+                              onPressed: () {
+                                setState(() {
+                                  if (isExpanded) {
+                                    _expandedThreadIds.remove(thread.parent.id);
+                                  } else {
+                                    _expandedThreadIds.add(thread.parent.id);
+                                  }
+                                });
+                              },
+                              icon: Icon(
+                                isExpanded
+                                    ? Icons.keyboard_arrow_up_rounded
+                                    : Icons.keyboard_arrow_down_rounded,
+                                color: _primaryBlue,
+                              ),
+                              label: Text(
+                                isExpanded
+                                    ? 'Ẩn $repliesCount phản hồi'
+                                    : 'Xem $repliesCount phản hồi',
+                              ),
+                            ),
+                          ),
+                        if (repliesCount > 0 && isExpanded)
+                          Padding(
+                            padding: const EdgeInsetsDirectional.fromSTEB(32, 0, 0, 0),
+                            child: Column(
+                              children: thread.replies
+                                  .map(
+                                    (reply) => _buildCommentCard(
+                                      theme: theme,
+                                      comment: reply,
+                                      isReply: true,
+                                      repliesCount: 0,
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCommentCard({
+    required ThemeData theme,
+    required CommentModel comment,
+    required bool isReply,
+    required int repliesCount,
+  }) {
+    final userName = comment.userName?.trim().isNotEmpty == true
+        ? comment.userName!
+        : 'NgÆ°á»i dÃ¹ng';
+    final isChannelOwner = _lesson != null && comment.userId == _lesson!.creatorId;
+    final isCurrentUser = SupabaseService.currentUserId == comment.userId;
+    final roleLabel = isChannelOwner ? 'Chủ kênh' : (isCurrentUser ? 'Bạn' : 'Người dùng');
+    final chipColor = isChannelOwner ? _primaryBlue : const Color(0xFFE8E8EE);
+    final chipTextColor = isChannelOwner ? Colors.white : Colors.black87;
+    final semanticReply =
+        repliesCount > 0 ? ' Có $repliesCount bình luận con.' : '';
+
+    return Semantics(
+      container: true,
+      label: '$roleLabel $userName bÃ¬nh luáº­n: ${comment.content}.$semanticReply',
+      child: Container(
+        margin: EdgeInsetsDirectional.fromSTEB(isReply ? 10 : 0, 2, 0, 6),
+        padding: const EdgeInsetsDirectional.fromSTEB(0, 4, 0, 2),
+        decoration: BoxDecoration(
+          border: isReply
+              ? const Border(
+                  left: BorderSide(
+                    color: Color(0xFFCFD3DF),
+                    width: 2,
+                  ),
+                )
+              : null,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: isChannelOwner ? _primaryBlue : const Color(0xFFE4E7F3),
+              child: Text(
+                userName.characters.first.toUpperCase(),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: isChannelOwner ? Colors.white : Colors.black87,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        userName,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: chipColor,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          roleLabel,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: chipTextColor,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        _formatRelativeTime(comment.createdAt),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: const Color(0xFF7A7F8E),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    comment.content,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRelatedTab(ThemeData theme) {
+    if (_isLoadingRelated) {
+      return const Center(child: CircularProgressIndicator(color: _primaryBlue));
+    }
+
+    if (_relatedLessons.isEmpty) {
+      return Center(
+        child: Text('Chưa có audio liên quan.', style: theme.textTheme.bodyMedium),
+      );
+    }
+
+    return ListView.separated(
+      itemCount: _relatedLessons.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (context, index) {
+        final lesson = _relatedLessons[index];
+
+        return Semantics(
+          container: true,
+          button: true,
+          label: '${lesson.title}. Nhấn để mở audio này.',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(lesson.title, style: theme.textTheme.titleMedium),
+            subtitle: Text(
+              '${lesson.creatorName ?? 'Kênh chưa rõ'} • ${lesson.topicName ?? 'Chủ đề chưa rõ'}',
+            ),
+            trailing: const Icon(Icons.play_circle_fill_rounded, color: _primaryBlue),
+            onTap: () => _openRelatedLesson(lesson.id),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _CommentThread {
+  const _CommentThread({
+    required this.parent,
+    required this.replies,
+  });
+
+  final CommentModel parent;
+  final List<CommentModel> replies;
+}
+
