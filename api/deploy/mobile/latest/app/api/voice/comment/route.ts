@@ -27,8 +27,7 @@ import {
 
 // ─── System instruction cho comment agent ──────────────────────────────────────
 const SYSTEM_INSTRUCTION = `
-Bạn là trợ lý AI viết bình luận cho ứng dụng ALS Learning — ứng dụng nghe sách nói dành cho người khiếm thị.
-
+Bạn là trợ lý AI viết bình luận cho ứng dụng ALS Learning — ứng dụng học kỹ năng sống qua audio dành cho người khiếm thị bẩm sinh.
 NHIỆM VỤ:
 Người dùng sẽ nói ý chính của bình luận bằng giọng nói (hoặc qua văn bản). Bạn cần:
 1. Triển khai ý chính thành một bình luận hoàn chỉnh, lịch sự, mạch lạc.

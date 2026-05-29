@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
-import '../../core/services/voice_command_service.dart';
-import '../gestures/volume_button_detector.dart';
+import '../core/services/voice_command_service.dart';
+import 'gestures/volume_button_detector.dart';
 
 /// Trạng thái của voice command controller.
 enum VoiceCommandState {

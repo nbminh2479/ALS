@@ -26,7 +26,7 @@ import { navigateRateLimiter } from "../../../lib/rate-limiter";
 
 // ─── System instruction cho navigation agent ──────────────────────────────────
 const SYSTEM_INSTRUCTION = `
-Bạn là một AI Agent điều hướng cho ứng dụng di động ALS Learning — ứng dụng nghe sách nói dành cho người khiếm thị.
+Bạn là một AI Agent điều hướng cho ứng dụng di động ALS Learning — ứng dụng học kỹ năng sống qua audio dành cho người khiếm thị bẩm sinh.
 
 NHIỆM VỤ: Phân tích câu nói hoặc văn bản của người dùng và trả về một JSON duy nhất để điều hướng ứng dụng.
 
