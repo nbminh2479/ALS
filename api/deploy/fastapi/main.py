@@ -14,7 +14,8 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="Recommendation System API", version="1.0.0")
 
 # Paths to models
-MODEL_DIR = r"D:\ALS\api\ml\models"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODEL_DIR = os.environ.get("MODEL_DIR", os.path.join(BASE_DIR, "models"))
 MODEL_PATH = os.path.join(MODEL_DIR, 'recommendation_ranking_model_v2.pkl')
 ARTIFACTS_PATH = os.path.join(MODEL_DIR, 'recommendation_ranking_artifacts_v2.pkl')
 

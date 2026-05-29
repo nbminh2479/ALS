@@ -73,73 +73,162 @@ class _HomeTabState extends State<HomeTab> {
 
   Future<void> _loadHomeLessonsFast() async {
     setState(() => _isLoading = true);
-    await _fetchLatestLessons();
+    await _fetchPersonalizedLessons();
 
     if (!mounted) return;
     setState(() => _isLoading = false);
 
     unawaited(_prefetchSearchPool());
-    unawaited(_fetchRecommendationsInBackground());
   }
 
-  Future<void> _fetchRecommendationsInBackground() async {
+  Future<void> _fetchPersonalizedLessons() async {
     try {
       final userId = SupabaseService.currentUserId;
       if (userId == null) {
-        return;
+        return await _fetchLatestLessonsFallback();
       }
 
-      final historyResponse = await SupabaseService.client
-          .from('listening_history')
-          .select('lesson_id, lessons(topic_id)')
-          .eq('user_id', userId)
-          .order('listened_at', ascending: false)
-          .limit(1);
-          
+      final List<Map<String, dynamic>> finalLessons = [];
+      final Set<int> existingIds = {};
 
-      if (historyResponse.isEmpty) {
-        debugPrint('User has no listening history.');
-      } else {
-        final lastLesson = historyResponse.first;
-        final topicId = lastLesson['lessons']['topic_id'];
+      // 1. Lấy các kênh đang theo dõi
+      final followsResponse = await SupabaseService.client
+          .from('follows')
+          .select('following_id')
+          .eq('follower_id', userId);
 
-        if (topicId == null) return;
+      final List<String> followingIds = (followsResponse as List)
+          .map((f) => f['following_id'].toString())
+          .toList();
 
-        final requestId = ++_recommendRequestSeq;
-        final payload = {"source_topic_id": topicId, "top_k": 5};
-        final response = await _postPredictWithFallback(
-          requestId: requestId,
-          payload: payload,
-          tag: 'HomeTab',
-        );
-        if (response == null) return;
-
-        final data = jsonDecode(response.body);
-        final recommendations = data['recommendations'] as List;
-        final topicIds = recommendations.map((r) => r['topic_id']).toList();
-        debugPrint(
-          '[HomeTab][Recommend][$requestId] parsedTopicIds=$topicIds',
-        );
-
-        if (topicIds.isEmpty) return;
-
-        final recommendedLessons = await SupabaseService.client
+      if (followingIds.isNotEmpty) {
+        // Lấy tối đa 5 bài mới nhất từ các kênh đang theo dõi
+        final channelLessons = await SupabaseService.client
             .from('lessons')
             .select(
               'id, title, description, duration_seconds, created_at, '
-              'listen_count, avg_rating, rating_count, '
+              'listen_count, avg_rating, rating_count, topic_id, creator_id, '
               'profiles!lessons_creator_id_fkey(full_name)',
             )
-            .filter('topic_id', 'in', '(${topicIds.join(',')})')
+            .filter('creator_id', 'in', '(${followingIds.map((e) => '"$e"').join(',')})')
             .eq('is_hidden', false)
             .eq('is_approved', true)
-            .limit(_homePageSize);
+            .order('created_at', ascending: false)
+            .limit(5);
 
-        if (!mounted) return;
-        _setBaseLessons(List<Map<String, dynamic>>.from(recommendedLessons));
+        for (final item in channelLessons) {
+          if (!existingIds.contains(item['id'])) {
+            existingIds.add(item['id']);
+            finalLessons.add(item);
+          }
+        }
+      }
+
+      // 2. Nếu chưa đủ 10 bài, lấy gợi ý từ lịch sử (dựa trên 10 bài gần nhất)
+      if (finalLessons.length < _homePageSize) {
+        final historyResponse = await SupabaseService.client
+            .from('listening_history')
+            .select('lesson_id, lessons(topic_id)')
+            .eq('user_id', userId)
+            .order('listened_at', ascending: false)
+            .limit(10);
+
+        if (historyResponse.isNotEmpty) {
+          // Tìm topic_id xuất hiện nhiều nhất trong 10 bài nghe gần đây
+          final topicCount = <int, int>{};
+          for (final row in historyResponse) {
+            final tId = row['lessons']?['topic_id'];
+            if (tId != null) {
+              topicCount[tId as int] = (topicCount[tId] ?? 0) + 1;
+            }
+          }
+
+          if (topicCount.isNotEmpty) {
+            final mostFrequentTopic = topicCount.entries
+                .reduce((a, b) => a.value > b.value ? a : b)
+                .key;
+
+            final requestId = ++_recommendRequestSeq;
+            final payload = {
+              "source_topic_id": mostFrequentTopic,
+              "top_k": _homePageSize - finalLessons.length
+            };
+            
+            final response = await _postPredictWithFallback(
+              requestId: requestId,
+              payload: payload,
+              tag: 'HomeTab-Personalized',
+            );
+
+            if (response != null) {
+              final data = jsonDecode(response.body);
+              final recommendations = data['recommendations'] as List;
+              final topicIds = recommendations.map((r) => r['topic_id']).toList();
+
+              if (topicIds.isNotEmpty) {
+                var query = SupabaseService.client
+                    .from('lessons')
+                    .select(
+                      'id, title, description, duration_seconds, created_at, '
+                      'listen_count, avg_rating, rating_count, topic_id, creator_id, '
+                      'profiles!lessons_creator_id_fkey(full_name)',
+                    )
+                    .filter('topic_id', 'in', '(${topicIds.join(',')})')
+                    .eq('is_hidden', false)
+                    .eq('is_approved', true);
+                
+                if (existingIds.isNotEmpty) {
+                   query = query.filter('id', 'not.in', '(${existingIds.join(',')})');
+                }
+
+                final recommendedLessons = await query.limit(_homePageSize - finalLessons.length);
+
+                for (final item in recommendedLessons) {
+                  if (!existingIds.contains(item['id'])) {
+                    existingIds.add(item['id']);
+                    finalLessons.add(item);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 3. Nếu vẫn chưa đủ, lấy bài mới nhất toàn cục bù vào
+      if (finalLessons.length < _homePageSize) {
+        var query = SupabaseService.client
+            .from('lessons')
+            .select(
+              'id, title, description, duration_seconds, created_at, '
+              'listen_count, avg_rating, rating_count, topic_id, creator_id, '
+              'profiles!lessons_creator_id_fkey(full_name)',
+            )
+            .eq('is_hidden', false)
+            .eq('is_approved', true);
+
+        if (existingIds.isNotEmpty) {
+           query = query.filter('id', 'not.in', '(${existingIds.join(',')})');
+        }
+
+        final fallbackLessons = await query
+            .order('created_at', ascending: false)
+            .limit(_homePageSize - finalLessons.length);
+
+        for (final item in fallbackLessons) {
+          if (!existingIds.contains(item['id'])) {
+            existingIds.add(item['id']);
+            finalLessons.add(item);
+          }
+        }
+      }
+
+      if (mounted) {
+        _setBaseLessons(finalLessons);
       }
     } catch (e) {
-      debugPrint('Error fetching recommendations in background: $e');
+      debugPrint('Error fetching personalized lessons: $e');
+      await _fetchLatestLessonsFallback();
     }
   }
 
@@ -205,13 +294,13 @@ class _HomeTabState extends State<HomeTab> {
     return null;
   }
 
-  Future<void> _fetchLatestLessons() async {
+  Future<void> _fetchLatestLessonsFallback() async {
     try {
       final latestLessons = await SupabaseService.client
           .from('lessons')
           .select(
             'id, title, description, duration_seconds, created_at, '
-            'listen_count, avg_rating, rating_count, '
+            'listen_count, avg_rating, rating_count, topic_id, creator_id, '
             'profiles!lessons_creator_id_fkey(full_name)',
           )
           .eq('is_hidden', false)
@@ -223,7 +312,7 @@ class _HomeTabState extends State<HomeTab> {
         _setBaseLessons(List<Map<String, dynamic>>.from(latestLessons));
       }
     } catch (e) {
-      debugPrint('Error fetching latest lessons: $e');
+      debugPrint('Error fetching latest lessons fallback: $e');
     }
   }
 
@@ -473,7 +562,7 @@ class _HomeTabState extends State<HomeTab> {
     );
 
     if (!mounted) return;
-    unawaited(_fetchRecommendationsInBackground());
+    unawaited(_fetchPersonalizedLessons());
   }
 
   @override
