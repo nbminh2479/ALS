@@ -1,0 +1,149 @@
+/**
+ * POST /api/voice/navigate
+ *
+ * Chức năng 1: Điều hướng Tab bằng giọng nói (Voice Navigation).
+ *
+ * Luồng:
+ *   Client gửi audio/text → Server Next.js → Gemini Live API (gemini-3.1-flash-live)
+ *   → Gemini trả JSON → Server → Client
+ *
+ * Request body:
+ *   { "audio": "<base64‑encoded PCM16 16kHz mono>" }
+ *   OR
+ *   { "text": "<transcript của lệnh giọng nói>" }
+ *
+ * Response (200):
+ *   { "intent": "navigate"|"next"|"previous"|"pause", "target": "..." }
+ */
+
+import { NextRequest, NextResponse } from "next/server";
+import {
+  sendToLiveApi,
+  VALID_SCREENS,
+  SCREEN_ALIASES,
+} from "../../../lib/gemini-live";
+import { navigateRateLimiter } from "../../../lib/rate-limiter";
+
+// ─── System instruction cho navigation agent ──────────────────────────────────
+const SYSTEM_INSTRUCTION = `
+Bạn là một AI Agent điều hướng cho ứng dụng di động ALS Learning — ứng dụng nghe sách nói dành cho người khiếm thị.
+
+NHIỆM VỤ: Phân tích câu nói hoặc văn bản của người dùng và trả về một JSON duy nhất để điều hướng ứng dụng.
+
+DANH SÁCH MÀN HÌNH HỢP LỆ (target):
+- home_tab         : Trang chủ
+- favorite_tab     : Yêu thích
+- channel_tab      : Kênh nội dung
+- history_tab      : Lịch sử nghe
+- audio_tab        : Phát audio
+- profile_tab      : Tài khoản / Hồ sơ cá nhân
+- notification_tab : Thông báo
+- settings_tab     : Cài đặt
+- search_tab       : Tìm kiếm
+- lesson_tab       : Bài học
+- quiz_tab         : Bài kiểm tra
+- playlist_tab     : Danh sách phát
+
+CÁC HÀNH ĐỘNG ĐIỀU KHIỂN AUDIO:
+- intent "next"     : Tua tới bài audio tiếp theo
+- intent "previous" : Quay lại bài audio trước đó
+- intent "pause"    : Tạm dừng phát audio
+
+QUY TẮC:
+1. Nếu người dùng yêu cầu chuyển đến một màn hình trong danh sách trên, trả về:
+   { "intent": "navigate", "target": "<tên target>" }
+2. Nếu người dùng yêu cầu điều khiển audio (tua tới, tua ngược, tạm dừng), trả về:
+   { "intent": "<next|previous|pause>", "target": "" }
+3. Nếu màn hình yêu cầu KHÔNG tồn tại trong danh sách, trả về:
+   { "intent": "navigate", "target": "not_exists" }
+4. CHỈ trả về JSON thuần, không giải thích, không markdown.
+`.trim();
+
+// ─── Helpers ───────────────────────────────────────────────────────────────────
+
+function normaliseTarget(raw: string): string {
+  if (!raw || raw === "not_exists") return "not_exists";
+  const lower = raw.toLowerCase().trim();
+  if (SCREEN_ALIASES[lower]) return SCREEN_ALIASES[lower];
+  if (lower.endsWith("_tab")) {
+    const base = lower.replace(/_tab$/, "");
+    if (VALID_SCREENS.has(base)) return lower;
+  }
+  if (VALID_SCREENS.has(lower)) return `${lower}_tab`;
+  return "not_exists";
+}
+
+function clientIp(req: NextRequest): string {
+  return (
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    req.headers.get("x-real-ip") ??
+    "unknown"
+  );
+}
+
+// ─── POST handler ──────────────────────────────────────────────────────────────
+
+export async function POST(req: NextRequest) {
+  // Rate-limit
+  const ip = clientIp(req);
+  const rl = navigateRateLimiter.check(ip);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "rate_limited", retryAfterMs: rl.retryAfterMs },
+      { status: 429 }
+    );
+  }
+
+  let body: { audio?: string; text?: string };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+  }
+
+  const { audio, text } = body;
+  if (!audio && !text) {
+    return NextResponse.json(
+      { error: "missing_input", message: "Provide 'audio' (base64 PCM16) or 'text'." },
+      { status: 400 }
+    );
+  }
+
+  try {
+    // ── Gửi đến Gemini Live API qua server trung gian ──
+    const inputForLive: { audio?: string; text?: string } = {};
+
+    if (audio) {
+      inputForLive.audio = audio;
+    } else if (text) {
+      inputForLive.text = `Người dùng nói: "${text}"\n\nPhân tích và trả JSON điều hướng.`;
+    }
+
+    const rawResponse = await sendToLiveApi(SYSTEM_INSTRUCTION, inputForLive);
+
+    // Parse JSON từ phản hồi Gemini
+    let parsed: { intent?: string; target?: string };
+    try {
+      parsed = JSON.parse(rawResponse);
+    } catch {
+      const fenced = rawResponse.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (fenced) {
+        parsed = JSON.parse(fenced[1].trim());
+      } else {
+        throw new Error(`Gemini returned non-JSON: ${rawResponse.slice(0, 200)}`);
+      }
+    }
+
+    const intent = parsed.intent ?? "navigate";
+    const target = intent === "navigate" ? normaliseTarget(parsed.target ?? "") : "";
+
+    return NextResponse.json({ intent, target });
+  } catch (error: unknown) {
+    console.error("[voice/navigate] Error:", error);
+    const message = error instanceof Error ? error.message : String(error);
+    return NextResponse.json(
+      { error: "server_error", message },
+      { status: 500 }
+    );
+  }
+}
