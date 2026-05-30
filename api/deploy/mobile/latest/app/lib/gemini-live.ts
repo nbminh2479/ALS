@@ -88,6 +88,7 @@ export async function sendToLiveApi(
         parts: [{ text: systemInstruction }],
       },
       temperature: 0,
+      responseMimeType: "application/json",
     },
   });
 
