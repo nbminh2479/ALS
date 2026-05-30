@@ -11,13 +11,9 @@ class VoiceCommandOverlay extends StatelessWidget {
   const VoiceCommandOverlay({
     super.key,
     required this.controller,
-    this.onTextSubmitted,
   });
 
   final VoiceCommandController controller;
-
-  /// Callback khi người dùng nhập text thay vì dùng mic (dev/test mode).
-  final void Function(String text)? onTextSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +25,6 @@ class VoiceCommandOverlay extends StatelessWidget {
         return _VoiceOverlayContent(
           state: controller.state,
           onCancel: controller.cancel,
-          onTextSubmitted: onTextSubmitted,
         );
       },
     );
@@ -40,12 +35,10 @@ class _VoiceOverlayContent extends StatefulWidget {
   const _VoiceOverlayContent({
     required this.state,
     required this.onCancel,
-    this.onTextSubmitted,
   });
 
   final VoiceCommandState state;
   final VoidCallback onCancel;
-  final void Function(String text)? onTextSubmitted;
 
   @override
   State<_VoiceOverlayContent> createState() => _VoiceOverlayContentState();
@@ -54,7 +47,6 @@ class _VoiceOverlayContent extends StatefulWidget {
 class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulseController;
-  final TextEditingController _textController = TextEditingController();
 
   @override
   void initState() {
@@ -68,7 +60,6 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
   @override
   void dispose() {
     _pulseController.dispose();
-    _textController.dispose();
     super.dispose();
   }
 
@@ -158,45 +149,6 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
                     ),
                   ),
 
-                  // Text input fallback (for development/testing)
-                  if (isListening && widget.onTextSubmitted != null) ...[
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _textController,
-                            decoration: const InputDecoration(
-                              hintText: 'Nhập lệnh (test mode)...',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                              contentPadding: EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                            ),
-                            onSubmitted: (text) {
-                              if (text.trim().isNotEmpty) {
-                                widget.onTextSubmitted?.call(text.trim());
-                                _textController.clear();
-                              }
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        IconButton(
-                          icon: const Icon(Icons.send, color: Color(0xFF392ACA)),
-                          onPressed: () {
-                            final text = _textController.text.trim();
-                            if (text.isNotEmpty) {
-                              widget.onTextSubmitted?.call(text);
-                              _textController.clear();
-                            }
-                          },
-                        ),
-                      ],
-                    ),
-                  ],
 
                   const SizedBox(height: 16),
 

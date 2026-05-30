@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 
@@ -14,6 +15,11 @@ import '../../../data/models/comment_model.dart';
 import '../../../data/models/lesson_model.dart';
 import '../../../data/repositories/lesson_repository.dart';
 import '../channel/channel_detail_screen.dart';
+import '../../../accessibility/voice_command_controller.dart';
+import '../../../core/services/voice_command_service.dart';
+import '../../widgets/voice_command_overlay.dart';
+import '../../../config/routes/app_routes.dart';
+import '../../../core/utils/app_navigator.dart';
 
 class AudioScreenWidget extends StatefulWidget {
   const AudioScreenWidget({super.key, required this.lessonId});
@@ -40,6 +46,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   final FocusNode _commentFocusNode = FocusNode();
 
   late final TabController _tabController;
+  late final VoiceCommandController _voiceController;
   StreamSubscription<Duration>? _positionSubscription;
   StreamSubscription<Duration?>? _durationSubscription;
   StreamSubscription<PlayerState>? _playerStateSubscription;
@@ -65,6 +72,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   bool _isLoadingComments = false;
   bool _isLoadingRelated = false;
   bool _isPlaying = false;
+  bool _wasPlayingBeforeVoiceCommand = false;
   bool _isFavorite = false;
   bool _isLiked = false;
   bool _isFollowingCreator = false;
@@ -84,6 +92,29 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
     _tabController = TabController(length: 2, vsync: this);
     _tabController.addListener(_handleTabChanged);
+
+    _voiceController = VoiceCommandController(
+      onStateChanged: (state) {
+        if (!mounted) return;
+        if (state == VoiceCommandState.listening) {
+          _wasPlayingBeforeVoiceCommand = _isPlaying;
+          if (_isPlaying) {
+            _audioPlayer.pause();
+          }
+        } else if (state == VoiceCommandState.idle) {
+          // Khi kết thúc (kể cả nói xong hoặc huỷ) nếu nó idle mà không có lệnh chuyển trang thì tự bật lại nhạc
+          if (_wasPlayingBeforeVoiceCommand && !_isPlaying) {
+            _audioPlayer.play();
+          }
+        }
+      },
+      onNavigationResult: _handleVoiceCommand,
+      onError: (msg) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      },
+    );
+    _voiceController.startListeningForVolumeButton();
 
     _positionSubscription = _audioPlayer.positionStream.listen((position) {
       if (!mounted) return;
@@ -124,6 +155,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
   @override
   void dispose() {
+    _voiceController.dispose();
     _tabController
       ..removeListener(_handleTabChanged)
       ..dispose();
@@ -135,9 +167,90 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     _playerStateSubscription?.cancel();
 
     _audioPlayer.dispose();
+
     _commentController.dispose();
     _commentFocusNode.dispose();
     super.dispose();
+  }
+
+  void _handleVoiceCommand(VoiceNavigationResult result) async {
+    if (!mounted) return;
+
+    final tts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
+
+    if (result.isNotExists) {
+      _wasPlayingBeforeVoiceCommand = true; // Yêu cầu nó tự bật lại nhạc
+      return; // Việc đọc TTS đã được VoiceCommandController xử lý (nếu có)
+    }
+
+    if (result.intent == 'navigate') {
+      _wasPlayingBeforeVoiceCommand = false;
+      
+      final target = result.target;
+      final tts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
+
+      final routeMap = <String, String>{
+        'profile_tab': AppRoutes.profile,
+        'notification_tab': AppRoutes.notification,
+        'settings_tab': AppRoutes.settings,
+        'search_tab': AppRoutes.search,
+        'lesson_tab': AppRoutes.lesson,
+        'quiz_tab': AppRoutes.quiz,
+        'playlist_tab': AppRoutes.playlist,
+      };
+
+      if (routeMap.containsKey(target)) {
+        await _audioPlayer.stop();
+        AppNavigator.replaceWithNamed(context, routeMap[target]!);
+        await tts.speak('Đã chuyển đến trang thành công.');
+      } else {
+        // Map tab names to tab index for home_page
+        int tabIndex = 0;
+        if (target == 'favorite_tab') tabIndex = 1;
+        if (target == 'channel_tab') tabIndex = 2;
+        if (target == 'history_tab') tabIndex = 3;
+
+        await _audioPlayer.stop();
+        
+        // Không dùng pushNamedAndRemoveUntil vì nó sẽ tiêu diệt và tạo lại HomePageWidget
+        // gây ra lỗi giật lag / treo ứng dụng khi ExoPlayer đang giải phóng Surface.
+        // Thay vào đó, ta truyền tín hiệu đổi tab và pop về HomePage đang tồn tại.
+        AppNavigator.homeTabIndexNotifier.value = tabIndex;
+        Navigator.of(context).popUntil((route) => route.settings.name == AppRoutes.home);
+        
+        await tts.speak('Đã chuyển đến trang thành công.');
+      }
+    } else if (result.intent == 'forward') {
+      // Tua tới 10s
+      final newPos = _position + const Duration(seconds: 10);
+      await _audioPlayer.seek(newPos > _duration ? _duration : newPos);
+      _wasPlayingBeforeVoiceCommand = true;
+    } else if (result.intent == 'rewind') {
+      // Tua lui 10s
+      final newPos = _position - const Duration(seconds: 10);
+      await _audioPlayer.seek(newPos < Duration.zero ? Duration.zero : newPos);
+      _wasPlayingBeforeVoiceCommand = true;
+    } else if (result.intent == 'next') {
+      // Chuyển sang bài kế tiếp
+      _wasPlayingBeforeVoiceCommand = true;
+      if (_historyIndex < _lessonHistory.length - 1 || _relatedLessons.isNotEmpty) {
+        await _goToNextAudio();
+      } else {
+        await tts.speak('Không còn đoạn âm thanh kế tiếp.');
+      }
+    } else if (result.intent == 'previous') {
+      // Quay lại bài trước đó
+      _wasPlayingBeforeVoiceCommand = true;
+      if (_historyIndex > 0) {
+        await _goToPreviousAudio();
+      } else {
+        await tts.speak('Không có đoạn âm thanh trước đó.');
+      }
+    } else if (result.intent == 'pause') {
+      // Dừng nhạc
+      await _audioPlayer.pause();
+      _wasPlayingBeforeVoiceCommand = false;
+    }
   }
 
   void _handleTabChanged() {
@@ -867,7 +980,23 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   }
 
   Future<void> _goToPreviousAudio() async {
-    if (_historyIndex <= 0) {
+    if (_historyIndex > 0) {
+      await _saveCurrentProgress();
+      _historyIndex -= 1;
+
+      final targetLessonId = _lessonHistory[_historyIndex];
+      await _loadLessonById(
+        targetLessonId,
+        restoreFromSession: true,
+        addToHistory: false,
+        autoPlay: true,
+      );
+      return;
+    }
+
+    // Nếu không có lịch sử cục bộ, ta dùng "đường tà đạo": truy xuất từ Supabase listening_history
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Không có audio trước đó trong phiên nghe.')),
@@ -875,15 +1004,57 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       return;
     }
 
-    await _saveCurrentProgress();
-    _historyIndex -= 1;
+    try {
+      // Lấy danh sách lịch sử nghe gần nhất
+      final response = await SupabaseService.client
+          .from('listening_history')
+          .select('lesson_id')
+          .eq('user_id', userId)
+          .order('listened_at', ascending: false)
+          .limit(10); // Lấy 10 bài gần nhất
+          
+      final historyList = response as List;
+      // Tìm vị trí bài hiện tại trong mảng lịch sử (nếu có)
+      int currentIndexInHistory = -1;
+      for (int i = 0; i < historyList.length; i++) {
+        if (historyList[i]['lesson_id'] == _lesson?.id) {
+          currentIndexInHistory = i;
+          break;
+        }
+      }
 
-    final targetLessonId = _lessonHistory[_historyIndex];
-    await _loadLessonById(
-      targetLessonId,
-      restoreFromSession: true,
-      addToHistory: false,
-      autoPlay: true,
+      // Bài trước đó trong thời gian sẽ nằm ở vị trí i + 1 (vì order descending)
+      if (currentIndexInHistory != -1 && currentIndexInHistory + 1 < historyList.length) {
+        final targetLessonId = historyList[currentIndexInHistory + 1]['lesson_id'];
+        await _saveCurrentProgress();
+        await _loadLessonById(
+          targetLessonId,
+          restoreFromSession: true,
+          addToHistory: true, // Thêm vào lịch sử cục bộ
+          autoPlay: true,
+        );
+        return;
+      } else if (currentIndexInHistory == -1 && historyList.isNotEmpty) {
+        // Nếu bài hiện tại không có trong top 10 (hiếm khi), hoặc bị xoá, lấy bài gần nhất
+        final targetLessonId = historyList[0]['lesson_id'];
+        if (targetLessonId != _lesson?.id) {
+          await _saveCurrentProgress();
+          await _loadLessonById(
+            targetLessonId,
+            restoreFromSession: true,
+            addToHistory: true,
+            autoPlay: true,
+          );
+          return;
+        }
+      }
+    } catch (error) {
+      debugPrint('Error fetching previous audio from Supabase: $error');
+    }
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Không có audio trước đó trong lịch sử.')),
     );
   }
 
@@ -949,61 +1120,77 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF9F9F9),
-      appBar: AppBar(
-        backgroundColor: _primaryBlue,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-          onPressed: () => Navigator.of(context).pop(),
-          tooltip: 'Quay láº¡i',
-        ),
-        title: Text(
-          _lesson?.title ?? 'Audio',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.titleLarge?.copyWith(
-            color: Colors.white,
-            fontFamily: GoogleFonts.roboto().fontFamily,
-            fontWeight: FontWeight.w700,
+    return Stack(
+      children: [
+        Scaffold(
+          backgroundColor: const Color(0xFFF9F9F9),
+          appBar: AppBar(
+            backgroundColor: _primaryBlue,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+              onPressed: () => Navigator.of(context).pop(),
+              tooltip: 'Quay lại',
+            ),
+            title: Text(
+              _lesson?.title ?? 'Audio',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleLarge?.copyWith(
+                color: Colors.white,
+                fontFamily: GoogleFonts.roboto().fontFamily,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          body: SafeArea(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
+                : _errorMessage != null
+                ? _buildErrorView(_errorMessage!)
+                : _lesson == null
+                ? _buildErrorView('Không tìm thấy dữ liệu audio.')
+                : Column(
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _buildPlayerCard(theme),
+                              const SizedBox(height: 12),
+                              _buildMetaAndActions(theme),
+                              const SizedBox(height: 18),
+                              _buildTabs(theme),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Semantics(
+                        container: true,
+                        liveRegion: true,
+                        label: _currentTabIndex == 0
+                            ? 'Đang ở tab Bình luận'
+                            : 'Đang ở tab Audio liên quan',
+                        child: const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
           ),
         ),
-      ),
-      body: SafeArea(
-        child: _isLoading
-            ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
-            : _errorMessage != null
-            ? _buildErrorView(_errorMessage!)
-            : _lesson == null
-            ? _buildErrorView('Không tìm thấy dữ liệu audio.')
-            : Column(
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _buildPlayerCard(theme),
-                          const SizedBox(height: 12),
-                          _buildMetaAndActions(theme),
-                          const SizedBox(height: 18),
-                          _buildTabs(theme),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Semantics(
-                    container: true,
-                    liveRegion: true,
-                    label: _currentTabIndex == 0
-                        ? 'Đang ở tab Bình luận'
-                        : 'Đang ở tab Audio liên quan',
-                    child: const SizedBox.shrink(),
-                  ),
-                ],
+        // ─── Voice Command Overlay (trên cùng Stack) ───────────────────
+        ListenableBuilder(
+          listenable: _voiceController,
+          builder: (context, _) {
+            if (_voiceController.isIdle) return const SizedBox.shrink();
+            return Positioned.fill(
+              child: VoiceCommandOverlay(
+                controller: _voiceController,
               ),
-      ),
+            );
+          },
+        ),
+      ],
     );
   }
 

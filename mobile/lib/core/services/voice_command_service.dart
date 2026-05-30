@@ -87,12 +87,12 @@ class VoiceCommandService {
 
     if (defaultTargetPlatform == TargetPlatform.android) {
       return [
-        'http://10.0.2.2:3002', // Android emulator
-        'http://127.0.0.1:3002', // Fallback
+        'https://als-voice-server.vercel.app', // Production
+        'http://10.0.2.2:3000', // Android emulator (Local)
       ];
     }
 
-    return ['http://127.0.0.1:3002'];
+    return ['https://als-voice-server.vercel.app', 'http://127.0.0.1:3000'];
   }
 
   // ─── Voice Navigation ──────────────────────────────────────────────────────

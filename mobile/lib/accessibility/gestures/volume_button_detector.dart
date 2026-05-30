@@ -5,66 +5,109 @@ import 'package:flutter/services.dart';
 
 /// Phát hiện sự kiện giữ nút giảm âm lượng trong 1.5 giây.
 ///
-/// Sử dụng [HardwareKeyboard] để lắng nghe Volume Down key events.
-/// Khi phát hiện người dùng giữ nút đủ lâu, gọi [onActivated].
-///
-/// Cách dùng:
-/// ```dart
-/// final detector = VolumeButtonDetector(onActivated: _startVoiceCommand);
-/// detector.start();
-/// // ...
-/// detector.dispose();
-/// ```
+/// Hỗ trợ cả 2 nền tảng:
+/// 1. Android: Sử dụng MethodChannel từ MainActivity.kt để chặn hoàn toàn hệ thống
+/// 2. iOS/Fallback: Sử dụng HardwareKeyboard với Timer 1.5 giây.
 class VolumeButtonDetector {
-  VolumeButtonDetector({required this.onActivated});
+  VolumeButtonDetector({required this.onActivated, this.onDeactivated});
 
   /// Callback khi phát hiện giữ Volume Down đủ 1.5 giây.
   final VoidCallback onActivated;
+  
+  /// Callback khi người dùng thả nút Volume Down ra sau khi đã kích hoạt.
+  final VoidCallback? onDeactivated;
 
-  /// Thời gian cần giữ (milliseconds).
   static const int _holdDurationMs = 1500;
+  static const MethodChannel _methodChannel = MethodChannel('com.als.als_mobile/volume_button');
+
+  static Future<void> resetAndroidRecordingState() async {
+    try {
+      await _methodChannel.invokeMethod('resetRecordingState');
+    } catch (e) {
+      debugPrint('[VolumeButtonDetector] Error resetting state: $e');
+    }
+  }
 
   Timer? _holdTimer;
   bool _isVolumeDownPressed = false;
   bool _isListening = false;
+  bool _hasActivated = false;
+
+  static final List<VolumeButtonDetector> _instances = [];
+  static bool _isGlobalMethodChannelSetup = false;
+
+  static void _setupGlobalMethodChannel() {
+    if (_isGlobalMethodChannelSetup) return;
+    _isGlobalMethodChannelSetup = true;
+
+    _methodChannel.setMethodCallHandler((call) async {
+      if (_instances.isEmpty) return;
+      final current = _instances.last;
+
+      if (call.method == 'onVoiceCommandActivated') {
+        current._hasActivated = true;
+        HapticFeedback.heavyImpact();
+        current.onActivated();
+      } else if (call.method == 'onVoiceCommandDeactivated') {
+        if (current._hasActivated) {
+          current._hasActivated = false;
+          current.onDeactivated?.call();
+        }
+      }
+    });
+  }
 
   /// Bắt đầu lắng nghe sự kiện phím cứng.
   void start() {
     if (_isListening) return;
     _isListening = true;
+    _hasActivated = false;
+    _instances.add(this);
     HardwareKeyboard.instance.addHandler(_onKeyEvent);
-    debugPrint('[VolumeButtonDetector] Started listening for Volume Down hold');
+    _setupGlobalMethodChannel();
+    debugPrint('[VolumeButtonDetector] Started listening. Total instances: ${_instances.length}');
   }
 
   /// Dừng lắng nghe và giải phóng tài nguyên.
   void dispose() {
+    if (!_isListening) return;
     _isListening = false;
+    _instances.remove(this);
     HardwareKeyboard.instance.removeHandler(_onKeyEvent);
+    
+    if (_instances.isEmpty) {
+      _methodChannel.setMethodCallHandler(null);
+      _isGlobalMethodChannelSetup = false;
+    }
+    
     _cancelTimer();
-    debugPrint('[VolumeButtonDetector] Disposed');
+    debugPrint('[VolumeButtonDetector] Disposed. Remaining instances: ${_instances.length}');
   }
 
   bool _onKeyEvent(KeyEvent event) {
-    // Phím Volume Down trên Android/iOS
+    // Phím Volume Down trên iOS/Android (fallback)
     final isVolumeDown = event.logicalKey == LogicalKeyboardKey.audioVolumeDown;
     if (!isVolumeDown) return false;
 
     if (event is KeyDownEvent) {
       if (!_isVolumeDownPressed) {
         _isVolumeDownPressed = true;
+        _hasActivated = false;
         _startHoldTimer();
       }
-      // Chặn hệ thống xử lý Volume Down (không giảm âm lượng thiết bị)
-      return true;
+      return true; // Cố gắng chặn hệ thống
     }
 
     if (event is KeyUpEvent) {
       _isVolumeDownPressed = false;
       _cancelTimer();
+      if (_hasActivated) {
+        _hasActivated = false;
+        onDeactivated?.call();
+      }
       return true;
     }
 
-    // KeyRepeatEvent — bỏ qua nhưng vẫn chặn
     if (event is KeyRepeatEvent) {
       return true;
     }
@@ -79,10 +122,10 @@ class VolumeButtonDetector {
       () {
         if (_isVolumeDownPressed) {
           debugPrint(
-            '[VolumeButtonDetector] Volume Down held for ${_holdDurationMs}ms — activating!',
+            '[VolumeButtonDetector] Volume Down held for ${_holdDurationMs}ms (Dart Fallback) — activating!',
           );
-          // Phản hồi haptic để người dùng biết đã kích hoạt
           HapticFeedback.heavyImpact();
+          _hasActivated = true;
           onActivated();
         }
       },

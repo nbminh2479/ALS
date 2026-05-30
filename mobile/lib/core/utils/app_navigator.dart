@@ -4,6 +4,12 @@ import 'package:flutter/services.dart';
 class AppNavigator {
   const AppNavigator._();
 
+  /// Dùng để yêu cầu HomePage chuyển tab khi navigate từ một màn hình khác về HomePage
+  static final ValueNotifier<int?> homeTabIndexNotifier = ValueNotifier<int?>(null);
+
+  /// Dùng để yêu cầu HomeTab tải lại dữ liệu (ví dụ sau khi nghe xong 1 audio và trở về)
+  static final ValueNotifier<int> refreshHomeNotifier = ValueNotifier<int>(0);
+
   static Future<T?> goToNextPageNamed<T>(
     BuildContext context,
     String routeName, {

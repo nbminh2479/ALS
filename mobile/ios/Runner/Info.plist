@@ -45,6 +45,8 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Ứng dụng cần quyền truy cập Micro để nhận diện lệnh giọng nói của bạn.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

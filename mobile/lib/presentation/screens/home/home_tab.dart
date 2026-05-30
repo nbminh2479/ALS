@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../../widgets/accessible_action_button.dart';
 import '../../../core/services/supabase_service.dart';
 import '../audio/audio_screen.dart';
+import '../../../core/utils/app_navigator.dart';
 
 class HomeTab extends StatefulWidget {
   const HomeTab({
@@ -53,7 +54,14 @@ class _HomeTabState extends State<HomeTab> {
   void initState() {
     super.initState();
     widget.searchFieldController?.addListener(_handleSearchChanged);
+    AppNavigator.refreshHomeNotifier.addListener(_onRefreshRequested);
     _loadHomeLessonsFast();
+  }
+
+  void _onRefreshRequested() {
+    if (mounted) {
+      _loadHomeLessonsFast();
+    }
   }
 
   @override
@@ -68,6 +76,7 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void dispose() {
     widget.searchFieldController?.removeListener(_handleSearchChanged);
+    AppNavigator.refreshHomeNotifier.removeListener(_onRefreshRequested);
     super.dispose();
   }
 
@@ -91,7 +100,22 @@ class _HomeTabState extends State<HomeTab> {
       final List<Map<String, dynamic>> finalLessons = [];
       final Set<int> existingIds = {};
 
-      // 1. Lấy các kênh đang theo dõi
+      // 1. Lấy danh sách tối đa 50 bài đã nghe để KHÔNG đề xuất lại (Tối ưu cá nhân hóa)
+      final listenedResponse = await SupabaseService.client
+          .from('listening_history')
+          .select('lesson_id')
+          .eq('user_id', userId)
+          .order('listened_at', ascending: false)
+          .limit(50);
+      
+      for (final row in listenedResponse) {
+        final id = row['lesson_id'];
+        if (id != null) {
+          existingIds.add(id as int);
+        }
+      }
+
+      // 2. Lấy các kênh đang theo dõi
       final followsResponse = await SupabaseService.client
           .from('follows')
           .select('following_id')
@@ -124,7 +148,7 @@ class _HomeTabState extends State<HomeTab> {
         }
       }
 
-      // 2. Nếu chưa đủ 10 bài, lấy gợi ý từ lịch sử (dựa trên 10 bài gần nhất)
+      // 3. Nếu chưa đủ 10 bài, lấy gợi ý từ lịch sử (dựa trên 10 bài gần nhất)
       if (finalLessons.length < _homePageSize) {
         final historyResponse = await SupabaseService.client
             .from('listening_history')
@@ -195,7 +219,7 @@ class _HomeTabState extends State<HomeTab> {
         }
       }
 
-      // 3. Nếu vẫn chưa đủ, lấy bài mới nhất toàn cục bù vào
+      // 4. Nếu vẫn chưa đủ, lấy bài mới nhất toàn cục bù vào
       if (finalLessons.length < _homePageSize) {
         var query = SupabaseService.client
             .from('lessons')

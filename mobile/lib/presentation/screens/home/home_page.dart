@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import '../../../accessibility/voice_command_controller.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/voice_command_service.dart';
@@ -9,6 +10,8 @@ import '../favorite/favorite_tab.dart';
 import '../history/history_tab.dart';
 import '../../widgets/accessible_action_button.dart';
 import '../../widgets/voice_command_overlay.dart';
+import '../../../core/services/supabase_service.dart';
+import '../audio/audio_screen.dart';
 
 import 'home_page_model.dart';
 import 'home_tab.dart';
@@ -74,10 +77,46 @@ class _HomePageWidgetState extends State<HomePageWidget>
       },
     );
     _voiceController.startListeningForVolumeButton();
+
+    AppNavigator.homeTabIndexNotifier.addListener(_onHomeTabNotifierChanged);
+  }
+
+  void _onHomeTabNotifierChanged() {
+    final newIndex = AppNavigator.homeTabIndexNotifier.value;
+    if (newIndex != null && newIndex >= 0 && newIndex < 4) {
+      if (!mounted) return;
+      setState(() {
+        _currentTabIndex = newIndex;
+        _lastAnnouncedTabIndex = newIndex;
+        _tabController.animateTo(newIndex);
+      });
+
+      if (newIndex == 0) {
+        AppNavigator.refreshHomeNotifier.value = DateTime.now().millisecondsSinceEpoch;
+      }
+
+      // Reset sau khi chuyển tab thành công
+      AppNavigator.homeTabIndexNotifier.value = null;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map<String, dynamic> && args['tabIndex'] != null) {
+      final int initialTab = args['tabIndex'];
+      if (initialTab >= 0 && initialTab < 4) {
+        _currentTabIndex = initialTab;
+        _lastAnnouncedTabIndex = initialTab;
+        _tabController.index = initialTab;
+      }
+    }
   }
 
   @override
   void dispose() {
+    AppNavigator.homeTabIndexNotifier.removeListener(_onHomeTabNotifierChanged);
     _voiceController.dispose();
     _tabController.removeListener(_handleTabChanged);
     _tabController.dispose();
@@ -87,18 +126,17 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
   // ─── Voice command handlers ──────────────────────────────────────────────
 
-  void _handleVoiceNavigation(VoiceNavigationResult result) {
+  void _handleVoiceNavigation(VoiceNavigationResult result) async {
     if (!mounted) return;
+    
+    final tts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
 
     if (result.isNotExists) {
-      SemanticsService.announce(
-        'Trang bạn yêu cầu không tồn tại trong hệ thống, vui lòng kiểm tra lại',
-        TextDirection.ltr,
-      );
+      await tts.speak('Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.');
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Trang bạn yêu cầu không tồn tại trong hệ thống, vui lòng kiểm tra lại',
+            'Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.',
           ),
         ),
       );
@@ -113,20 +151,93 @@ class _HomePageWidgetState extends State<HomePageWidget>
           _lastAnnouncedTabIndex = tabIndex;
           _tabController.animateTo(tabIndex);
         });
-        _announceCurrentTab();
+        final targetName = _getTargetName(result.target);
+        await tts.speak('Đã chuyển đến trang $targetName thành công.');
       } else {
-        _navigateToScreen(result.target);
+        if (result.target == 'audio_tab' || result.target == 'lesson_tab') {
+          await _openLatestAudioFromHistory('navigate', tts);
+          return;
+        }
+        _navigateToScreen(result.target, tts);
       }
+    } else {
+      // intent là media control (next, previous, pause, forward, rewind)
+      // Chơi "đường tà đạo": truy xuất bài audio mới nhất từ lịch sử nghe và mở lên
+      await _openLatestAudioFromHistory(result.intent, tts);
     }
   }
 
-  void _navigateToScreen(String target) {
+  Future<void> _openLatestAudioFromHistory(String intent, FlutterTts tts) async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) {
+      await tts.speak('Vui lòng đăng nhập để sử dụng chức năng này.');
+      return;
+    }
+
+    try {
+      final response = await SupabaseService.client
+          .from('listening_history')
+          .select('lesson_id')
+          .eq('user_id', userId)
+          .order('listened_at', ascending: false)
+          .limit(1);
+
+      final historyList = response as List;
+
+      if (historyList.isNotEmpty) {
+        final lessonId = historyList[0]['lesson_id'] as String;
+        // Chúng ta giả lập Voice Command "đóng gói" intent vào arguments nếu cần, 
+        // nhưng hiện tại chỉ cần push tới AudioScreen là đủ. Bên trong AudioScreen, 
+        // nếu người dùng nói tiếp thì nó sẽ bắt đúng intent. 
+        // Hoặc ta có thể pass qua tham số. Ở đây, ta cứ mở bài gần nhất lên trước!
+        await tts.speak('Đang mở lại đoạn âm thanh gần nhất.');
+        if (!mounted) return;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => AudioScreenWidget(lessonId: lessonId),
+          ),
+        );
+      } else {
+        await tts.speak('Chưa có lịch sử nghe âm thanh nào.');
+      }
+    } catch (e) {
+      debugPrint('Error fetching latest audio: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('[LỖI TRUY XUẤT LỊCH SỬ] $e'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+      await tts.speak('Có lỗi xảy ra khi lấy lịch sử nghe.');
+    }
+  }
+
+  String _getTargetName(String target) {
+    const map = {
+      'home_tab': 'trang chủ',
+      'favorite_tab': 'yêu thích',
+      'channel_tab': 'kênh nội dung',
+      'history_tab': 'lịch sử',
+      'profile_tab': 'tài khoản',
+      'notification_tab': 'thông báo',
+      'settings_tab': 'cài đặt',
+      'search_tab': 'tìm kiếm',
+      'lesson_tab': 'bài học',
+      'quiz_tab': 'bài kiểm tra',
+      'playlist_tab': 'danh sách phát',
+    };
+    return map[target] ?? target;
+  }
+
+  void _navigateToScreen(String target, FlutterTts tts) async {
     final routeMap = <String, String>{
       'profile_tab': AppRoutes.profile,
       'notification_tab': AppRoutes.notification,
       'settings_tab': AppRoutes.settings,
       'search_tab': AppRoutes.search,
-      'lesson_tab': AppRoutes.lesson,
       'quiz_tab': AppRoutes.quiz,
       'playlist_tab': AppRoutes.playlist,
     };
@@ -134,11 +245,10 @@ class _HomePageWidgetState extends State<HomePageWidget>
     final route = routeMap[target];
     if (route != null) {
       AppNavigator.goToNextPageNamed(context, route);
+      final targetName = _getTargetName(target);
+      await tts.speak('Đã chuyển đến trang $targetName thành công.');
     } else {
-      SemanticsService.announce(
-        'Không thể điều hướng đến trang $target',
-        TextDirection.ltr,
-      );
+      await tts.speak('Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.');
     }
   }
 
@@ -198,22 +308,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
     );
   }
 
-  void _onVoiceTextSubmitted(String text) {
-    // Phân biệt: nếu text bắt đầu bằng "bình luận" thì là comment,
-    // ngược lại là navigate.
-    final lower = text.toLowerCase().trim();
-    if (lower.startsWith('bình luận') || lower.startsWith('binh luan') ||
-        lower.startsWith('comment')) {
-      final commentText = lower
-          .replaceFirst(RegExp(r'^(bình luận|binh luan|comment)\s*'), '')
-          .trim();
-      if (commentText.isNotEmpty) {
-        _voiceController.commentWithText(commentText);
-      }
-    } else {
-      _voiceController.navigateWithText(text);
-    }
-  }
 
   // ─── Tab handling ────────────────────────────────────────────────────────
 
@@ -228,6 +322,10 @@ class _HomePageWidgetState extends State<HomePageWidget>
     setState(() {
       _currentTabIndex = currentIndex;
     });
+    
+    if (currentIndex == 0) {
+      AppNavigator.refreshHomeNotifier.value = DateTime.now().millisecondsSinceEpoch;
+    }
     _announceCurrentTab();
   }
 
@@ -261,20 +359,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
           child: Scaffold(
             key: scaffoldKey,
             backgroundColor: const Color(0xFFF9F9F9),
-            floatingActionButton: Semantics(
-              button: true,
-              label: 'Kích hoạt lệnh giọng nói',
-              child: FloatingActionButton(
-                heroTag: 'voice_command_fab',
-                backgroundColor: _primaryBlue,
-                onPressed: () {
-                  if (_voiceController.isIdle) {
-                    _showVoiceInputDialog();
-                  }
-                },
-                child: const Icon(Icons.mic, color: Colors.white, size: 28),
-              ),
-            ),
+
             appBar: PreferredSize(
               preferredSize: const Size.fromHeight(56),
               child: AppBar(
@@ -342,6 +427,9 @@ class _HomePageWidgetState extends State<HomePageWidget>
                                     _currentTabIndex = index;
                                     _lastAnnouncedTabIndex = index;
                                   });
+                                  if (index == 0) {
+                                    AppNavigator.refreshHomeNotifier.value = DateTime.now().millisecondsSinceEpoch;
+                                  }
                                   _announceCurrentTab();
                                 },
                                 tabs: const [
@@ -457,7 +545,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
             return Positioned.fill(
               child: VoiceCommandOverlay(
                 controller: _voiceController,
-                onTextSubmitted: _onVoiceTextSubmitted,
               ),
             );
           },
@@ -502,53 +589,5 @@ class _HomePageWidgetState extends State<HomePageWidget>
     );
   }
 
-  void _showVoiceInputDialog() {
-    final controller = TextEditingController();
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Lệnh giọng nói (Text Mode)'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Nhập lệnh điều hướng (VD: "mở yêu thích") hoặc '
-              'bình luận (VD: "bình luận bài viết hay quá")',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              decoration: const InputDecoration(
-                hintText: 'Nhập lệnh...',
-                border: OutlineInputBorder(),
-              ),
-              onSubmitted: (text) {
-                Navigator.of(dialogContext).pop();
-                if (text.trim().isNotEmpty) {
-                  _onVoiceTextSubmitted(text.trim());
-                }
-              },
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Hủy'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final text = controller.text.trim();
-              Navigator.of(dialogContext).pop();
-              if (text.isNotEmpty) {
-                _onVoiceTextSubmitted(text);
-              }
-            },
-            child: const Text('Gửi'),
-          ),
-        ],
-      ),
-    );
-  }
+
 }
