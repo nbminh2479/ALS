@@ -3,7 +3,7 @@
 import { useState, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Eye, EyeOff, LogIn, Loader2, CheckCircle } from "lucide-react";
+import { Eye, EyeOff, LogIn, Loader2, CheckCircle, Activity } from "lucide-react";
 import { loginAction } from "@/app/actions/auth";
 import { useToast } from "@/components/ui/Toast";
 import { useAnime } from "@/hooks/useAnime";
@@ -17,7 +17,7 @@ function AuthBanner() {
   if (verified === "true") {
     return (
       <div className="mb-4 p-3 rounded-lg text-sm font-medium flex items-center gap-2"
-        style={{ background: "#dcfce7", color: "#166534", border: "1px solid #bbf7d0" }}>
+        style={{ background: "rgba(16, 185, 129, 0.1)", color: "#34d399", border: "1px solid rgba(52, 211, 153, 0.2)" }}>
         <CheckCircle className="w-4 h-4 flex-shrink-0" />
         Xác thực tài khoản thành công! Bạn có thể đăng nhập ngay.
       </div>
@@ -26,7 +26,7 @@ function AuthBanner() {
   if (callbackError) {
     return (
       <div className="mb-4 p-3 rounded-lg text-sm font-medium"
-        style={{ background: "var(--danger-light)", color: "#991b1b", border: "1px solid #fecaca" }}>
+        style={{ background: "rgba(239, 68, 68, 0.1)", color: "#f87171", border: "1px solid rgba(248, 113, 113, 0.2)" }}>
         Xác thực thất bại. Vui lòng thử lại hoặc yêu cầu gửi lại link.
       </div>
     );
@@ -65,12 +65,21 @@ export default function LoginPage() {
   }
 
   return (
-    <div ref={containerRef}>
-      <h2 className="text-2xl font-bold text-center text-gray-900 mb-2">
+    <div ref={containerRef} className="p-8 bg-[#0a0a0a]/90 backdrop-blur-xl rounded-3xl border border-white/10 shadow-[0_0_40px_rgba(8,145,178,0.15)] relative overflow-hidden">
+      {/* Decorative top border */}
+      <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-cyan-500 to-blue-500"></div>
+      
+      <div className="flex justify-center mb-6">
+        <div className="w-12 h-12 bg-cyan-900/40 rounded-xl flex items-center justify-center border border-cyan-500/20 shadow-[0_0_15px_rgba(8,145,178,0.3)]">
+          <Activity className="w-7 h-7 text-cyan-400" />
+        </div>
+      </div>
+      
+      <h2 className="text-3xl font-bold text-center text-white mb-2">
         Đăng nhập
       </h2>
-      <p className="text-sm text-gray-500 text-center mb-6">
-        Nhập thông tin để truy cập hệ thống quản lý
+      <p className="text-sm text-gray-400 text-center mb-8">
+        Hệ thống học tập hỗ trợ người khiếm thị ALS
       </p>
 
       {/* Thông báo từ URL (verified, error) */}
@@ -80,32 +89,33 @@ export default function LoginPage() {
 
       {/* Thông báo lỗi form */}
       {error && (
-        <div className="mb-4 p-3 rounded-lg text-sm font-medium animate-fade-in"
-          style={{ background: "var(--danger-light)", color: "#991b1b", border: "1px solid #fecaca" }}
+        <div className="mb-6 p-3 rounded-xl text-sm font-medium animate-fade-in text-center"
+          style={{ background: "rgba(239, 68, 68, 0.1)", color: "#f87171", border: "1px solid rgba(248, 113, 113, 0.2)" }}
         >
           {error}
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-5">
         {/* Email hoặc Username */}
         <div>
-          <label htmlFor="login-identifier" className="block text-sm font-medium text-gray-700 mb-1.5">
+          <label htmlFor="login-identifier" className="block text-sm font-medium text-gray-300 mb-1.5">
             Email hoặc Username
           </label>
           <input
             id="login-identifier"
             name="identifier"
             type="text"
-            className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 text-gray-900 text-sm
-              focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent
-              transition-all placeholder:text-gray-400"
+            className="w-full px-4 py-3.5 rounded-xl border border-white/10 bg-white/5 text-white text-sm
+              focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 focus:bg-white/10
+              transition-all placeholder:text-gray-500"
+            placeholder="admin@als.com"
           />
         </div>
 
         {/* Mật khẩu */}
         <div>
-          <label htmlFor="login-password" className="block text-sm font-medium text-gray-700 mb-1.5">
+          <label htmlFor="login-password" className="block text-sm font-medium text-gray-300 mb-1.5">
             Mật khẩu
           </label>
           <div className="relative">
@@ -114,14 +124,15 @@ export default function LoginPage() {
               name="password"
               type={showPassword ? "text" : "password"}
               required
-              className="w-full px-4 py-3 pr-12 rounded-xl border border-gray-200 bg-gray-50 text-gray-900 text-sm
-                focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent
-                transition-all placeholder:text-gray-400"
+              className="w-full px-4 py-3.5 pr-12 rounded-xl border border-white/10 bg-white/5 text-white text-sm
+                focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 focus:bg-white/10
+                transition-all placeholder:text-gray-500"
+              placeholder="••••••••"
             />
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white transition-colors p-2"
             >
               {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
             </button>
@@ -129,8 +140,8 @@ export default function LoginPage() {
         </div>
 
         {/* Link quên mật khẩu */}
-        <div className="flex justify-end">
-          <Link href="/forgot-password" className="text-sm text-indigo-600 hover:text-indigo-700 font-medium transition-colors">
+        <div className="flex justify-end pt-1">
+          <Link href="/forgot-password" className="text-sm text-cyan-400 hover:text-cyan-300 font-medium transition-colors">
             Quên mật khẩu?
           </Link>
         </div>
@@ -139,30 +150,28 @@ export default function LoginPage() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-white font-semibold text-sm
-            transition-all disabled:opacity-60 disabled:cursor-not-allowed"
-          style={{
-            background: loading ? "#94a3b8" : "linear-gradient(135deg, #6366f1, #4f46e5)",
-            boxShadow: loading ? "none" : "0 4px 14px rgba(99, 102, 241, 0.4)",
-          }}
+          className="w-full mt-2 flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl text-black font-bold text-sm bg-cyan-400 hover:bg-cyan-300
+            transition-all disabled:opacity-60 disabled:cursor-not-allowed shadow-[0_0_20px_rgba(34,211,238,0.3)] transform hover:-translate-y-0.5"
         >
           {loading ? (
             <Loader2 className="w-5 h-5 animate-spin" />
           ) : (
             <LogIn className="w-5 h-5" />
           )}
-          {loading ? "Đang đăng nhập..." : "Đăng nhập"}
+          {loading ? "Đang xử lý..." : "Đăng nhập ngay"}
         </button>
       </form>
 
-      {/* Link đăng ký */}
-      <p className="mt-6 text-center text-sm text-gray-600 leading-relaxed">
-        Chưa có tài khoản?{" "}
-        <Link href="/register" className="text-indigo-600 hover:text-indigo-700 font-bold transition-colors underline decoration-2 underline-offset-2">
-          Đăng ký ngay
-        </Link>
-        {" "}để trở thành cộng tác viên hợp tác với chúng tôi
-      </p>
+      {/* Link ứng tuyển */}
+      <div className="mt-8 pt-6 border-t border-white/10 text-center">
+        <p className="text-sm text-gray-400 leading-relaxed">
+          Chưa có tài khoản?{" "}
+          <Link href="/apply-role" className="text-cyan-400 hover:text-cyan-300 font-bold transition-colors underline decoration-2 underline-offset-4">
+            Ứng tuyển ngay
+          </Link>
+          <br className="hidden sm:block" /> để trở thành cộng tác viên của chúng tôi.
+        </p>
+      </div>
     </div>
   );
 }

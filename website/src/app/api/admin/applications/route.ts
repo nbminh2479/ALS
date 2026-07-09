@@ -17,9 +17,24 @@ export async function PUT(request: Request) {
   if (profile?.role !== "admin") return NextResponse.json({ error: "Không có quyền" }, { status: 403 });
 
   const body = await request.json();
-  const { appId, userId, approved, requestedRole, reviewNote } = body;
+  const { appId, approved, requestedRole, reviewNote } = body;
 
   const adminClient = createAdminClient();
+
+  // Fetch application details first
+  const { data: application, error: fetchError } = await adminClient
+    .from("role_applications")
+    .select("*")
+    .eq("id", appId)
+    .single();
+
+  if (fetchError || !application) {
+    return NextResponse.json({ error: "Không tìm thấy đơn ứng tuyển" }, { status: 404 });
+  }
+
+  let finalUserId = application.user_id;
+  let generatedPassword = undefined;
+  let applicantEmail = application.email;
 
   // Cập nhật trạng thái đơn
   const { error: updateError } = await adminClient
@@ -34,32 +49,61 @@ export async function PUT(request: Request) {
 
   if (updateError) return NextResponse.json({ error: updateError.message }, { status: 400 });
 
-  // Nếu duyệt: cập nhật role cho user
-  if (approved && requestedRole) {
-    await adminClient.from("profiles").update({ role: requestedRole }).eq("id", userId);
+  // Xử lý duyệt
+  if (approved) {
+    if (!finalUserId && applicantEmail) {
+      // Guest application: create new user
+      generatedPassword = Math.random().toString(36).slice(-8) + "Aa1@";
+      
+      const { data: newUser, error: createError } = await adminClient.auth.admin.createUser({
+        email: applicantEmail,
+        password: generatedPassword,
+        email_confirm: true,
+        user_metadata: {
+          full_name: application.full_name || '',
+          role: requestedRole
+        }
+      });
+
+      if (!createError && newUser?.user) {
+        finalUserId = newUser.user.id;
+        // Cập nhật user_id cho đơn này
+        await adminClient.from("role_applications").update({ user_id: finalUserId }).eq("id", appId);
+      } else {
+        console.error("Lỗi tạo user:", createError);
+      }
+    } else if (finalUserId) {
+      // Existing user: update role
+      await adminClient.from("profiles").update({ role: requestedRole }).eq("id", finalUserId);
+      
+      // If we don't have email from application, fetch from auth
+      if (!applicantEmail) {
+        const { data: userData } = await adminClient.auth.admin.getUserById(finalUserId);
+        applicantEmail = userData?.user?.email;
+      }
+    }
   }
 
   // Gửi email thông báo
-  try {
-    // Lấy email user
-    const { data: userData } = await adminClient.auth.admin.getUserById(userId);
-    if (userData?.user?.email) {
-      await sendRoleApplicationResult(userData.user.email, approved, reviewNote);
+  if (applicantEmail) {
+    try {
+      await sendRoleApplicationResult(applicantEmail, approved, reviewNote, generatedPassword);
+    } catch (emailError) {
+      console.error("Lỗi gửi email:", emailError);
     }
-  } catch (emailError) {
-    console.error("Lỗi gửi email:", emailError);
-    // Không return error — vẫn coi là thành công
   }
 
-  // Tạo notification cho user
-  await adminClient.from("notifications").insert({
-    user_id: userId,
-    type: approved ? "system" : "system",
-    title: approved ? "Hồ sơ đã được duyệt" : "Hồ sơ bị từ chối",
-    body: approved
-      ? "Chúc mừng! Hồ sơ cộng tác viên của bạn đã được phê duyệt."
-      : `Hồ sơ bị từ chối. ${reviewNote ? "Lý do: " + reviewNote : ""}`,
-  });
+  // Tạo notification cho user (nếu đã có finalUserId)
+  if (finalUserId) {
+    await adminClient.from("notifications").insert({
+      user_id: finalUserId,
+      type: approved ? "system" : "system",
+      title: approved ? "Hồ sơ đã được duyệt" : "Hồ sơ bị từ chối",
+      body: approved
+        ? "Chúc mừng! Hồ sơ cộng tác viên của bạn đã được phê duyệt."
+        : `Hồ sơ bị từ chối. ${reviewNote ? "Lý do: " + reviewNote : ""}`,
+    });
+  }
 
   return NextResponse.json({ success: true });
 }
