@@ -20,7 +20,7 @@ class VoiceCommandOverlay extends StatelessWidget {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        if (controller.isIdle) return const SizedBox.shrink();
+        if (controller.isIdle || controller.isProcessing) return const SizedBox.shrink();
 
         return _VoiceOverlayContent(
           state: controller.state,

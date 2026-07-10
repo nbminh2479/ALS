@@ -62,13 +62,10 @@ class MainActivity : FlutterActivity() {
             isVolumeDownHeld = false
             handler.removeCallbacks(longPressRunnable)
 
-            if (isRecording && !longPressTriggered) {
-                // Đang ghi âm và người dùng bấm nhả phím 1 lần nữa -> Kết thúc ghi âm
+            if (isRecording) {
                 isRecording = false
-                methodChannel?.invokeMethod("onVoiceCommandDeactivated", null)
-            } else if (longPressTriggered) {
-                // Vừa mới kích hoạt long press xong, người dùng thả tay ra -> Bỏ qua, tiếp tục ghi âm
                 longPressTriggered = false
+                methodChannel?.invokeMethod("onVoiceCommandDeactivated", null)
             } else {
                 // Short press bình thường: actually decrease volume
                 val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager

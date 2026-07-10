@@ -80,19 +80,73 @@ class VoiceCommandService {
 
   static const Duration _requestTimeout = Duration(seconds: 10);
 
+  // Persistent HTTP client để tái sử dụng kết nối (Keep-Alive)
+  final http.Client _client = http.Client();
+
+  // Cache URL hoạt động gần nhất để tối ưu tốc độ kết nối
+  String? _lastWorkingBaseUrl;
+
   /// Tự động xác định base URL dựa trên platform.
   List<String> get _baseUrls {
     final defined = _serverUrlDefine.trim();
     if (defined.isNotEmpty) return [defined];
 
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return [
-        'https://als-voice-server.vercel.app', // Production
-        'http://10.0.2.2:3000', // Android emulator (Local)
-      ];
+    final urls = <String>[];
+    // Ưu tiên URL đã kết nối thành công trước đó
+    if (_lastWorkingBaseUrl != null) {
+      urls.add(_lastWorkingBaseUrl!);
     }
 
-    return ['https://als-voice-server.vercel.app', 'http://127.0.0.1:3000'];
+    final defaultUrls = <String>[];
+    if (kDebugMode) {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        defaultUrls.addAll([
+          'http://10.0.2.2:3000', // Android emulator (Local)
+          'https://als-voice-server.vercel.app', // Production fallback
+        ]);
+      } else {
+        defaultUrls.addAll([
+          'http://127.0.0.1:3000', // Local host
+          'https://als-voice-server.vercel.app', // Production fallback
+        ]);
+      }
+    } else {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        defaultUrls.addAll([
+          'https://als-voice-server.vercel.app', // Production
+          'http://10.0.2.2:3000', // Android emulator (Local)
+        ]);
+      } else {
+        defaultUrls.addAll([
+          'https://als-voice-server.vercel.app',
+          'http://127.0.0.1:3000',
+        ]);
+      }
+    }
+
+    for (final url in defaultUrls) {
+      if (!urls.contains(url)) {
+        urls.add(url);
+      }
+    }
+
+    return urls;
+  }
+
+  /// Gửi yêu cầu GET nhẹ nhàng để hâm nóng (warm up) server Vercel (tránh Cold Start)
+  void warmup() {
+    Future.microtask(() async {
+      final urls = _baseUrls;
+      if (urls.isEmpty) return;
+      final targetUrl = urls.first;
+      try {
+        debugPrint('[VoiceCommand] Warmup request to: $targetUrl');
+        await _client.get(Uri.parse(targetUrl)).timeout(const Duration(seconds: 4));
+        debugPrint('[VoiceCommand] Warmup success: $targetUrl');
+      } catch (e) {
+        debugPrint('[VoiceCommand] Warmup error or ignore: $e');
+      }
+    });
   }
 
   // ─── Voice Navigation ──────────────────────────────────────────────────────
@@ -158,7 +212,7 @@ class VoiceCommandService {
         final stopwatch = Stopwatch()..start();
         debugPrint('[VoiceCommand][$tag] -> POST $uri');
 
-        final response = await http
+        final response = await _client
             .post(
               uri,
               headers: {'Content-Type': 'application/json'},
@@ -184,6 +238,9 @@ class VoiceCommandService {
             'Server returned ${response.statusCode}: ${response.body}',
           );
         }
+
+        // Cache lại URL hoạt động tốt
+        _lastWorkingBaseUrl = baseUrl;
 
         return jsonDecode(response.body) as Map<String, dynamic>;
       } on RateLimitError {

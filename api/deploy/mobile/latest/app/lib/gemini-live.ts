@@ -1,15 +1,26 @@
 import { GoogleGenAI } from "@google/genai";
 
-const apiKey = process.env.GEMINI_API_KEY;
-if (!apiKey) {
-  throw new Error(
-    "GEMINI_API_KEY is not set. Add it to .env.local in the project root."
-  );
+let _genai: GoogleGenAI | null = null;
+
+function getGenAI(): GoogleGenAI {
+  if (!_genai) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        "GEMINI_API_KEY is not set. Add it to .env.local in the project root."
+      );
+    }
+    _genai = new GoogleGenAI({ apiKey });
+  }
+  return _genai;
 }
 
-export const genai = new GoogleGenAI({ apiKey });
-
-export const LIVE_MODEL = "gemini-2.5-pro";
+export const LIVE_MODELS = [
+  "gemini-2.5-flash", // Primary (Fastest)
+  "gemini-3.5-flash", // Backup 1
+  "gemini-2.5-pro",   // Backup 2
+  "gemini-1.5-pro",   // Backup 3
+];
 
 export const VALID_SCREENS: ReadonlySet<string> = new Set([
   "audio",
@@ -75,26 +86,38 @@ export async function sendToLiveApi(
     parts.push({ text: input.text });
   }
 
-  const response = await genai.models.generateContent({
-    model: LIVE_MODEL,
-    contents: [
-      {
-        role: "user",
-        parts,
-      },
-    ],
-    config: {
-      systemInstruction: {
-        parts: [{ text: systemInstruction }],
-      },
-      temperature: 0,
-      responseMimeType: "application/json",
-    },
-  });
+  let lastError: unknown = null;
 
-  if (response.text) {
-    return response.text.trim();
-  } else {
-    throw new Error("No text response from Gemini");
+  for (const modelName of LIVE_MODELS) {
+    try {
+      const response = await getGenAI().models.generateContent({
+        model: modelName,
+        contents: [
+          {
+            role: "user",
+            parts,
+          },
+        ],
+        config: {
+          systemInstruction: {
+            parts: [{ text: systemInstruction }],
+          },
+          temperature: 0,
+          responseMimeType: "application/json",
+        },
+      });
+
+      if (response.text) {
+        return response.text.trim();
+      } else {
+        throw new Error(`No text response from Gemini model: ${modelName}`);
+      }
+    } catch (error) {
+      console.warn(`[Gemini Fallback] Model ${modelName} failed:`, error instanceof Error ? error.message : String(error));
+      lastError = error;
+      // Continue to the next backup model
+    }
   }
+
+  throw new Error(`All models failed. Last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
 }

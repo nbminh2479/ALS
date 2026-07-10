@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:record/record.dart';
 import 'dart:convert';
@@ -65,8 +64,8 @@ class VoiceCommandController extends ChangeNotifier {
   bool _isDisposed = false;
   
   StreamSubscription<Amplitude>? _amplitudeSubscription;
-  int _silenceTicks = 0;
-  bool _hasSpoken = false;
+  DateTime? _recordingStartTime;
+  Timer? _safetyTimer;
 
   VoiceCommandState get state => _state;
   bool get isIdle => _state == VoiceCommandState.idle;
@@ -83,6 +82,7 @@ class VoiceCommandController extends ChangeNotifier {
       onDeactivated: _onVolumeButtonDeactivated,
     );
     _volumeDetector!.start();
+    _service.warmup(); // Kích hoạt hâm nóng server Next.js ở background
     debugPrint('[VoiceCommandController] Volume button detector started');
   }
 
@@ -90,6 +90,7 @@ class VoiceCommandController extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _safetyTimer?.cancel();
     _amplitudeSubscription?.cancel();
     _volumeDetector?.dispose();
     _volumeDetector = null;
@@ -108,11 +109,15 @@ class VoiceCommandController extends ChangeNotifier {
 
     if (await _audioRecorder.hasPermission()) {
       _setState(VoiceCommandState.listening);
-      _silenceTicks = 0;
-      _hasSpoken = false;
+      _recordingStartTime = DateTime.now();
 
-      // Đọc thông báo bằng TTS
-      await _tts.speak('Đã bật điều khiển bằng giọng nói. Mời bạn nói lệnh.');
+      // Hủy timer cũ nếu có
+      _safetyTimer?.cancel();
+      // Đặt giới hạn thời gian ghi âm tối đa là 15 giây (phòng trường hợp lỗi không nhận được key up)
+      _safetyTimer = Timer(const Duration(seconds: 15), () {
+        debugPrint('[VoiceCommandController] Safety timeout reached (15s), auto stopping.');
+        _onVolumeButtonDeactivated();
+      });
 
       final dir = await getTemporaryDirectory();
       _recordFilePath = '${dir.path}/voice_cmd.wav';
@@ -125,29 +130,6 @@ class VoiceCommandController extends ChangeNotifier {
         ),
         path: _recordFilePath!,
       );
-
-      // Theo dõi âm lượng (VAD) để tự động dừng
-      _amplitudeSubscription = _audioRecorder
-          .onAmplitudeChanged(const Duration(milliseconds: 100))
-          .listen((Amplitude amp) {
-        // Amplitude.current thường dao động từ -160 (im lặng tuyệt đối) đến 0 (to nhất)
-        final isSilent = amp.current < -35.0; // Ngưỡng nhận diện khoảng -35dB
-
-        if (!isSilent) {
-          _hasSpoken = true;
-          _silenceTicks = 0;
-        } else {
-          _silenceTicks++;
-        }
-
-        // Tự động dừng:
-        // 1. Đã nói rồi, và im lặng trong 1.5s (15 ticks)
-        // 2. Hoặc mở lên mà không nói gì trong 5.0s (50 ticks)
-        if ((_hasSpoken && _silenceTicks >= 15) || (!_hasSpoken && _silenceTicks >= 50)) {
-          debugPrint('[VoiceCommandController] Auto stop due to silence (VAD).');
-          _onVolumeButtonDeactivated();
-        }
-      });
     } else {
       _handleError('Ứng dụng cần quyền ghi âm để sử dụng tính năng này.');
     }
@@ -156,19 +138,29 @@ class VoiceCommandController extends ChangeNotifier {
   Future<void> _onVolumeButtonDeactivated() async {
     if (_state != VoiceCommandState.listening) return;
     
+    _safetyTimer?.cancel();
+    _safetyTimer = null;
+    
     _amplitudeSubscription?.cancel();
     _amplitudeSubscription = null;
 
     final path = await _audioRecorder.stop();
     if (path != null) {
-      if (!_hasSpoken) {
-        debugPrint('[VoiceCommandController] No speech detected, cancelling.');
+      final elapsedMs = _recordingStartTime != null
+          ? DateTime.now().difference(_recordingStartTime!).inMilliseconds
+          : 0;
+      _recordingStartTime = null;
+
+      // Nếu giữ phím quá ngắn (dưới 500ms sau khi kích hoạt), coi như bấm nhầm và huỷ bỏ
+      if (elapsedMs < 500) {
+        debugPrint('[VoiceCommandController] Recording too short ($elapsedMs ms), cancelling.');
         VolumeButtonDetector.resetAndroidRecordingState();
         _setState(VoiceCommandState.idle);
         return;
       }
 
-      await _tts.speak('Đang xử lý...');
+      // Phát thông báo không chặn (không await) để gửi lệnh ngay lập tức
+      _tts.speak('Đang xử lý...');
 
       // Đọc file và gửi lên server
       final file = File(path);
@@ -183,6 +175,7 @@ class VoiceCommandController extends ChangeNotifier {
       // Giả sử luôn là navigate cho đơn giản (hoặc tuỳ context)
       await navigateWithAudio(base64Audio);
     } else {
+      _recordingStartTime = null;
       _setState(VoiceCommandState.idle);
     }
   }
