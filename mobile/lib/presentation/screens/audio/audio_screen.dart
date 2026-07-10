@@ -1123,7 +1123,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     return Stack(
       children: [
         Scaffold(
-          backgroundColor: const Color(0xFFF9F9F9),
+          backgroundColor: const Color(0xFFF3F1FA),
           appBar: AppBar(
             backgroundColor: _primaryBlue,
             leading: IconButton(

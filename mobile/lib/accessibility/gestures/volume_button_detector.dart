@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -85,7 +86,13 @@ class VolumeButtonDetector {
   }
 
   bool _onKeyEvent(KeyEvent event) {
-    // Phím Volume Down trên iOS/Android (fallback)
+    // Trên Android, MainActivity.kt xử lý toàn bộ volume button qua MethodChannel.
+    // Dart fallback handler chỉ dùng cho iOS/other platforms.
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return false; // Không chặn — để native xử lý
+    }
+
+    // Phím Volume Down trên iOS (fallback)
     final isVolumeDown = event.logicalKey == LogicalKeyboardKey.audioVolumeDown;
     if (!isVolumeDown) return false;
 
@@ -95,21 +102,24 @@ class VolumeButtonDetector {
         _hasActivated = false;
         _startHoldTimer();
       }
-      return true; // Cố gắng chặn hệ thống
+      // Chỉ chặn event khi đã kích hoạt voice command
+      return _hasActivated;
     }
 
     if (event is KeyUpEvent) {
       _isVolumeDownPressed = false;
       _cancelTimer();
+      final wasActivated = _hasActivated;
       if (_hasActivated) {
         _hasActivated = false;
         onDeactivated?.call();
       }
-      return true;
+      // Nếu chưa kích hoạt → cho phép hệ thống giảm âm lượng bình thường
+      return wasActivated;
     }
 
     if (event is KeyRepeatEvent) {
-      return true;
+      return _hasActivated;
     }
 
     return false;

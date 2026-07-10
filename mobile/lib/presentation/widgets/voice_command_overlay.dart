@@ -1,12 +1,12 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
 import '../../accessibility/voice_command_controller.dart';
 
-/// Overlay hiển thị trạng thái voice command (listening / processing).
-///
-/// Widget này được đặt trong Stack trên cùng của màn hình chính,
-/// hiển thị khi [VoiceCommandController] chuyển sang trạng thái
-/// listening hoặc processing.
+/// Overlay hiển thị trạng thái voice command (listening / processing) với phong cách
+/// thiết kế Glassmorphism và hiệu ứng sóng âm sành điệu như Siri/Gemini Live.
 class VoiceCommandOverlay extends StatelessWidget {
   const VoiceCommandOverlay({
     super.key,
@@ -20,7 +20,7 @@ class VoiceCommandOverlay extends StatelessWidget {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        if (controller.isIdle || controller.isProcessing) return const SizedBox.shrink();
+        if (controller.isIdle) return const SizedBox.shrink();
 
         return _VoiceOverlayContent(
           state: controller.state,
@@ -45,21 +45,57 @@ class _VoiceOverlayContent extends StatefulWidget {
 }
 
 class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _pulseController;
+  late final AnimationController _waveController;
+  late final AnimationController _slideController;
+  late final AnimationController _progressController;
 
   @override
   void initState() {
     super.initState();
+
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
     )..repeat(reverse: true);
+
+    _waveController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1000),
+    )..repeat();
+
+    _slideController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+
+    _progressController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1500),
+    )..repeat();
+
+    if (widget.state == VoiceCommandState.listening) {
+      _slideController.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _VoiceOverlayContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.state == VoiceCommandState.listening) {
+      _slideController.forward();
+    } else {
+      _slideController.reverse();
+    }
   }
 
   @override
   void dispose() {
     _pulseController.dispose();
+    _waveController.dispose();
+    _slideController.dispose();
+    _progressController.dispose();
     super.dispose();
   }
 
@@ -74,103 +110,272 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
       label: isListening
           ? 'Đang lắng nghe lệnh giọng nói'
           : 'Đang xử lý lệnh giọng nói',
-      child: Material(
-        color: Colors.black54,
-        child: SafeArea(
-          child: Center(
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 32),
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.25),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
+      child: Stack(
+        children: [
+          // 1. Phông nền mờ ảo (Chỉ hiện khi đang lắng nghe)
+          AnimatedBuilder(
+            animation: _slideController,
+            builder: (context, child) {
+              final value = _slideController.value;
+              if (value == 0) return const SizedBox.shrink();
+              return Positioned.fill(
+                child: ClipRect(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(
+                      sigmaX: 10.0 * value,
+                      sigmaY: 10.0 * value,
+                    ),
+                    child: Container(
+                      color: Colors.black.withValues(alpha: 0.35 * value),
+                    ),
                   ),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Mic icon with pulse animation
-                  AnimatedBuilder(
-                    animation: _pulseController,
-                    builder: (context, child) {
-                      final scale =
-                          1.0 + (isListening ? _pulseController.value * 0.15 : 0);
-                      return Transform.scale(
-                        scale: scale,
-                        child: Container(
-                          width: 80,
-                          height: 80,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: isListening
-                                ? const Color(0xFF392ACA).withValues(alpha: 0.15)
-                                : Colors.grey.withValues(alpha: 0.15),
-                          ),
-                          child: Icon(
-                            isListening ? Icons.mic : Icons.hourglass_top,
-                            size: 40,
-                            color: isListening
-                                ? const Color(0xFF392ACA)
-                                : Colors.grey,
+                ),
+              );
+            },
+          ),
+
+          // 2. Bảng điều khiển Glassmorphism trượt lên từ đáy
+          AnimatedBuilder(
+            animation: _slideController,
+            builder: (context, child) {
+              final value = _slideController.value;
+              final bottomPadding = MediaQuery.of(context).padding.bottom;
+              final panelHeight = 280.0 + bottomPadding;
+              final offset = (1.0 - value) * panelHeight;
+
+              return Positioned(
+                left: 0,
+                right: 0,
+                bottom: -offset,
+                height: panelHeight,
+                child: child!,
+              );
+            },
+            child: _buildBottomPanel(),
+          ),
+
+          // 3. Thanh tiến trình chạy LED neon sang xịn mịn dưới đáy khi đang xử lý
+          if (isProcessing)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 6,
+              child: _buildProgressBar(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBottomPanel() {
+    final bottomPadding = MediaQuery.of(context).padding.bottom;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF0C0A1C).withValues(alpha: 0.85), // Nền không gian tối cao cấp
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+        border: Border(
+          top: BorderSide(
+            color: Colors.white.withValues(alpha: 0.12),
+            width: 1.5,
+          ),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.4),
+            blurRadius: 24,
+            offset: const Offset(0, -6),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(24, 16, 24, 16 + bottomPadding),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                // Thanh kéo trang trí
+                Container(
+                  width: 44,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+
+                // Biểu tượng Mic và vòng sóng âm tuyệt đẹp ở giữa
+                Expanded(
+                  child: Center(
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        // Hiệu ứng sóng âm chuyển động đa sắc
+                        Positioned.fill(
+                          child: AnimatedBuilder(
+                            animation: _waveController,
+                            builder: (context, _) {
+                              return RepaintBoundary(
+                                child: CustomPaint(
+                                  painter: VoiceWavePainter(
+                                    phase: _waveController.value * 2 * math.pi,
+                                    color: const Color(0xFF392ACA),
+                                  ),
+                                ),
+                              );
+                            },
                           ),
                         ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 16),
 
-                  // Status text
-                  Text(
-                    isListening
-                        ? 'Đang lắng nghe...'
-                        : isProcessing
-                            ? 'Đang xử lý...'
-                            : 'Hoàn tất',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
+                        // Nút Mic phát sáng ở trung tâm
+                        _buildMicButton(),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 8),
+                ),
 
-                  Text(
-                    isListening
-                        ? 'Hãy nói lệnh của bạn'
-                        : 'Vui lòng chờ trong giây lát',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.grey[600],
-                    ),
+                // Trạng thái và gợi ý hành động
+                const Text(
+                  'Đang lắng nghe...',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.5,
                   ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Hãy nói lệnh của bạn và thả nút giảm âm lượng để gửi',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.5),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w400,
+                  ),
+                ),
+                const SizedBox(height: 16),
 
-
-                  const SizedBox(height: 16),
-
-                  // Cancel button
-                  Semantics(
-                    button: true,
-                    label: 'Hủy lệnh giọng nói',
+                // Nút Hủy phong cách tối giản có viền phát sáng nhẹ
+                Semantics(
+                  button: true,
+                  label: 'Hủy lệnh giọng nói',
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 48,
                     child: TextButton.icon(
                       onPressed: widget.onCancel,
-                      icon: const Icon(Icons.close, size: 18),
-                      label: const Text('Hủy'),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        size: 20,
+                        color: Color(0xFFFF4B4B),
+                      ),
+                      label: const Text(
+                        'Hủy bỏ',
+                        style: TextStyle(
+                          color: Color(0xFFFF4B4B),
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                       style: TextButton.styleFrom(
-                        foregroundColor: Colors.red[700],
+                        backgroundColor: const Color(0xFFFF4B4B).withValues(alpha: 0.12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
+  }
+
+  Widget _buildMicButton() {
+    return AnimatedBuilder(
+      animation: _pulseController,
+      builder: (context, child) {
+        final pulse = _pulseController.value;
+        final scale = 1.0 + (pulse * 0.1);
+
+        return Transform.scale(
+          scale: scale,
+          child: Container(
+            width: 76,
+            height: 76,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: const Color(0xFF392ACA),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF392ACA).withValues(alpha: 0.3 * (1.0 - pulse)),
+                  blurRadius: 12,
+                  spreadRadius: 2.0 + (pulse * 4.0),
+                ),
+              ],
+            ),
+            child: const Icon(
+              Icons.mic_rounded,
+              size: 34,
+              color: Colors.white,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildProgressBar() {
+    return const RepaintBoundary(
+      child: LinearProgressIndicator(
+        color: Color(0xFF392ACA),
+        backgroundColor: Color(0xFFECEFF1),
+      ),
+    );
+  }
+}
+
+/// CustomPainter tạo hiệu ứng sóng âm tối giản (Ripple Effect) phong cách Spotify/YouTube
+class VoiceWavePainter extends CustomPainter {
+  VoiceWavePainter({
+    required this.phase,
+    required this.color,
+  });
+
+  final double phase;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final width = size.width;
+    final height = size.height;
+    final center = Offset(width / 2, height / 2);
+    final maxRadius = math.min(width, height) / 2;
+
+    final paint = Paint()
+      ..style = PaintingStyle.fill;
+
+    // Vẽ 3 vòng tròn đồng tâm khuếch tán ra ngoài (Ripple Effect)
+    for (int i = 0; i < 3; i++) {
+      final double t = (phase / (2 * math.pi) + i / 3.0) % 1.0;
+      final double radius = maxRadius * t;
+      final double opacity = (1.0 - t) * 0.25;
+
+      paint.color = color.withValues(alpha: opacity);
+      canvas.drawCircle(center, radius, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant VoiceWavePainter oldDelegate) {
+    return oldDelegate.phase != phase || oldDelegate.color != color;
   }
 }

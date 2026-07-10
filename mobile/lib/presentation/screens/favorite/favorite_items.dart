@@ -52,7 +52,7 @@ class _FavorieItemsWidgetState extends State<FavorieItemsWidget> {
       },
       child: Scaffold(
         key: scaffoldKey,
-        backgroundColor: const Color(0xFFF9F9F9),
+        backgroundColor: const Color(0xFFF3F1FA),
         appBar: PreferredSize(
           preferredSize: const Size.fromHeight(56),
           child: AppBar(
@@ -258,45 +258,88 @@ class _FavorieItemsWidgetState extends State<FavorieItemsWidget> {
                                   ),
                                 ),
                                 SizedBox(height: sectionSpacing),
-                                Material(
-                                  color: Colors.transparent,
-                                  child: Semantics(
-                                    container: true,
-                                    readOnly: true,
-                                    label: 'Bài mẫu 1. Kênh VTV',
-                                    child: ListTile(
-                                      title: Text(
-                                        'Bài mẫu 1',
-                                        style: textTheme.titleLarge?.copyWith(
-                                          fontFamily:
-                                              GoogleFonts.roboto().fontFamily,
-                                        ),
-                                      ),
-                                      subtitle: Text(
-                                        'Kênh: Kênh VTV',
-                                        style: textTheme.labelMedium?.copyWith(
-                                          fontFamily:
-                                              GoogleFonts.roboto().fontFamily,
-                                        ),
-                                      ),
-                                      trailing: ExcludeSemantics(
-                                        child: Icon(
-                                          Icons.arrow_forward_ios_rounded,
-                                          color: colorScheme.onSurface
-                                              .withValues(alpha: 0.7),
-                                          size: 24,
-                                        ),
-                                      ),
-                                      tileColor: colorScheme.surface,
-                                      contentPadding:
-                                          const EdgeInsetsDirectional.fromSTEB(
-                                            12,
-                                            0,
-                                            12,
-                                            0,
+                                Container(
+                                  margin: const EdgeInsets.symmetric(vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: const Color(0xFFEAEAEA),
+                                      width: 1,
+                                    ),
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Material(
+                                      color: Colors.transparent,
+                                      child: Semantics(
+                                        container: true,
+                                        button: true,
+                                        label: 'Bài học yêu thích: Bài mẫu 1. Kênh: Kênh VTV. Nhấn hai lần để nghe bài học này.',
+                                        child: InkWell(
+                                          onTap: () {
+                                            // Chơi audio bài mẫu
+                                          },
+                                          borderRadius: BorderRadius.circular(12),
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(16),
+                                            child: Row(
+                                              children: [
+                                                // Nội dung
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      Text(
+                                                        'Bài mẫu 1',
+                                                        style: GoogleFonts.roboto(
+                                                          fontSize: 16,
+                                                          fontWeight: FontWeight.w700,
+                                                          color: const Color(0xFF1E1E2C),
+                                                        ),
+                                                      ),
+                                                      const SizedBox(height: 6),
+                                                      Row(
+                                                        children: [
+                                                          const Icon(
+                                                            Icons.record_voice_over_rounded,
+                                                            size: 14,
+                                                            color: Color(0xFFD81B60),
+                                                          ),
+                                                          const SizedBox(width: 4),
+                                                          Text(
+                                                            'Kênh VTV',
+                                                            style: GoogleFonts.inter(
+                                                              fontSize: 13,
+                                                              fontWeight: FontWeight.w600,
+                                                              color: const Color(0xFFD81B60),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 12),
+
+                                                // Icon Play màu rose bên phải
+                                                Container(
+                                                  width: 42,
+                                                  height: 42,
+                                                  decoration: const BoxDecoration(
+                                                    shape: BoxShape.circle,
+                                                    color: Color(0xFFD81B60),
+                                                  ),
+                                                  child: const Icon(
+                                                    Icons.play_arrow_rounded,
+                                                    size: 24,
+                                                    color: Colors.white,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(8),
+                                        ),
                                       ),
                                     ),
                                   ),

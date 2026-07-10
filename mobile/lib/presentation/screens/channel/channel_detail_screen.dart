@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 
 import '../../../core/services/supabase_service.dart';
 
@@ -161,7 +161,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
     final channel = _channel;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF9F9F9),
+      backgroundColor: const Color(0xFFF3F1FA),
       appBar: AppBar(
         backgroundColor: _primaryBlue,
         leading: IconButton(

@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
-import '../../widgets/accessible_action_button.dart';
 import '../../../core/services/supabase_service.dart';
 import '../audio/audio_screen.dart';
 import '../../../core/utils/app_navigator.dart';
@@ -391,6 +391,7 @@ class _HomeTabState extends State<HomeTab> {
       setState(() {
         _lessons = _baseLessons;
       });
+      SemanticsService.announce('Đã khôi phục danh sách bài học', TextDirection.ltr);
       return;
     }
 
@@ -415,6 +416,11 @@ class _HomeTabState extends State<HomeTab> {
     setState(() {
       _lessons = result;
     });
+
+    SemanticsService.announce(
+      'Đã tìm thấy ${result.length} kết quả phù hợp cho từ khóa: $query',
+      TextDirection.ltr,
+    );
   }
 
   int _fuzzyScore(String query, String text) {
@@ -596,69 +602,20 @@ class _HomeTabState extends State<HomeTab> {
 
     return Column(
       children: [
-        Container(
-          height: widget.searchBarHeight,
-          color: colorScheme.surface,
-          child: Stack(
-            children: [
-              Align(
-                alignment: const AlignmentDirectional(-0.5, 0),
-                child: Semantics(
-                  textField: true,
-                  label: 'tìm kiếm',
-                  hint: 'Nhập nội dung cần tìm',
-                  child: SizedBox(
-                    width: widget.searchFieldWidth,
-                    child: TextFormField(
-                      controller: widget.searchFieldController,
-                      focusNode: widget.searchFieldFocusNode,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        hintText: 'Nhập nội dung cần tìm',
-                        hintStyle: textTheme.labelMedium?.copyWith(
-                          fontFamily: GoogleFonts.inter().fontFamily,
-                          fontSize: 18,
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderSide: const BorderSide(color: _primaryBlue, width: 1),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderSide: const BorderSide(color: Colors.transparent, width: 1),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        filled: true,
-                        fillColor: colorScheme.surface,
-                      ),
-                      style: textTheme.bodyMedium,
-                    ),
-                  ),
-                ),
-              ),
-              Align(
-                alignment: const AlignmentDirectional(0.92, 0),
-                child: AccessibleActionButton(
-                  icon: Icons.mic,
-                  onPressed: () {},
-                  buttonSize: widget.actionButtonSize,
-                  semanticLabel: 'Tìm kiếm bằng giọng nói',
-                ),
-              ),
-            ],
-          ),
-        ),
+        // Thanh tìm kiếm thiết kế lại xịn mịn
+        _buildSearchBar(colorScheme, textTheme),
         SizedBox(height: widget.sectionSpacing),
         Expanded(
           child: Container(
-            color: colorScheme.surfaceContainerHighest,
+            color: const Color(0xFFF6F6FA), // Nền xám nhạt nhẹ nhàng, hiện đại
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
                 : _lessons.isEmpty
-                    ? Center(child: Text("Không có bài học", style: textTheme.titleMedium))
+                    ? _buildEmptyState(textTheme)
                     : ListView.separated(
-                        padding: const EdgeInsets.all(10),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
                         itemCount: _lessons.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        separatorBuilder: (_, __) => const SizedBox(height: 4),
                         itemBuilder: (context, index) {
                           final item = _lessons[index];
                           final title = item['title'] ?? 'Không có tiêu đề';
@@ -666,24 +623,100 @@ class _HomeTabState extends State<HomeTab> {
                           final channelName = _channelName(item);
                           final lessonId = item['id'].toString();
 
-                          return Material(
-                            color: Colors.transparent,
-                            child: Semantics(
-                              container: true,
-                              button: true,
-                              label: '$title. Kênh $channelName. $subtitle. Nhấn để phát',
-                              child: ListTile(
-                                onTap: () => _onListenAudio(lessonId),
-                                title: Text(title, style: textTheme.titleLarge),
-                                subtitle: Text(
-                                  subtitle.isNotEmpty
-                                      ? 'Kênh: $channelName\n$subtitle'
-                                      : 'Kênh: $channelName',
-                                  maxLines: 3,
+                          return Container(
+                            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: const Color(0xFFEAEAEA),
+                                width: 1,
+                              ),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Material(
+                                color: Colors.transparent,
+                                child: Semantics(
+                                  container: true,
+                                  button: true,
+                                  label: 'Bài học: $title. Kênh phát: $channelName. ${subtitle.isNotEmpty ? 'Mô tả: $subtitle.' : ''} Nhấn hai lần để nghe bài học này.',
+                                  child: InkWell(
+                                    onTap: () => _onListenAudio(lessonId),
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(16),
+                                      child: Row(
+                                        children: [
+                                          // Nội dung bài học
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  title,
+                                                  style: GoogleFonts.roboto(
+                                                    fontSize: 16,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: const Color(0xFF1E1E2C),
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 6),
+                                                Row(
+                                                  children: [
+                                                    const Icon(
+                                                      Icons.record_voice_over_rounded,
+                                                      size: 14,
+                                                      color: Color(0xFF6C5CE7),
+                                                    ),
+                                                    const SizedBox(width: 4),
+                                                    Text(
+                                                      channelName,
+                                                      style: GoogleFonts.inter(
+                                                        fontSize: 13,
+                                                        fontWeight: FontWeight.w600,
+                                                        color: const Color(0xFF6C5CE7),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                                if (subtitle.isNotEmpty) ...[
+                                                  const SizedBox(height: 8),
+                                                  Text(
+                                                    subtitle,
+                                                    maxLines: 2,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: GoogleFonts.inter(
+                                                      fontSize: 13,
+                                                      color: const Color(0xFF8E8E9E),
+                                                      height: 1.3,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+
+                                          // Nút tròn icon play màu indigo
+                                          Container(
+                                            width: 42,
+                                            height: 42,
+                                            decoration: const BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: Color(0xFF392ACA),
+                                            ),
+                                            child: const Icon(
+                                              Icons.play_arrow_rounded,
+                                              size: 24,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                                trailing: Icon(Icons.play_circle_fill, size: 32, color: colorScheme.onSurface.withValues(alpha: 0.7)),
-                                tileColor: colorScheme.surface,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                               ),
                             ),
                           );
@@ -692,6 +725,139 @@ class _HomeTabState extends State<HomeTab> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildSearchBar(ColorScheme colorScheme, TextTheme textTheme) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Container(
+              height: 48,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3F3F7),
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Semantics(
+                textField: true,
+                label: 'Tìm kiếm bài học',
+                hint: 'Nhập nội dung cần tìm kiếm',
+                child: TextFormField(
+                  controller: widget.searchFieldController,
+                  focusNode: widget.searchFieldFocusNode,
+                  decoration: InputDecoration(
+                    hintText: 'Tìm bài học, chủ đề...',
+                    hintStyle: GoogleFonts.inter(
+                      fontSize: 14,
+                      color: const Color(0xFF9E9EAE),
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      color: Color(0xFF8E8E9E),
+                      size: 22,
+                    ),
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  style: GoogleFonts.inter(
+                    fontSize: 15,
+                    color: const Color(0xFF1E1E2C),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Semantics(
+            button: true,
+            label: 'Tìm kiếm bằng giọng nói',
+            child: Container(
+              width: 48,
+              height: 48,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: [
+                    Color(0xFF8E2DE2),
+                    Color(0xFF4A00E0),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () {}, // Đã điều khiển bằng phím Volume Down
+                  borderRadius: BorderRadius.circular(24),
+                  child: const Icon(
+                    Icons.mic_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(TextTheme textTheme) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 40),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 80,
+              height: 80,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: Color(0xFFF0EDFF),
+              ),
+              child: const Icon(
+                Icons.search_off_rounded,
+                size: 40,
+                color: _primaryBlue,
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'Không tìm thấy bài học',
+              style: GoogleFonts.roboto(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: const Color(0xFF1E1E2C),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Vui lòng thử tìm với từ khóa khác hoặc sử dụng giọng nói.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: 14,
+                color: const Color(0xFF8E8E9E),
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

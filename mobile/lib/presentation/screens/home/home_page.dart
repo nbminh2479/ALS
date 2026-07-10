@@ -8,7 +8,6 @@ import '../../../core/services/voice_command_service.dart';
 import '../../../core/utils/app_navigator.dart';
 import '../favorite/favorite_tab.dart';
 import '../history/history_tab.dart';
-import '../../widgets/accessible_action_button.dart';
 import '../../widgets/voice_command_overlay.dart';
 import '../../../core/services/supabase_service.dart';
 import '../audio/audio_screen.dart';
@@ -52,9 +51,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
   final scaffoldKey = GlobalKey<ScaffoldState>();
 
-  static const Color _primaryBlue = Color(0xFF392ACA);
-  static const Color _dangerRed = Color(0xFFDF1519);
-
   @override
   void initState() {
     super.initState();
@@ -71,9 +67,9 @@ class _HomePageWidgetState extends State<HomePageWidget>
       onCommentResult: _handleVoiceComment,
       onError: (msg) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(msg)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(msg)));
       },
     );
     _voiceController.startListeningForVolumeButton();
@@ -92,7 +88,8 @@ class _HomePageWidgetState extends State<HomePageWidget>
       });
 
       if (newIndex == 0) {
-        AppNavigator.refreshHomeNotifier.value = DateTime.now().millisecondsSinceEpoch;
+        AppNavigator.refreshHomeNotifier.value =
+            DateTime.now().millisecondsSinceEpoch;
       }
 
       // Reset sau khi chuyển tab thành công
@@ -128,11 +125,15 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
   void _handleVoiceNavigation(VoiceNavigationResult result) async {
     if (!mounted) return;
-    
-    final tts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
+
+    final tts = FlutterTts()
+      ..setLanguage('vi-VN')
+      ..setSpeechRate(0.5);
 
     if (result.isNotExists) {
-      await tts.speak('Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.');
+      await tts.speak(
+        'Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.',
+      );
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -167,7 +168,10 @@ class _HomePageWidgetState extends State<HomePageWidget>
     }
   }
 
-  Future<void> _openLatestAudioFromHistory(String intent, FlutterTts tts) async {
+  Future<void> _openLatestAudioFromHistory(
+    String intent,
+    FlutterTts tts,
+  ) async {
     final userId = SupabaseService.currentUserId;
     if (userId == null) {
       await tts.speak('Vui lòng đăng nhập để sử dụng chức năng này.');
@@ -186,9 +190,9 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
       if (historyList.isNotEmpty) {
         final lessonId = historyList[0]['lesson_id'] as String;
-        // Chúng ta giả lập Voice Command "đóng gói" intent vào arguments nếu cần, 
-        // nhưng hiện tại chỉ cần push tới AudioScreen là đủ. Bên trong AudioScreen, 
-        // nếu người dùng nói tiếp thì nó sẽ bắt đúng intent. 
+        // Chúng ta giả lập Voice Command "đóng gói" intent vào arguments nếu cần,
+        // nhưng hiện tại chỉ cần push tới AudioScreen là đủ. Bên trong AudioScreen,
+        // nếu người dùng nói tiếp thì nó sẽ bắt đúng intent.
         // Hoặc ta có thể pass qua tham số. Ở đây, ta cứ mở bài gần nhất lên trước!
         await tts.speak('Đang mở lại đoạn âm thanh gần nhất.');
         if (!mounted) return;
@@ -248,7 +252,9 @@ class _HomePageWidgetState extends State<HomePageWidget>
       final targetName = _getTargetName(target);
       await tts.speak('Đã chuyển đến trang $targetName thành công.');
     } else {
-      await tts.speak('Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.');
+      await tts.speak(
+        'Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.',
+      );
     }
   }
 
@@ -308,7 +314,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
     );
   }
 
-
   // ─── Tab handling ────────────────────────────────────────────────────────
 
   void _handleTabChanged() {
@@ -322,9 +327,10 @@ class _HomePageWidgetState extends State<HomePageWidget>
     setState(() {
       _currentTabIndex = currentIndex;
     });
-    
+
     if (currentIndex == 0) {
-      AppNavigator.refreshHomeNotifier.value = DateTime.now().millisecondsSinceEpoch;
+      AppNavigator.refreshHomeNotifier.value =
+          DateTime.now().millisecondsSinceEpoch;
     }
     _announceCurrentTab();
   }
@@ -346,7 +352,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final colorScheme = Theme.of(context).colorScheme;
 
     return Stack(
       children: [
@@ -358,49 +363,32 @@ class _HomePageWidgetState extends State<HomePageWidget>
           },
           child: Scaffold(
             key: scaffoldKey,
-            backgroundColor: const Color(0xFFF9F9F9),
+            backgroundColor: const Color(0xFFF3F1FA),
 
-            appBar: PreferredSize(
-              preferredSize: const Size.fromHeight(56),
-              child: AppBar(
-                backgroundColor: _primaryBlue,
-                automaticallyImplyLeading: false,
-                centerTitle: true,
-                title: Semantics(
-                  header: true,
-                  namesRoute: true,
-                  label: 'Trang chủ',
-                  child: ExcludeSemantics(
-                    child: Text(
-                      'Trang chủ',
-                      style: textTheme.headlineMedium?.copyWith(
-                        fontFamily: GoogleFonts.roboto().fontFamily,
-                        color: Colors.white,
-                        fontSize: 30,
-                      ),
-                    ),
-                  ),
-                ),
-                elevation: 2,
-              ),
-            ),
+            appBar: null,
             body: SafeArea(
               top: true,
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final double screenWidth = constraints.maxWidth;
-                  final double contentWidth =
-                      screenWidth.clamp(320, 720).toDouble();
-                  final double tabBarHeight =
-                      (contentWidth * 0.18).clamp(76, 104).toDouble();
-                  final double searchBarHeight =
-                      (contentWidth * 0.16).clamp(54, 68).toDouble();
-                  final double searchFieldWidth =
-                      (contentWidth - 86).clamp(190, 580).toDouble();
-                  final double actionButtonSize =
-                      (contentWidth * 0.12).clamp(40, 52).toDouble();
-                  final double sectionSpacing =
-                      (contentWidth * 0.03).clamp(10, 18).toDouble();
+                  final double contentWidth = screenWidth
+                      .clamp(320, 720)
+                      .toDouble();
+                  final double tabBarHeight = (contentWidth * 0.18)
+                      .clamp(76, 104)
+                      .toDouble();
+                  final double searchBarHeight = (contentWidth * 0.16)
+                      .clamp(54, 68)
+                      .toDouble();
+                  final double searchFieldWidth = (contentWidth - 86)
+                      .clamp(190, 580)
+                      .toDouble();
+                  final double actionButtonSize = (contentWidth * 0.12)
+                      .clamp(40, 52)
+                      .toDouble();
+                  final double sectionSpacing = (contentWidth * 0.03)
+                      .clamp(10, 18)
+                      .toDouble();
 
                   return Semantics(
                     container: true,
@@ -414,13 +402,30 @@ class _HomePageWidgetState extends State<HomePageWidget>
                             Container(
                               width: double.infinity,
                               height: tabBarHeight,
-                              color: colorScheme.surface,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF392ACA),
+                                borderRadius: BorderRadius.only(
+                                  bottomLeft: Radius.circular(0),
+                                  bottomRight: Radius.circular(0),
+                                  topLeft: Radius.circular(0),
+                                  topRight: Radius.circular(0),
+                                ),
+                              ),
                               child: TabBar(
                                 controller: _tabController,
-                                indicatorColor: _primaryBlue,
-                                labelColor: _primaryBlue,
-                                unselectedLabelColor: colorScheme.onSurface
-                                    .withValues(alpha: 0.65),
+                                indicatorColor: Colors.white,
+                                indicatorWeight: 3.5,
+                                labelColor: Colors.white,
+                                labelStyle: GoogleFonts.inter(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                ),
+                                unselectedLabelColor: Colors.white70,
+                                unselectedLabelStyle: GoogleFonts.inter(
+                                  fontWeight: FontWeight.w500,
+                                  fontSize: 14,
+                                ),
+                                dividerColor: Colors.transparent,
                                 onTap: (index) {
                                   if (_currentTabIndex == index) return;
                                   setState(() {
@@ -428,25 +433,26 @@ class _HomePageWidgetState extends State<HomePageWidget>
                                     _lastAnnouncedTabIndex = index;
                                   });
                                   if (index == 0) {
-                                    AppNavigator.refreshHomeNotifier.value = DateTime.now().millisecondsSinceEpoch;
+                                    AppNavigator.refreshHomeNotifier.value =
+                                        DateTime.now().millisecondsSinceEpoch;
                                   }
                                   _announceCurrentTab();
                                 },
                                 tabs: const [
                                   Tab(
-                                    icon: Icon(Icons.home_outlined),
+                                    icon: Icon(Icons.home_rounded),
                                     text: 'Trang chủ',
                                   ),
                                   Tab(
-                                    icon: Icon(Icons.favorite_border_outlined),
+                                    icon: Icon(Icons.favorite_rounded),
                                     text: 'Yêu thích',
                                   ),
                                   Tab(
-                                    icon: Icon(Icons.radio_outlined),
+                                    icon: Icon(Icons.radio_rounded),
                                     text: 'Kênh nội dung',
                                   ),
                                   Tab(
-                                    icon: Icon(Icons.history_outlined),
+                                    icon: Icon(Icons.history_rounded),
                                     text: 'Lịch sử',
                                   ),
                                 ],
@@ -462,8 +468,8 @@ class _HomePageWidgetState extends State<HomePageWidget>
                                         _model.searchFieldTextController,
                                     searchFieldFocusNode:
                                         _model.searchFieldFocusNode,
-                                    searchFieldValidator:
-                                        _model.searchFieldTextControllerValidator,
+                                    searchFieldValidator: _model
+                                        .searchFieldTextControllerValidator,
                                     searchBarHeight: searchBarHeight,
                                     searchFieldWidth: searchFieldWidth,
                                     actionButtonSize: actionButtonSize,
@@ -481,39 +487,110 @@ class _HomePageWidgetState extends State<HomePageWidget>
                               ),
                             ),
                             SizedBox(height: sectionSpacing),
-                            Semantics(
-                              container: true,
-                              label: 'Nhóm nút thao tác cuối màn hình',
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 12,
+                              ),
+                              decoration: const BoxDecoration(
+                                color: Colors.white,
+                                border: Border(
+                                  top: BorderSide(
+                                    color: Color(0xFFEEEEEE),
+                                    width: 1.0,
+                                  ),
+                                ),
+                              ),
                               child: Row(
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Padding(
-                                    padding: const EdgeInsets.all(10),
-                                    child: AccessibleActionButton(
-                                      icon: Icons.person,
-                                      onPressed: () {
-                                        AppNavigator.goToNextPageNamed(
-                                          context,
-                                          AppRoutes.profile,
-                                        );
-                                      },
-                                      buttonSize: actionButtonSize,
-                                      semanticLabel: 'Tài khoản',
-                                      borderRadius: 8,
+                                  // Nút Tài khoản với nền màu nhẹ
+                                  Semantics(
+                                    button: true,
+                                    label:
+                                        'Mở trang thông tin tài khoản cá nhân',
+                                    child: Material(
+                                      color: const Color(0xFFF0EDFF),
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: InkWell(
+                                        onTap: () {
+                                          AppNavigator.goToNextPageNamed(
+                                            context,
+                                            AppRoutes.profile,
+                                          );
+                                        },
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 18,
+                                            vertical: 10,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              const Icon(
+                                                Icons.person_rounded,
+                                                color: Color(0xFF392ACA),
+                                                size: 20,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                'Tài khoản',
+                                                style: GoogleFonts.inter(
+                                                  color: const Color(
+                                                    0xFF392ACA,
+                                                  ),
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 14,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                  Padding(
-                                    padding: const EdgeInsets.all(10),
-                                    child: AccessibleActionButton(
-                                      icon: Icons.exit_to_app,
-                                      onPressed: () {
-                                        AppNavigator.exitApp();
-                                      },
-                                      buttonSize: actionButtonSize,
-                                      semanticLabel: 'Thoát',
-                                      borderRadius: 8,
-                                      fillColor: _dangerRed,
+
+                                  // Nút Thoát với nền màu đỏ nhẹ
+                                  Semantics(
+                                    button: true,
+                                    label: 'Thoát ứng dụng',
+                                    child: Material(
+                                      color: const Color(0xFFFFECEC),
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: InkWell(
+                                        onTap: () {
+                                          AppNavigator.exitApp();
+                                        },
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 18,
+                                            vertical: 10,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              const Icon(
+                                                Icons
+                                                    .power_settings_new_rounded,
+                                                color: Color(0xFFFF4B4B),
+                                                size: 20,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                'Thoát',
+                                                style: GoogleFonts.inter(
+                                                  color: const Color(
+                                                    0xFFFF4B4B,
+                                                  ),
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 14,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -543,9 +620,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
           builder: (context, _) {
             if (_voiceController.isIdle) return const SizedBox.shrink();
             return Positioned.fill(
-              child: VoiceCommandOverlay(
-                controller: _voiceController,
-              ),
+              child: VoiceCommandOverlay(controller: _voiceController),
             );
           },
         ),
@@ -588,6 +663,4 @@ class _HomePageWidgetState extends State<HomePageWidget>
       ),
     );
   }
-
-
 }
