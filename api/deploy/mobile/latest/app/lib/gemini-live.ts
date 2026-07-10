@@ -9,7 +9,7 @@ if (!apiKey) {
 
 export const genai = new GoogleGenAI({ apiKey });
 
-export const LIVE_MODEL = "gemini-3.5-flash";
+export const LIVE_MODEL = "gemini-2.5-pro";
 
 export const VALID_SCREENS: ReadonlySet<string> = new Set([
   "audio",
@@ -28,25 +28,25 @@ export const VALID_SCREENS: ReadonlySet<string> = new Set([
 ]);
 
 export const SCREEN_ALIASES: Record<string, string> = {
-  "trang chủ": "home_tab",   "trang chu": "home_tab",
-  home: "home_tab",           "màn hình chính": "home_tab",
-  "yêu thích": "favorite_tab","yeu thich": "favorite_tab",
-  favorite: "favorite_tab",   favorites: "favorite_tab",
-  "lịch sử": "history_tab",  "lich su": "history_tab",
+  "trang chủ": "home_tab", "trang chu": "home_tab",
+  home: "home_tab", "màn hình chính": "home_tab",
+  "yêu thích": "favorite_tab", "yeu thich": "favorite_tab",
+  favorite: "favorite_tab", favorites: "favorite_tab",
+  "lịch sử": "history_tab", "lich su": "history_tab",
   history: "history_tab",
   "kênh nội dung": "channel_tab", "kenh noi dung": "channel_tab",
-  "kênh": "channel_tab",     channel: "channel_tab",
-  audio: "audio_tab",        "nghe audio": "audio_tab",
-  "tài khoản": "profile_tab","tai khoan": "profile_tab",
-  "hồ sơ": "profile_tab",   "ho so": "profile_tab",
+  "kênh": "channel_tab", channel: "channel_tab",
+  audio: "audio_tab", "nghe audio": "audio_tab",
+  "tài khoản": "profile_tab", "tai khoan": "profile_tab",
+  "hồ sơ": "profile_tab", "ho so": "profile_tab",
   profile: "profile_tab",
   "thông báo": "notification_tab", "thong bao": "notification_tab",
   notification: "notification_tab",
   "cài đặt": "settings_tab", "cai dat": "settings_tab",
   settings: "settings_tab",
-  "tìm kiếm": "search_tab",  "tim kiem": "search_tab",
+  "tìm kiếm": "search_tab", "tim kiem": "search_tab",
   search: "search_tab",
-  "bài học": "lesson_tab",    "bai hoc": "lesson_tab",
+  "bài học": "lesson_tab", "bai hoc": "lesson_tab",
   lesson: "lesson_tab",
   "bài kiểm tra": "quiz_tab", "bai kiem tra": "quiz_tab",
   quiz: "quiz_tab",
