@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     const requestedRole = formData.get("requestedRole") as string;
     const reason = formData.get("reason") as string;
     const otpCode = formData.get("otpCode") as string;
-    const cvFile = formData.get("cvFile") as File | null;
+    const cvFiles = formData.getAll("cvFile").filter(f => f instanceof File && f.size > 0) as File[];
     
     // For authenticated users who want to reuse their CV
     const reuseCvUrl = formData.get("reuseCvUrl") as string | null;
@@ -75,42 +75,31 @@ export async function POST(request: Request) {
     }
 
     // 2. Handle CV Upload and deduplication
-    if (cvFile && cvFile.size > 0) {
-      // Calculate hash for deduplication
-      const arrayBuffer = await cvFile.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-      cvHash = crypto.createHash('sha256').update(buffer).digest('hex');
+    if (cvFiles && cvFiles.length > 0) {
+      for (const file of cvFiles) {
+        const arrayBuffer = await file.arrayBuffer();
+        const buffer = Buffer.from(arrayBuffer);
 
-      // Check if hash exists
-      const { data: existingApp } = await adminClient
-        .from("role_applications")
-        .select("id")
-        .eq("cv_hash", cvHash)
-        .limit(1)
-        .single();
+        // Optional: Hash calculation per file can be done here if needed
+        // but for now we just upload them all
+        const fileName = `${Date.now()}_${file.name}`;
+        const folder = user ? user.id : 'guests';
+        const filePath = `${folder}/${fileName}`;
 
-      if (existingApp) {
-        return NextResponse.json({ error: "CV này đã được nộp trước đó. Vui lòng sử dụng file khác hoặc rút đơn cũ." }, { status: 400 });
+        const { error: uploadError } = await adminClient.storage
+          .from("role-applications")
+          .upload(filePath, buffer, { contentType: file.type });
+
+        if (uploadError) {
+          return NextResponse.json({ error: "Lỗi khi upload hồ sơ" }, { status: 500 });
+        }
+
+        const { data: publicUrlData } = adminClient.storage
+          .from("role-applications")
+          .getPublicUrl(filePath);
+
+        evidenceUrls.push(publicUrlData.publicUrl);
       }
-
-      // Upload file
-      const fileName = `${Date.now()}_${cvFile.name}`;
-      const folder = user ? user.id : 'guests';
-      const filePath = `${folder}/${fileName}`;
-
-      const { error: uploadError } = await adminClient.storage
-        .from("role-applications")
-        .upload(filePath, buffer, { contentType: cvFile.type });
-
-      if (uploadError) {
-        return NextResponse.json({ error: "Lỗi khi upload CV" }, { status: 500 });
-      }
-
-      const { data: publicUrlData } = adminClient.storage
-        .from("role-applications")
-        .getPublicUrl(filePath);
-        
-      evidenceUrls = [publicUrlData.publicUrl];
     } else if (reuseCvUrl) {
       evidenceUrls = [reuseCvUrl];
     } else {

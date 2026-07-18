@@ -40,7 +40,20 @@ export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
 
   // === Các route KHÔNG cần auth ===
-  const publicRoutes = ["/login", "/register", "/verify-email", "/verify-success", "/forgot-password", "/auth/callback", "/lookup", "/apply-role"];
+  const publicRoutes = [
+    "/login",
+    "/register",
+    "/verify-email",
+    "/verify-success",
+    "/forgot-password",
+    "/auth/callback",
+    "/lookup",
+    "/apply-role",
+    "/api/auth/send-otp",
+    "/api/applications/lookup",
+    "/api/applications/submit",
+    "/api/applications/cancel"
+  ];
   const isPublicRoute = publicRoutes.some((route) => pathname.startsWith(route));
 
   // Nếu chưa đăng nhập và truy cập route cần auth → redirect login
