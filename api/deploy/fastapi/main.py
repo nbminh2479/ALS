@@ -48,6 +48,9 @@ class PredictRequest(BaseModel):
     source_topic_id: int
     top_k: int = 5
     behavior_override: Dict[str, float] | None = None
+    exclude_ids: List[int] | None = None
+    diversity_method: str = 'softmax'
+    temperature: float = 0.08
 
 @app.get("/")
 def read_root():
@@ -155,7 +158,10 @@ def predict(request: PredictRequest, http_request: Request):
             behavior_map=artifacts['behavior_map'],
             transition_parent_prefs=artifacts['transition_parent_prefs'],
             top_k=request.top_k,
-            behavior_override=request.behavior_override
+            behavior_override=request.behavior_override,
+            exclude_ids=request.exclude_ids,
+            diversity_method=request.diversity_method,
+            temperature=request.temperature
         )
         
         # Format results

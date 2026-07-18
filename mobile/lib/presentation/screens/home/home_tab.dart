@@ -160,10 +160,14 @@ class _HomeTabState extends State<HomeTab> {
         if (historyResponse.isNotEmpty) {
           // Tìm topic_id xuất hiện nhiều nhất trong 10 bài nghe gần đây
           final topicCount = <int, int>{};
+          final recentTopicIds = <int>[];
           for (final row in historyResponse) {
             final tId = row['lessons']?['topic_id'];
-            if (tId != null) {
-              topicCount[tId as int] = (topicCount[tId] ?? 0) + 1;
+            if (tId != null && tId is int) {
+              topicCount[tId] = (topicCount[tId] ?? 0) + 1;
+              if (!recentTopicIds.contains(tId)) {
+                recentTopicIds.add(tId);
+              }
             }
           }
 
@@ -172,10 +176,15 @@ class _HomeTabState extends State<HomeTab> {
                 .reduce((a, b) => a.value > b.value ? a : b)
                 .key;
 
+            final excludeList = recentTopicIds.where((id) => id != mostFrequentTopic).toList();
+
             final requestId = ++_recommendRequestSeq;
             final payload = {
               "source_topic_id": mostFrequentTopic,
-              "top_k": _homePageSize - finalLessons.length
+              "top_k": _homePageSize - finalLessons.length,
+              "exclude_ids": excludeList,
+              "diversity_method": "softmax",
+              "temperature": 0.08,
             };
             
             final response = await _postPredictWithFallback(

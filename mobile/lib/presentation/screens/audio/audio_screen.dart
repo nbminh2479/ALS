@@ -52,6 +52,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   StreamSubscription<PlayerState>? _playerStateSubscription;
 
   final List<String> _lessonHistory = <String>[];
+  final List<int> _recentTopicIds = <int>[];
   final Map<String, Duration> _savedPositions = <String, Duration>{};
 
   int _historyIndex = -1;
@@ -327,6 +328,16 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (requestId != _activeLoadRequestId) return;
 
       if (!mounted) return;
+
+      final topicId = int.tryParse(lesson.topicId);
+      if (topicId != null) {
+        _recentTopicIds.remove(topicId);
+        _recentTopicIds.add(topicId);
+        if (_recentTopicIds.length > 10) {
+          _recentTopicIds.removeAt(0);
+        }
+      }
+
       setState(() {
         _lesson = lesson;
         _position = resumePosition;
@@ -775,7 +786,14 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       }
 
       final requestId = ++_recommendRequestSeq;
-      final payload = {'source_topic_id': topicId, 'top_k': 8};
+      final excludeList = _recentTopicIds.where((id) => id != topicId).toList();
+      final payload = {
+        'source_topic_id': topicId,
+        'top_k': 8,
+        'exclude_ids': excludeList,
+        'diversity_method': 'softmax',
+        'temperature': 0.08,
+      };
       final response = await _postPredictWithFallback(
         requestId: requestId,
         payload: payload,
