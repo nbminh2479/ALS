@@ -53,7 +53,7 @@ export default function HomeClient({ user }: { user: any }) {
     // 3.5 Floating Particles Background
     if (particlesRef.current) {
       const particles = particlesRef.current.querySelectorAll('.particle');
-      
+
       // Set random initial positions and sizes on client-side to avoid hydration errors
       set(particles, {
         width: () => Math.random() * 6 + 2 + 'px',
@@ -101,7 +101,7 @@ export default function HomeClient({ user }: { user: any }) {
 
   return (
     <div className="min-h-screen bg-[#050505] text-gray-200 font-sans overflow-x-hidden selection:bg-cyan-900 selection:text-cyan-50 flex flex-col">
-      
+
       {/* ===== HEADER ===== */}
       <header className="fixed top-0 left-0 right-0 z-50 bg-[#050505]/80 backdrop-blur-md border-b border-white/10 transition-all duration-300">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -138,7 +138,7 @@ export default function HomeClient({ user }: { user: any }) {
 
             {/* Mobile Menu Button */}
             <div className="lg:hidden flex items-center z-50">
-              <button 
+              <button
                 onClick={() => setIsMenuOpen(!isMenuOpen)}
                 className="text-gray-300 hover:text-white p-2 focus:outline-none"
               >
@@ -175,7 +175,7 @@ export default function HomeClient({ user }: { user: any }) {
       {/* ===== HERO SECTION ===== */}
       <main className="flex-grow pt-20">
         <section className="relative px-4 pt-28 pb-32 md:pt-40 md:pb-48 overflow-hidden flex flex-col items-center justify-center min-h-[85vh]">
-          
+
           {/* Animated Audio Wave Background */}
           <div className="absolute inset-0 z-0 flex items-center justify-center opacity-30 pointer-events-none" ref={waveRef}>
             <div className="flex items-end justify-center gap-1 sm:gap-3 lg:gap-4 h-64 w-full px-4 sm:px-10">
@@ -184,17 +184,17 @@ export default function HomeClient({ user }: { user: any }) {
               ))}
             </div>
           </div>
-          
+
           {/* Floating Particles Background */}
           <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none" ref={particlesRef}>
             {[...Array(20)].map((_, i) => (
-              <div 
-                key={`p-${i}`} 
-                className="particle absolute rounded-full bg-cyan-400 blur-[2px] opacity-10" 
+              <div
+                key={`p-${i}`}
+                className="particle absolute rounded-full bg-cyan-400 blur-[2px] opacity-10"
               ></div>
             ))}
           </div>
-          
+
           {/* Subtle glow */}
           <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] md:w-[600px] h-[300px] md:h-[600px] bg-cyan-900/20 rounded-full blur-[100px] pointer-events-none"></div>
 
@@ -203,19 +203,19 @@ export default function HomeClient({ user }: { user: any }) {
               <span className="flex h-2 w-2 rounded-full bg-cyan-500 animate-pulse"></span>
               Tuyển dụng Cộng tác viên 2026
             </div>
-            
+
             <h1 className="hero-anim text-5xl sm:text-6xl md:text-7xl lg:text-[5rem] font-bold text-white tracking-tight leading-[1.1] mb-8">
               Mang tri thức đến gần hơn <br className="hidden md:block" />
               <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500">thông qua âm thanh.</span>
             </h1>
-            
+
             <p className="hero-anim mt-8 max-w-3xl mx-auto text-lg sm:text-xl md:text-2xl text-gray-400 leading-relaxed mb-12">
               Sử dụng chính giọng nói của bạn để tạo ra những kho tàng kiến thức. Trở thành một phần của hệ thống ALS, hỗ trợ cộng đồng người khiếm thị.
             </p>
-            
+
             <div className="hero-anim flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 w-full px-4 sm:px-0">
               <Link href="/apply-role" className="w-full sm:w-auto inline-flex items-center justify-center px-8 py-4 sm:py-5 text-base sm:text-lg font-semibold rounded-xl text-black bg-white hover:bg-gray-100 transition-all shadow-[0_0_20px_rgba(255,255,255,0.15)] transform hover:-translate-y-1">
-                Bắt đầu ứng tuyển <ArrowRight className="ml-2 w-5 h-5" />
+                Ứng tuyển <ArrowRight className="ml-2 w-5 h-5" />
               </Link>
               <Link href="/lookup" className="w-full sm:w-auto inline-flex items-center justify-center px-8 py-4 sm:py-5 text-base sm:text-lg font-semibold rounded-xl text-white bg-white/5 border border-white/10 hover:bg-white/10 transition-all">
                 <Search className="mr-2 w-5 h-5 text-gray-400" /> Tra cứu trạng thái
@@ -286,21 +286,21 @@ export default function HomeClient({ user }: { user: any }) {
               </div>
               <p className="text-gray-400 text-base max-w-sm">Hệ thống học tập và sáng tạo nội dung giáo dục bằng âm thanh chuyên nghiệp.</p>
             </div>
-            
+
             <div className="flex flex-col md:flex-row gap-6 md:gap-12">
               <div className="flex flex-col gap-3">
-                <h4 className="text-white font-semibold text-lg flex items-center gap-2"><Shield className="w-4 h-4 text-cyan-500"/> Chính sách bảo mật</h4>
+                <h4 className="text-white font-semibold text-lg flex items-center gap-2"><Shield className="w-4 h-4 text-cyan-500" /> Chính sách bảo mật</h4>
                 <a href="#" className="text-gray-400 hover:text-white transition-colors">Bảo vệ quyền riêng tư</a>
                 <a href="#" className="text-gray-400 hover:text-white transition-colors">Quản lý dữ liệu file (Hash)</a>
               </div>
               <div className="flex flex-col gap-3">
-                <h4 className="text-white font-semibold text-lg flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-cyan-500"/> Cam kết</h4>
+                <h4 className="text-white font-semibold text-lg flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-cyan-500" /> Cam kết</h4>
                 <a href="#" className="text-gray-400 hover:text-white transition-colors">Điều khoản cộng tác viên</a>
                 <a href="#" className="text-gray-400 hover:text-white transition-colors">Chất lượng nội dung</a>
               </div>
             </div>
           </div>
-          
+
           <div className="pt-8 border-t border-white/5 flex flex-col md:flex-row justify-between items-center gap-4">
             <p className="text-gray-500 text-sm">
               © {new Date().getFullYear()} ALS Audio Learning. All rights reserved.

@@ -41,9 +41,17 @@ export default function ApplicationsPage() {
   useEffect(() => { fetchApps(); }, [fetchApps]);
 
   async function handleViewFile(path: string) {
+    let relativePath = path;
+    if (path.startsWith("http")) {
+      const parts = path.split("/role-applications/");
+      if (parts.length > 1) {
+        relativePath = parts[1];
+      }
+    }
+
     const { data, error } = await supabase.storage
       .from("role-applications")
-      .createSignedUrl(path, 3600);
+      .createSignedUrl(relativePath, 3600);
 
     if (error || !data?.signedUrl) {
       console.error("[APPS] SignedUrl error:", error);
