@@ -2,13 +2,20 @@
 
 import { useState, useEffect } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { Upload, Loader2, Music } from "lucide-react";
+import { Upload, Loader2, Music, Plus, Trash2, FileSpreadsheet, Download, HelpCircle, FileText } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/Toast";
 import { useAnime } from "@/hooks/useAnime";
+import * as XLSX from "xlsx";
+
+interface QuizQuestionInput {
+  question_text: string;
+  options: string[];
+  correct_option_index: number;
+}
 
 /**
- * Trang đăng bài mới — Creator upload audio + chọn topic
+ * Trang đăng bài mới — Creator upload audio + chọn topic + quiz đính kèm
  */
 export default function UploadLessonPage() {
   const supabase = createClient();
@@ -18,6 +25,10 @@ export default function UploadLessonPage() {
   const [loading, setLoading] = useState(false);
   const [audioFile, setAudioFile] = useState<File | null>(null);
 
+  // States cho bài kiểm tra
+  const [hasQuiz, setHasQuiz] = useState(false);
+  const [quizQuestions, setQuizQuestions] = useState<QuizQuestionInput[]>([]);
+
   // Áp dụng animation
   const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 80 });
 
@@ -25,18 +36,186 @@ export default function UploadLessonPage() {
     supabase.from("topics").select("id, name").order("name").then(({ data }) => setTopics(data || []));
   }, []);
 
+  // Thêm một câu hỏi thủ công trống
+  const handleAddQuestion = () => {
+    setQuizQuestions((prev) => [
+      ...prev,
+      {
+        question_text: "",
+        options: ["", "", "", ""],
+        correct_option_index: 0,
+      },
+    ]);
+  };
+
+  // Xóa câu hỏi khỏi danh sách
+  const handleRemoveQuestion = (index: number) => {
+    setQuizQuestions((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  // Cập nhật trường câu hỏi
+  const handleQuestionFieldChange = (index: number, val: string) => {
+    setQuizQuestions((prev) => {
+      const copy = [...prev];
+      copy[index].question_text = val;
+      return copy;
+    });
+  };
+
+  // Cập nhật đáp án
+  const handleOptionFieldChange = (questionIndex: number, optionIndex: number, val: string) => {
+    setQuizQuestions((prev) => {
+      const copy = [...prev];
+      copy[questionIndex].options[optionIndex] = val;
+      return copy;
+    });
+  };
+
+  // Cập nhật chỉ số đáp án đúng
+  const handleCorrectOptionChange = (questionIndex: number, val: number) => {
+    setQuizQuestions((prev) => {
+      const copy = [...prev];
+      copy[questionIndex].correct_option_index = val;
+      return copy;
+    });
+  };
+
+  // Tải file mẫu Excel (.xlsx) xuống
+  const downloadExcelTemplate = () => {
+    try {
+      const data = [
+        {
+          Question: "Ví dụ: Đâu là một kỹ năng giao tiếp quan trọng?",
+          Answer1: "Lắng nghe chủ động",
+          Answer2: "Nói chen ngang",
+          Answer3: "Không nhìn người đối diện",
+          Answer4: "Nói thật to",
+          CorrectAnswer: 1
+        },
+        {
+          Question: "Ví dụ: Khi gặp người khiếm thị qua đường bạn nên làm gì?",
+          Answer1: "Kéo tay họ đi thật nhanh",
+          Answer2: "Hỏi họ xem có cần trợ giúp không rồi dắt họ đi từ từ",
+          Answer3: "Bỏ qua không quan tâm",
+          Answer4: "Gọi người khác giúp",
+          CorrectAnswer: 2
+        }
+      ];
+      
+      const worksheet = XLSX.utils.json_to_sheet(data);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "DanhSachCauHoi");
+      XLSX.writeFile(workbook, "mau_cau_hoi_trac_nghiem.xlsx");
+      showToast("success", "Đã tải file mẫu Excel thành công!");
+    } catch (err) {
+      showToast("error", "Lỗi tạo file mẫu Excel.");
+    }
+  };
+
+  // Xử lý upload file Excel (.xlsx hoặc .xls)
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const fileExt = file.name.split(".").pop()?.toLowerCase();
+    if (fileExt === "xlsx" || fileExt === "xls") {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        try {
+          const data = new Uint8Array(event.target?.result as ArrayBuffer);
+          const workbook = XLSX.read(data, { type: "array" });
+          const firstSheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[firstSheetName];
+          const parsedRows = XLSX.utils.sheet_to_json(worksheet);
+          processParsedData(parsedRows);
+        } catch (err) {
+          showToast("error", "Lỗi phân tích file Excel. Vui lòng kiểm tra lại định dạng.");
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    } else {
+      showToast("warning", "Hệ thống chỉ hỗ trợ tệp định dạng .xlsx hoặc .xls");
+    }
+    
+    // Reset để có thể upload lại cùng một tệp
+    e.target.value = "";
+  };
+
+  // Chuyển đổi dữ liệu sau khi parse sang cấu trúc Quiz câu hỏi của hệ thống
+  const processParsedData = (rows: any[]) => {
+    if (rows.length === 0) {
+      showToast("warning", "Tệp tin trống hoặc không đúng cấu trúc cột quy định.");
+      return;
+    }
+
+    const newQuestions: QuizQuestionInput[] = [];
+    
+    for (const row of rows) {
+      // Lấy các trường dựa trên tiêu đề cột
+      const question = row.Question || row.question || "";
+      const ans1 = row.Answer1 || row.answer1 || row.Ans1 || "";
+      const ans2 = row.Answer2 || row.answer2 || row.Ans2 || "";
+      const ans3 = row.Answer3 || row.answer3 || row.Ans3 || "";
+      const ans4 = row.Answer4 || row.answer4 || row.Ans4 || "";
+      const correctAns = row.CorrectAnswer || row.correctAnswer || row.Correct || "";
+
+      if (!question || !ans1 || !ans2 || !ans3 || !ans4) {
+        continue; // Bỏ qua dòng thiếu thông tin
+      }
+
+      // Chuẩn hóa chỉ số đáp án đúng (từ 1-4 hoặc 0-3 hoặc trùng chuỗi)
+      let correctIdx = 0;
+      const cleanCorrect = correctAns.toString().trim().toLowerCase();
+      if (cleanCorrect === "1" || cleanCorrect === "0" || cleanCorrect === "a" || cleanCorrect === ans1.toString().toLowerCase()) {
+        correctIdx = 0;
+      } else if (cleanCorrect === "2" || cleanCorrect === "1" || cleanCorrect === "b" || cleanCorrect === ans2.toString().toLowerCase()) {
+        correctIdx = 1;
+      } else if (cleanCorrect === "3" || cleanCorrect === "2" || cleanCorrect === "c" || cleanCorrect === ans3.toString().toLowerCase()) {
+        correctIdx = 2;
+      } else if (cleanCorrect === "4" || cleanCorrect === "3" || cleanCorrect === "d" || cleanCorrect === ans4.toString().toLowerCase()) {
+        correctIdx = 3;
+      }
+
+      newQuestions.push({
+        question_text: question,
+        options: [ans1, ans2, ans3, ans4],
+        correct_option_index: correctIdx,
+      });
+    }
+
+    if (newQuestions.length > 0) {
+      setQuizQuestions(newQuestions);
+      showToast("success", `Tải thành công ${newQuestions.length} câu hỏi trắc nghiệm!`);
+    } else {
+      showToast("warning", "Không tìm thấy dữ liệu câu hỏi hợp lệ trong tệp.");
+    }
+  };
+
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!audioFile) { showToast("warning", "Vui lòng chọn file audio"); return; }
 
     // Rút trích dữ liệu từ form ngay lập tức (trước khi gọi await)
-    // vì e.currentTarget sẽ bị null sau khi hàm bất đồng bộ tạm dừng.
     const fd = new FormData(e.currentTarget);
     const title = fd.get("title") as string;
     const description = fd.get("description") as string;
     const topicId = fd.get("topic_id") as string;
     const allowComments = fd.get("allow_comments") === "on";
     const isHidden = fd.get("is_hidden") === "on";
+
+    // Kiểm định dữ liệu Quiz nếu được bật
+    if (hasQuiz) {
+      if (quizQuestions.length === 0) {
+        showToast("warning", "Bạn đã bật tùy chọn bài kiểm tra nhưng chưa thêm câu hỏi nào.");
+        return;
+      }
+      // Kiểm tra xem có câu hỏi nào bị bỏ trống nội dung không
+      const invalidQ = quizQuestions.some(q => !q.question_text.trim() || q.options.some(o => !o.trim()));
+      if (invalidQ) {
+        showToast("warning", "Vui lòng điền đầy đủ nội dung câu hỏi và cả 4 đáp án.");
+        return;
+      }
+    }
 
     setLoading(true);
 
@@ -59,19 +238,44 @@ export default function UploadLessonPage() {
       const duration = await getAudioDuration(audioFile);
 
       // Tạo bài học
-      const { error: insertError } = await supabase.from("lessons").insert({
-        title,
-        description: description || null,
-        audio_url: publicUrl,
-        duration_seconds: Math.round(duration),
-        topic_id: topicId,
-        creator_id: user!.id,
-        is_approved: false,
-        allow_comments: allowComments,
-        is_hidden: isHidden,
-      });
+      const { data: newLesson, error: insertError } = await supabase
+        .from("lessons")
+        .insert({
+          title,
+          description: description || null,
+          audio_url: publicUrl,
+          duration_seconds: Math.round(duration),
+          topic_id: topicId,
+          creator_id: user!.id,
+          is_approved: false,
+          allow_comments: allowComments,
+          is_hidden: isHidden,
+        })
+        .select("id")
+        .single();
 
-      if (insertError) { showToast("error", insertError.message); setLoading(false); return; }
+      if (insertError || !newLesson) { 
+        showToast("error", insertError?.message || "Lỗi tạo bài học."); 
+        setLoading(false); 
+        return; 
+      }
+
+      // Xử lý lưu các câu hỏi trắc nghiệm đính kèm nếu có
+      if (hasQuiz && quizQuestions.length > 0) {
+        const quizPayload = quizQuestions.map((q, idx) => ({
+          lesson_id: newLesson.id,
+          question_text: q.question_text,
+          options: q.options,
+          correct_option_index: q.correct_option_index,
+          order_index: idx,
+        }));
+
+        const { error: quizInsertError } = await supabase.from("quiz_questions").insert(quizPayload);
+        if (quizInsertError) {
+          console.error("Lỗi lưu bài trắc nghiệm:", quizInsertError);
+          showToast("warning", "Bài học đã được đăng nhưng bài kiểm tra trắc nghiệm bị lỗi lưu trữ.");
+        }
+      }
 
       showToast("success", "Đã đăng bài thành công! Bài đang chờ duyệt.");
       router.push("/creator/my-lessons");
@@ -146,6 +350,98 @@ export default function UploadLessonPage() {
             )}
           </div>
         </div>
+
+        {/* BẬT BÀI KIỂM TRA TRẮC NGHIỆM */}
+        <div className="border-t border-white/50 pt-4">
+          <label className="flex items-center gap-3 p-4 bg-white/50 backdrop-blur-sm rounded-xl border border-gray-100 cursor-pointer hover:bg-white/70 transition-colors">
+            <input type="checkbox" checked={hasQuiz} onChange={(e) => setHasQuiz(e.target.checked)}
+              className="w-5 h-5 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300" />
+            <div>
+              <p className="text-sm font-semibold text-gray-800">Thêm bài kiểm tra trắc nghiệm sau bài học</p>
+              <p className="text-xs text-gray-500 mt-1">Hệ thống sẽ hiển thị bài trắc nghiệm cho học viên làm bài sau khi nghe xong</p>
+            </div>
+          </label>
+        </div>
+
+        {/* NỘI DUNG BÀI KIỂM TRA */}
+        {hasQuiz && (
+          <div className="space-y-4 p-6 bg-white/50 backdrop-blur-sm rounded-2xl border border-white/60 shadow-inner animate-scale-in">
+            <div className="flex items-center justify-between border-b border-gray-200 pb-3 flex-wrap gap-2">
+              <h2 className="text-base font-bold text-gray-800">Cấu hình Bài kiểm tra</h2>
+              <div className="flex gap-2">
+                <button type="button" onClick={downloadExcelTemplate}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-indigo-600 bg-white border border-indigo-200 rounded-lg hover:bg-indigo-50 transition-all">
+                  <Download className="w-3.5 h-3.5" /> Tải file mẫu Excel
+                </button>
+                <button type="button" onClick={() => document.getElementById("quiz-file-input")?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-all shadow-sm">
+                  <Upload className="w-3.5 h-3.5" /> Tải từ file Excel (.xlsx)
+                </button>
+                <input id="quiz-file-input" type="file" accept=".xlsx,.xls" className="hidden" onChange={handleFileUpload} />
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {quizQuestions.length === 0 ? (
+                <div className="text-center py-6 bg-white/40 rounded-xl border border-white/50">
+                  <HelpCircle className="w-8 h-8 text-gray-400 mx-auto mb-2" />
+                  <p className="text-xs font-medium text-gray-500">Chưa có câu hỏi nào. Nhấp vào nút bên dưới để thêm mới hoặc tải lên file Excel.</p>
+                </div>
+              ) : (
+                quizQuestions.map((q, idx) => (
+                  <div key={idx} className="p-4 bg-white/70 rounded-xl border border-gray-100 space-y-3 relative group">
+                    <button type="button" onClick={() => handleRemoveQuestion(idx)}
+                      className="absolute top-3 right-3 text-gray-400 hover:text-red-500 p-1 rounded-lg hover:bg-red-50 transition-colors">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+
+                    <div className="text-xs font-bold text-indigo-600">Câu hỏi {idx + 1}</div>
+
+                    {/* Nhập câu hỏi */}
+                    <div>
+                      <input type="text" value={q.question_text} onChange={(e) => handleQuestionFieldChange(idx, e.target.value)}
+                        placeholder="Nhập nội dung câu hỏi trắc nghiệm"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+                    </div>
+
+                    {/* 4 Đáp án */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {q.options.map((opt, optIdx) => (
+                        <div key={optIdx} className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-gray-500 w-4">{String.fromCharCode(65 + optIdx)}</span>
+                          <input type="text" value={opt} onChange={(e) => handleOptionFieldChange(idx, optIdx, e.target.value)}
+                            placeholder={`Nhập lựa chọn ${optIdx + 1}`}
+                            className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-200 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Đáp án đúng */}
+                    <div className="flex items-center gap-3 pt-1">
+                      <label className="text-xs font-bold text-gray-700">Đáp án đúng:</label>
+                      <div className="flex gap-2">
+                        {q.options.map((_, optIdx) => (
+                          <label key={optIdx} className="inline-flex items-center gap-1 cursor-pointer">
+                            <input type="radio" name={`correct_${idx}`} checked={q.correct_option_index === optIdx}
+                              onChange={() => handleCorrectOptionChange(idx, optIdx)}
+                              className="w-4 h-4 text-indigo-600 focus:ring-indigo-500" />
+                            <span className="text-xs font-semibold text-gray-600">{String.fromCharCode(65 + optIdx)}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+              
+              <button type="button" onClick={handleAddQuestion}
+                className="w-full flex items-center justify-center gap-1.5 py-2.5 bg-white border border-dashed border-indigo-300 text-indigo-600 font-bold text-xs rounded-xl hover:bg-indigo-50/50 transition-all shadow-sm">
+                <Plus className="w-4 h-4" /> Thêm câu hỏi thủ công
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Tùy chỉnh (Settings) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-white/50">
           {/* Tùy chỉnh ẩn bài học */}
