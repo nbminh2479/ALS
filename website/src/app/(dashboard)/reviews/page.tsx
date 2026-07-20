@@ -2,10 +2,86 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { ClipboardCheck, CheckCircle, XCircle, Play, Loader2, Info } from "lucide-react";
+import { ClipboardCheck, CheckCircle, XCircle, Play, Loader2, Info, HelpCircle, ChevronDown, ChevronUp } from "lucide-react";
 import { formatDateTime } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
 import { useAnime } from "@/hooks/useAnime";
+
+/**
+ * Component hiển thị thông tin bài trắc nghiệm đính kèm bài học để reviewer duyệt
+ */
+function LessonQuizReview({ lessonId }: { lessonId: string }) {
+  const supabase = createClient();
+  const [questions, setQuestions] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    supabase
+      .from("quiz_questions")
+      .select("*")
+      .eq("lesson_id", lessonId)
+      .order("order_index")
+      .then(({ data }) => {
+        setQuestions(data || []);
+        setLoading(false);
+      });
+  }, [lessonId]);
+
+  if (loading) {
+    return <div className="text-xs text-gray-400 mt-2">Đang tải câu hỏi trắc nghiệm...</div>;
+  }
+
+  if (questions.length === 0) {
+    return null; // Không có quiz đính kèm
+  }
+
+  return (
+    <div className="mt-3 bg-white/50 backdrop-blur-sm p-4 rounded-xl border border-indigo-100 shadow-inner">
+      <button
+        type="button"
+        onClick={() => setExpanded(!expanded)}
+        className="flex items-center justify-between w-full text-xs font-bold text-indigo-700 hover:text-indigo-900 transition-colors focus:outline-none"
+      >
+        <span className="flex items-center gap-1.5">
+          <HelpCircle className="w-4 h-4 text-indigo-500" />
+          Bài kiểm tra trắc nghiệm đính kèm ({questions.length} câu hỏi)
+        </span>
+        {expanded ? <ChevronUp className="w-4 h-4 text-indigo-500" /> : <ChevronDown className="w-4 h-4 text-indigo-500" />}
+      </button>
+
+      {expanded && (
+        <div className="mt-4 space-y-4 divide-y divide-indigo-50/50 animate-scale-in">
+          {questions.map((q, idx) => (
+            <div key={q.id} className={`pt-3 ${idx === 0 ? "pt-0 border-t-0" : ""}`}>
+              <p className="text-xs font-bold text-gray-800 leading-relaxed mb-2">
+                Câu {idx + 1}: {q.question_text}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-3">
+                {q.options.map((opt: string, optIdx: number) => {
+                  const isCorrect = q.correct_option_index === optIdx;
+                  return (
+                    <div
+                      key={optIdx}
+                      className={`text-xs p-2 rounded-lg border transition-all ${
+                        isCorrect
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-700 font-semibold"
+                          : "bg-white/80 border-gray-100 text-gray-600"
+                      }`}
+                    >
+                      <span className="font-bold mr-1">{String.fromCharCode(65 + optIdx)}.</span>
+                      {opt} {isCorrect && "✓"}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * Trang duyệt bài — dành cho Content Reviewer (và Admin)
@@ -195,6 +271,9 @@ export default function ReviewsPage() {
                 </audio>
               </div>
             )}
+
+            {/* Bài kiểm tra trắc nghiệm (nếu có) */}
+            <LessonQuizReview lessonId={l.id} />
 
             {/* Rejection reason hiển thị */}
             {l.rejection_reason && (
