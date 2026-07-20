@@ -1,0 +1,325 @@
+"use client";
+
+import { useState } from "react";
+import { useToast } from "@/components/ui/Toast";
+import { Loader2, Mail, Edit3, CheckCircle, ShieldAlert } from "lucide-react";
+
+export default function SettingsForms({ 
+  user, 
+  profile 
+}: { 
+  user: any; 
+  profile: any;
+}) {
+  const { showToast } = useToast();
+  
+  const currentContactEmail = profile?.contact_email || user?.email;
+  
+  // State for username
+  const [isEditingUsername, setIsEditingUsername] = useState(false);
+  const [newUsername, setNewUsername] = useState("");
+  const [usernameOtp, setUsernameOtp] = useState("");
+  const [usernameOtpSent, setUsernameOtpSent] = useState(false);
+  const [usernameLoading, setUsernameLoading] = useState(false);
+
+  // State for email
+  const [isEditingEmail, setIsEditingEmail] = useState(false);
+  const [newEmail, setNewEmail] = useState("");
+  const [emailOtp, setEmailOtp] = useState("");
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [emailLoading, setEmailLoading] = useState(false);
+
+  // Send OTP for Username Change
+  const handleSendUsernameOtp = async () => {
+    if (!currentContactEmail) {
+      showToast("error", "Bạn cần cập nhật email trước khi đổi username.");
+      return;
+    }
+    
+    setUsernameLoading(true);
+    try {
+      const res = await fetch("/api/auth/settings/send-settings-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: currentContactEmail }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setUsernameOtpSent(true);
+        showToast("success", "Đã gửi mã xác thực đến email của bạn.");
+      } else {
+        showToast("error", data.error || "Không thể gửi OTP.");
+      }
+    } catch (err) {
+      showToast("error", "Lỗi kết nối mạng.");
+    } finally {
+      setUsernameLoading(false);
+    }
+  };
+
+  // Submit Username Change
+  const handleUpdateUsername = async () => {
+    if (!newUsername || !usernameOtp) return;
+    
+    setUsernameLoading(true);
+    try {
+      const res = await fetch("/api/auth/settings/update-username", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          newUsername, 
+          otpCode: usernameOtp, 
+          email: currentContactEmail 
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("success", "Đổi username thành công!");
+        window.location.reload();
+      } else {
+        showToast("error", data.error || "Không thể đổi username.");
+      }
+    } catch (err) {
+      showToast("error", "Lỗi kết nối mạng.");
+    } finally {
+      setUsernameLoading(false);
+    }
+  };
+
+  // Send OTP for Email Change
+  const handleSendEmailOtp = async () => {
+    if (!currentContactEmail) return;
+    
+    setEmailLoading(true);
+    try {
+      const res = await fetch("/api/auth/settings/send-settings-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: currentContactEmail }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setEmailOtpSent(true);
+        showToast("success", "Đã gửi mã xác thực đến email cũ của bạn.");
+      } else {
+        showToast("error", data.error || "Không thể gửi OTP.");
+      }
+    } catch (err) {
+      showToast("error", "Lỗi kết nối mạng.");
+    } finally {
+      setEmailLoading(false);
+    }
+  };
+
+  // Submit Email Change
+  const handleUpdateEmail = async () => {
+    if (!newEmail) return;
+    if (currentContactEmail && !emailOtp) {
+      showToast("error", "Vui lòng nhập mã OTP từ email cũ.");
+      return;
+    }
+    
+    setEmailLoading(true);
+    try {
+      const res = await fetch("/api/auth/settings/update-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          newEmail, 
+          otpCode: emailOtp, 
+          oldEmail: currentContactEmail 
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("success", "Cập nhật email thành công!");
+        window.location.reload();
+      } else {
+        showToast("error", data.error || "Không thể cập nhật email.");
+      }
+    } catch (err) {
+      showToast("error", "Lỗi kết nối mạng.");
+    } finally {
+      setEmailLoading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6 mt-6">
+      
+      {/* 1. Đổi Username (Chỉ hiển thị nếu chưa đổi) */}
+      {!profile?.username_changed && (
+        <div className="p-6 rounded-xl border bg-white shadow-sm" style={{ borderColor: "var(--border)" }}>
+          <h3 className="text-lg font-semibold flex items-center gap-2 mb-2">
+            <Edit3 className="w-5 h-5 text-indigo-600" />
+            Đổi Username (Chỉ được đổi 1 lần duy nhất)
+          </h3>
+          <p className="text-sm text-gray-500 mb-4">
+            Ứng viên trúng tuyển có thể thay đổi username mặc định. Yêu cầu tài khoản phải có email để nhận mã OTP xác thực.
+          </p>
+          
+          {!isEditingUsername ? (
+            <button 
+              onClick={() => setIsEditingUsername(true)}
+              className="px-4 py-2 bg-indigo-50 text-indigo-700 rounded-lg text-sm font-semibold hover:bg-indigo-100 transition-colors"
+            >
+              Yêu cầu đổi Username
+            </button>
+          ) : (
+            <div className="space-y-4 max-w-md bg-gray-50 p-4 rounded-lg border">
+              {!currentContactEmail ? (
+                <div className="text-red-600 text-sm flex gap-2 items-center">
+                  <ShieldAlert className="w-4 h-4" />
+                  Bạn cần thêm email ở phần bên dưới trước khi có thể đổi username.
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Username mới</label>
+                    <input 
+                      type="text" 
+                      value={newUsername} 
+                      onChange={(e) => setNewUsername(e.target.value)}
+                      placeholder="Nhập username mong muốn..."
+                      className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+                  
+                  {!usernameOtpSent ? (
+                    <button 
+                      onClick={handleSendUsernameOtp}
+                      disabled={!newUsername || usernameLoading}
+                      className="w-full px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      {usernameLoading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : `Gửi mã OTP về ${currentContactEmail}`}
+                    </button>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Mã xác thực (OTP)</label>
+                        <input 
+                          type="text" 
+                          value={usernameOtp} 
+                          onChange={(e) => setUsernameOtp(e.target.value)}
+                          placeholder="Nhập mã 6 số từ email..."
+                          className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-center font-mono tracking-widest text-lg"
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <button 
+                          onClick={() => setIsEditingUsername(false)}
+                          className="flex-1 px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-sm font-semibold hover:bg-gray-300"
+                        >
+                          Hủy
+                        </button>
+                        <button 
+                          onClick={handleUpdateUsername}
+                          disabled={!usernameOtp || usernameLoading}
+                          className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700 disabled:opacity-50"
+                        >
+                          {usernameLoading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : "Xác nhận đổi"}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 2. Cập nhật/Thêm Email */}
+      <div className="p-6 rounded-xl border bg-white shadow-sm" style={{ borderColor: "var(--border)" }}>
+        <h3 className="text-lg font-semibold flex items-center gap-2 mb-2">
+          <Mail className="w-5 h-5 text-indigo-600" />
+          Email liên hệ (Mỗi tài khoản 1 email duy nhất)
+        </h3>
+        <p className="text-sm text-gray-500 mb-4">
+          Email này dùng để nhận thông báo, mã xác thực và khôi phục tài khoản.
+        </p>
+
+        <div className="flex items-center gap-2 mb-4">
+          <div className="px-4 py-2 bg-gray-100 rounded-lg text-sm font-medium text-gray-700 w-full max-w-sm flex justify-between items-center">
+            {currentContactEmail ? (
+              <>
+                <span>{currentContactEmail}</span>
+                <CheckCircle className="w-4 h-4 text-green-600" />
+              </>
+            ) : (
+              <span className="text-gray-400 italic">Chưa có email nào được liên kết</span>
+            )}
+          </div>
+          {!isEditingEmail && (
+            <button 
+              onClick={() => setIsEditingEmail(true)}
+              className="px-4 py-2 bg-indigo-50 text-indigo-700 rounded-lg text-sm font-semibold hover:bg-indigo-100 transition-colors"
+            >
+              {currentContactEmail ? "Đổi Email" : "Thêm Email"}
+            </button>
+          )}
+        </div>
+
+        {isEditingEmail && (
+          <div className="space-y-4 max-w-md bg-gray-50 p-4 rounded-lg border">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Email mới</label>
+              <input 
+                type="email" 
+                value={newEmail} 
+                onChange={(e) => setNewEmail(e.target.value)}
+                placeholder="Nhập email mới..."
+                className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
+              />
+            </div>
+
+            {/* Nếu đã có email cũ thì bắt buộc xác minh bằng OTP */}
+            {currentContactEmail ? (
+              <>
+                {!emailOtpSent ? (
+                  <button 
+                    onClick={handleSendEmailOtp}
+                    disabled={!newEmail || emailLoading}
+                    className="w-full px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {emailLoading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : `Gửi mã xác minh về ${currentContactEmail}`}
+                  </button>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Mã xác thực (OTP)</label>
+                      <input 
+                        type="text" 
+                        value={emailOtp} 
+                        onChange={(e) => setEmailOtp(e.target.value)}
+                        placeholder="Nhập mã 6 số từ email cũ..."
+                        className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-center font-mono tracking-widest text-lg"
+                      />
+                    </div>
+                  </>
+                )}
+              </>
+            ) : null}
+
+            <div className="flex gap-2 mt-4">
+              <button 
+                onClick={() => setIsEditingEmail(false)}
+                className="flex-1 px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-sm font-semibold hover:bg-gray-300"
+              >
+                Hủy
+              </button>
+              <button 
+                onClick={handleUpdateEmail}
+                disabled={(!currentContactEmail ? !newEmail : (!emailOtp || !newEmail)) || emailLoading}
+                className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700 disabled:opacity-50"
+              >
+                {emailLoading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : "Lưu Email"}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+    </div>
+  );
+}

@@ -46,7 +46,8 @@ export async function sendRoleApplicationResult(
   to: string,
   approved: boolean,
   reason?: string,
-  password?: string
+  password?: string,
+  autoUsername?: string
 ) {
   const subject = approved
     ? "✅ Hồ sơ cộng tác viên đã được duyệt - ALS"
@@ -56,7 +57,7 @@ export async function sendRoleApplicationResult(
     <div style="background-color: #f0fdf4; padding: 15px; border-radius: 8px; margin-top: 15px;">
       <p>Tài khoản của bạn đã được tự động khởi tạo. Dưới đây là thông tin đăng nhập:</p>
       <ul style="list-style: none; padding: 0;">
-        <li><strong>Email:</strong> ${to}</li>
+        <li><strong>Tên đăng nhập:</strong> ${autoUsername || to}</li>
         <li><strong>Mật khẩu:</strong> ${password}</li>
       </ul>
       <p>Vui lòng đăng nhập và đổi mật khẩu trong lần đầu tiên sử dụng.</p>

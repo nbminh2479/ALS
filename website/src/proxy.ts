@@ -42,9 +42,6 @@ export async function proxy(request: NextRequest) {
   // === Các route KHÔNG cần auth ===
   const publicRoutes = [
     "/login",
-    "/register",
-    "/verify-email",
-    "/verify-success",
     "/forgot-password",
     "/auth/callback",
     "/lookup",

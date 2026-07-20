@@ -190,14 +190,24 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
 AS $$
+DECLARE
+  auto_username TEXT;
 BEGIN
+  -- Lấy username từ metadata (nếu có)
+  auto_username := NEW.raw_user_meta_data ->> 'username';
+  
+  -- Nếu không có username trong metadata, tạo username fallback từ ID
+  IF auto_username IS NULL OR auto_username = '' THEN
+    auto_username := 'user_' || split_part(NEW.id::text, '-', 1);
+  END IF;
+
   INSERT INTO public.profiles (id, full_name, avatar_url, role, username)
   VALUES (
     NEW.id,
     COALESCE(NEW.raw_user_meta_data ->> 'full_name', ''),
     COALESCE(NEW.raw_user_meta_data ->> 'avatar_url', ''),
     COALESCE(NEW.raw_user_meta_data ->> 'role', 'user'),
-    COALESCE(NEW.raw_user_meta_data ->> 'username', '')
+    auto_username
   );
   RETURN NEW;
 END;
@@ -211,3 +221,9 @@ $$;
 
 ALTER TABLE public.lessons ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
 COMMENT ON COLUMN public.lessons.rejection_reason IS 'Lý do từ chối bài học (reviewer điền khi reject)';
+
+-- ============================================================
+-- CẬP NHẬT CỘT CHO TÍNH NĂNG ĐỔI USERNAME/EMAIL
+-- ============================================================
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS username_changed BOOLEAN DEFAULT false;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS contact_email TEXT;

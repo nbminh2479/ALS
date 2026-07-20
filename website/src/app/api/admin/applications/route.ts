@@ -35,6 +35,7 @@ export async function PUT(request: Request) {
   let finalUserId = application.user_id;
   let generatedPassword = undefined;
   let applicantEmail = application.email;
+  let autoUsername = undefined;
 
   // Cập nhật trạng thái đơn
   const { error: updateError } = await adminClient
@@ -54,14 +55,16 @@ export async function PUT(request: Request) {
     if (!finalUserId && applicantEmail) {
       // Guest application: create new user
       generatedPassword = Math.random().toString(36).slice(-8) + "Aa1@";
+      autoUsername = "user" + application.application_code;
       
       const { data: newUser, error: createError } = await adminClient.auth.admin.createUser({
-        email: applicantEmail,
+        email: `${autoUsername}@als.internal`,
         password: generatedPassword,
         email_confirm: true,
         user_metadata: {
           full_name: application.full_name || '',
-          role: requestedRole
+          role: requestedRole,
+          username: autoUsername
         }
       });
 
@@ -69,6 +72,10 @@ export async function PUT(request: Request) {
         finalUserId = newUser.user.id;
         // Cập nhật user_id cho đơn này
         await adminClient.from("role_applications").update({ user_id: finalUserId }).eq("id", appId);
+        
+        // Force update the username in profiles to match the one sent via email
+        // (This handles cases where the DB trigger is outdated and doesn't read user_metadata.username)
+        await adminClient.from("profiles").update({ username: autoUsername }).eq("id", finalUserId);
       } else {
         console.error("Lỗi tạo user:", createError);
       }
@@ -87,7 +94,7 @@ export async function PUT(request: Request) {
   // Gửi email thông báo
   if (applicantEmail) {
     try {
-      await sendRoleApplicationResult(applicantEmail, approved, reviewNote, generatedPassword);
+      await sendRoleApplicationResult(applicantEmail, approved, reviewNote, generatedPassword, autoUsername);
     } catch (emailError) {
       console.error("Lỗi gửi email:", emailError);
     }

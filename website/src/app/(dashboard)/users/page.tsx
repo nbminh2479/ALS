@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { Search, UserPlus, Shield, Ban, MoreVertical, ChevronLeft, ChevronRight } from "lucide-react";
+import { Search, UserPlus, Shield, Ban, MoreVertical, ChevronLeft, ChevronRight, Key } from "lucide-react";
 import { formatRoleName, formatDateTime } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
 
@@ -61,6 +61,31 @@ export default function UsersPage() {
       fetchUsers();
     }
     setActionMenu(null);
+  }
+
+  // Cấp lại mật khẩu
+  async function resetPassword(userId: string) {
+    if (!confirm("Bạn có chắc chắn muốn cấp lại mật khẩu cho user này?")) return;
+    
+    setLoading(true);
+    try {
+      const res = await fetch("/api/admin/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId }),
+      });
+      const data = await res.json();
+      if (data.error) {
+        showToast("error", "Lỗi: " + data.error);
+      } else {
+        alert(`Mật khẩu mới của user là:\n\n${data.newPassword}\n\nHãy copy và gửi cho người dùng.`);
+      }
+    } catch (err: any) {
+      showToast("error", "Lỗi hệ thống");
+    } finally {
+      setLoading(false);
+      setActionMenu(null);
+    }
   }
 
   // Vô hiệu hóa / kích hoạt tài khoản
@@ -220,6 +245,10 @@ export default function UsersPage() {
                             <button onClick={() => toggleActive(u.id, u.is_active)}
                               className={`flex items-center gap-2 w-full px-3 py-2 text-sm ${u.is_active ? "text-red-600 hover:bg-red-50" : "text-green-600 hover:bg-green-50"}`}>
                               <Ban className="w-3.5 h-3.5" /> {u.is_active ? "Vô hiệu hóa" : "Kích hoạt"}
+                            </button>
+                            <button onClick={() => resetPassword(u.id)}
+                              className="flex items-center gap-2 w-full px-3 py-2 text-sm text-yellow-600 hover:bg-yellow-50">
+                              <Key className="w-3.5 h-3.5" /> Cấp lại mật khẩu
                             </button>
                           </div>
                         </>
