@@ -120,7 +120,7 @@ export default function ApplyRolePage() {
     setIsDragging(false);
     const droppedFiles = Array.from(e.dataTransfer.files || []);
     const validDroppedFiles = droppedFiles.filter(
-      file => file.type.startsWith("image/") || file.type === "application/pdf"
+      file => file.type.startsWith("image/") || file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
     );
 
     if (validDroppedFiles.length === 0 && droppedFiles.length > 0) {

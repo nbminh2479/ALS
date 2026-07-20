@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { Settings } from "lucide-react";
 import AvatarUploader from "./AvatarUploader";
+import SettingsForms from "./SettingsForms";
 
 /**
  * Trang cài đặt — hiện tại hiển thị thông tin profile
@@ -31,7 +32,7 @@ export default async function SettingsPage() {
           <div>
             <p className="text-lg font-semibold text-gray-900">{profile?.full_name || profile?.username}</p>
             <p className="text-sm text-gray-500">@{profile?.username || "—"}</p>
-            <p className="text-xs text-gray-400">{user?.email}</p>
+            <p className="text-xs text-gray-400">Auth Email: {user?.email}</p>
           </div>
         </div>
 
@@ -52,6 +53,8 @@ export default async function SettingsPage() {
           </div>
         </div>
       </div>
+
+      <SettingsForms user={user} profile={profile} />
     </div>
   );
 }

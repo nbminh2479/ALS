@@ -30,6 +30,8 @@ export async function POST(request: Request) {
     let cvHash = null;
     let evidenceUrls: string[] = [];
     
+
+    
     let finalEmail = email;
 
     // 1. Authenticated or Guest validation
@@ -79,19 +81,36 @@ export async function POST(request: Request) {
       for (const file of cvFiles) {
         const arrayBuffer = await file.arrayBuffer();
         const buffer = Buffer.from(arrayBuffer);
+        
+        let mimeType = file.type;
+        if (file.name.toLowerCase().endsWith(".pdf")) {
+          mimeType = "application/pdf";
+        }
+        
+
 
         // Optional: Hash calculation per file can be done here if needed
         // but for now we just upload them all
-        const fileName = `${Date.now()}_${file.name}`;
+        // Sanitize file name: remove Vietnamese diacritics, spaces, and special chars
+        const fileExt = file.name.split('.').pop()?.toLowerCase() || 'bin';
+        const baseName = file.name
+          .replace(/\.[^/.]+$/, '') // remove extension
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '') // remove diacritics
+          .replace(/đ/g, 'd').replace(/Đ/g, 'D') // handle đ separately
+          .replace(/[^a-zA-Z0-9_-]/g, '_') // replace non-ASCII with underscore
+          .replace(/_+/g, '_') // collapse multiple underscores
+          .substring(0, 80); // limit length
+        const fileName = `${Date.now()}_${baseName}.${fileExt}`;
         const folder = user ? user.id : 'guests';
         const filePath = `${folder}/${fileName}`;
 
         const { error: uploadError } = await adminClient.storage
           .from("role-applications")
-          .upload(filePath, buffer, { contentType: file.type });
+          .upload(filePath, buffer, { contentType: mimeType || "application/octet-stream" });
 
         if (uploadError) {
-          return NextResponse.json({ error: "Lỗi khi upload hồ sơ" }, { status: 500 });
+          console.error("[Submit] Upload error details:", JSON.stringify(uploadError), "filePath:", filePath, "mimeType:", mimeType, "bufferSize:", buffer.length);
+          return NextResponse.json({ error: `Lỗi khi upload hồ sơ: ${uploadError.message}` }, { status: 500 });
         }
 
         const { data: publicUrlData } = adminClient.storage
@@ -105,6 +124,8 @@ export async function POST(request: Request) {
     } else {
       return NextResponse.json({ error: "Vui lòng tải lên CV" }, { status: 400 });
     }
+
+
 
     // 3. Save or Update application
     const searchEmail = finalEmail;
@@ -127,7 +148,7 @@ export async function POST(request: Request) {
       reason,
       evidence_urls: evidenceUrls,
       cv_hash: cvHash,
-      status: 'pending'
+      status: 'pending',
     };
 
     if (existingPendingApp) {

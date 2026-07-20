@@ -88,54 +88,6 @@ export async function loginAction(formData: FormData) {
 }
 
 /**
- * Server Action — Đăng ký
- */
-export async function registerAction(formData: FormData) {
-  const supabase = await createClient();
-  const email = formData.get("email") as string;
-  const username = formData.get("username") as string;
-  const password = formData.get("password") as string;
-
-  if (!email || !username || !password) {
-    return { error: "Vui lòng nhập đầy đủ thông tin" };
-  }
-
-  // Kiểm tra username đã tồn tại chưa
-  const { data: existingUser } = await supabase
-    .from("profiles")
-    .select("id")
-    .eq("username", username)
-    .maybeSingle();
-
-  if (existingUser) {
-    return { error: "Username đã được sử dụng" };
-  }
-
-  // Đăng ký qua Supabase Auth
-  const { error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: {
-      data: {
-        username,
-        full_name: username,
-        role: "user",
-      },
-      emailRedirectTo: `${process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"}/auth/callback?type=signup`,
-    },
-  });
-
-  if (error) {
-    if (error.message.includes("already registered")) {
-      return { error: "Email đã được đăng ký" };
-    }
-    return { error: error.message };
-  }
-
-  return { success: true, message: "Đăng ký thành công! Kiểm tra email để xác thực tài khoản." };
-}
-
-/**
  * Server Action — Đăng xuất
  */
 export async function logoutAction() {
@@ -164,27 +116,4 @@ export async function forgotPasswordAction(formData: FormData) {
   }
 
   return { success: true, message: "Đã gửi link đặt lại mật khẩu. Kiểm tra email của bạn." };
-}
-
-/**
- * Server Action — Gửi lại email xác thực
- */
-export async function resendVerificationAction(formData: FormData) {
-  const supabase = await createClient();
-  const email = formData.get("email") as string;
-
-  if (!email) {
-    return { error: "Vui lòng nhập email" };
-  }
-
-  const { error } = await supabase.auth.resend({
-    type: "signup",
-    email,
-  });
-
-  if (error) {
-    return { error: error.message };
-  }
-
-  return { success: true, message: "Đã gửi lại mã xác thực. Kiểm tra email của bạn." };
 }
