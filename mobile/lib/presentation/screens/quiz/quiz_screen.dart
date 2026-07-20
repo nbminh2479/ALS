@@ -3,9 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import '../../../core/services/supabase_service.dart';
-import '../../../accessibility/voice_command_controller.dart';
-import '../../../core/services/voice_command_service.dart';
-import '../../widgets/voice_command_overlay.dart';
 
 class QuizScreenWidget extends StatefulWidget {
   const QuizScreenWidget({super.key, required this.lessonId});
@@ -18,7 +15,6 @@ class QuizScreenWidget extends StatefulWidget {
 
 class _QuizScreenWidgetState extends State<QuizScreenWidget> {
   final FlutterTts _tts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
-  late final VoiceCommandController _voiceController;
 
   List<dynamic> _questions = [];
   bool _loading = true;
@@ -32,23 +28,11 @@ class _QuizScreenWidgetState extends State<QuizScreenWidget> {
   void initState() {
     super.initState();
     _loadQuestions();
-    
-    // Khởi tạo voice controller
-    _voiceController = VoiceCommandController(
-      context: 'quiz',
-      onNavigationResult: _handleVoiceCommand,
-      onError: (msg) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-      },
-    );
-    _voiceController.startListeningForVolumeButton();
   }
 
   @override
   void dispose() {
     _tts.stop();
-    _voiceController.dispose();
     super.dispose();
   }
 
@@ -99,29 +83,8 @@ class _QuizScreenWidgetState extends State<QuizScreenWidget> {
     for (int i = 0; i < options.length; i++) {
       speech += 'Đáp án ${String.fromCharCode(65 + i)}: ${options[i]}. ';
     }
-    speech += 'Chạm một lần để chọn đáp án, hoặc giữ nút âm lượng để ra lệnh giọng nói.';
+    speech += 'Chạm một lần để chọn đáp án.';
     _tts.speak(speech);
-  }
-
-  void _handleVoiceCommand(VoiceNavigationResult result) {
-    if (!mounted || _loading || _finished) return;
-
-    if (result.intent == 'select_option') {
-      final targetIdxStr = result.target;
-      final idx = int.tryParse(targetIdxStr);
-      if (idx != null && idx >= 0 && idx < 4) {
-        _selectOption(idx);
-      } else {
-        _tts.speak('Đáp án lựa chọn không hợp lệ.');
-      }
-    } else if (result.intent == 'skip_question') {
-      _tts.speak('Đã bỏ qua câu hỏi.');
-      _nextQuestion();
-    } else if (result.intent == 'repeat_question') {
-      _speakQuestion();
-    } else {
-      _tts.speak('Không nhận dạng được câu trả lời. Vui lòng nói Chọn đáp án A, B, C hoặc D.');
-    }
   }
 
   Future<void> _selectOption(int index) async {
@@ -353,22 +316,7 @@ class _QuizScreenWidgetState extends State<QuizScreenWidget> {
       );
     }
 
-    return Stack(
-      children: [
-        mainContent,
-        ListenableBuilder(
-          listenable: _voiceController,
-          builder: (context, _) {
-            if (_voiceController.isIdle) return const SizedBox.shrink();
-            return Positioned.fill(
-              child: VoiceCommandOverlay(
-                controller: _voiceController,
-              ),
-            );
-          },
-        ),
-      ],
-    );
+    return mainContent;
   }
 
   Widget _buildOptionButton(int index, String optionText, Color baseColor) {

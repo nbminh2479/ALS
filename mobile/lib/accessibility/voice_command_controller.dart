@@ -95,6 +95,15 @@ class VoiceCommandController extends ChangeNotifier {
     debugPrint('[VoiceCommandController] Volume button detector stopped');
   }
 
+  /// Kích hoạt/dừng thu âm bằng tay (dùng cho Nút AI Mic cảm ứng trên màn hình)
+  Future<void> toggleRecording() async {
+    if (_state == VoiceCommandState.idle) {
+      await _onVolumeButtonActivated();
+    } else if (_state == VoiceCommandState.listening) {
+      await _onVolumeButtonDeactivated();
+    }
+  }
+
   /// Dừng mọi thứ.
   @override
   void dispose() {
@@ -201,7 +210,7 @@ class VoiceCommandController extends ChangeNotifier {
       debugPrint('[VoiceCommandController] Navigate result: $result');
       onNavigationResult?.call(result);
       _setState(VoiceCommandState.completed);
-    } on RateLimitError catch (e) {
+    } on RateLimitError catch (_) {
       final msg = 'Bạn thao tác quá nhanh và liên tục, vui lòng đợi một chút rồi thao tác lại.';
       await _tts.speak(msg);
       _handleError(msg);
@@ -226,7 +235,7 @@ class VoiceCommandController extends ChangeNotifier {
       debugPrint('[VoiceCommandController] Navigate result: $result');
       onNavigationResult?.call(result);
       _setState(VoiceCommandState.completed);
-    } on RateLimitError catch (e) {
+    } on RateLimitError catch (_) {
       final msg = 'Bạn thao tác quá nhanh và liên tục, vui lòng đợi một chút rồi thao tác lại.';
       await _tts.speak(msg);
       _handleError(msg);

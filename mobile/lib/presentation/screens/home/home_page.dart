@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import '../../../accessibility/voice_command_controller.dart';
@@ -365,255 +366,171 @@ class _HomePageWidgetState extends State<HomePageWidget>
             key: scaffoldKey,
             backgroundColor: const Color(0xFFF3F1FA),
 
-            appBar: null,
-            body: SafeArea(
-              top: true,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final double screenWidth = constraints.maxWidth;
-                  final double contentWidth = screenWidth
-                      .clamp(320, 720)
-                      .toDouble();
-                  final double tabBarHeight = (contentWidth * 0.18)
-                      .clamp(76, 104)
-                      .toDouble();
-                  final double searchBarHeight = (contentWidth * 0.16)
-                      .clamp(54, 68)
-                      .toDouble();
-                  final double searchFieldWidth = (contentWidth - 86)
-                      .clamp(190, 580)
-                      .toDouble();
-                  final double actionButtonSize = (contentWidth * 0.12)
-                      .clamp(40, 52)
-                      .toDouble();
-                  final double sectionSpacing = (contentWidth * 0.03)
-                      .clamp(10, 18)
-                      .toDouble();
-
-                  return Semantics(
-                    container: true,
-                    explicitChildNodes: true,
-                    label: 'Màn hình trang chủ',
-                    child: Center(
-                      child: SizedBox(
-                        width: contentWidth,
-                        child: Column(
+            // ─── Top Header Bar với Semantics Header ───────────────────────
+            appBar: PreferredSize(
+              preferredSize: const Size.fromHeight(60),
+              child: Semantics(
+                header: true,
+                label: 'Màn hình ${_tabLabels[_currentTabIndex]}',
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF392ACA),
+                  ),
+                  child: SafeArea(
+                    bottom: false,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          _currentTabIndex == 0 ? 'Home' : _tabLabels[_currentTabIndex],
+                          style: GoogleFonts.inter(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                        Row(
                           children: [
-                            Container(
-                              width: double.infinity,
-                              height: tabBarHeight,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF392ACA),
-                                borderRadius: BorderRadius.only(
-                                  bottomLeft: Radius.circular(0),
-                                  bottomRight: Radius.circular(0),
-                                  topLeft: Radius.circular(0),
-                                  topRight: Radius.circular(0),
-                                ),
-                              ),
-                              child: TabBar(
-                                controller: _tabController,
-                                indicatorColor: Colors.white,
-                                indicatorWeight: 3.5,
-                                labelColor: Colors.white,
-                                labelStyle: GoogleFonts.inter(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 14,
-                                ),
-                                unselectedLabelColor: Colors.white70,
-                                unselectedLabelStyle: GoogleFonts.inter(
-                                  fontWeight: FontWeight.w500,
-                                  fontSize: 14,
-                                ),
-                                dividerColor: Colors.transparent,
-                                onTap: (index) {
-                                  if (_currentTabIndex == index) return;
-                                  setState(() {
-                                    _currentTabIndex = index;
-                                    _lastAnnouncedTabIndex = index;
-                                  });
-                                  if (index == 0) {
-                                    AppNavigator.refreshHomeNotifier.value =
-                                        DateTime.now().millisecondsSinceEpoch;
-                                  }
-                                  _announceCurrentTab();
-                                },
-                                tabs: const [
-                                  Tab(
-                                    icon: Icon(Icons.home_rounded),
-                                    text: 'Trang chủ',
-                                  ),
-                                  Tab(
-                                    icon: Icon(Icons.favorite_rounded),
-                                    text: 'Yêu thích',
-                                  ),
-                                  Tab(
-                                    icon: Icon(Icons.radio_rounded),
-                                    text: 'Kênh nội dung',
-                                  ),
-                                  Tab(
-                                    icon: Icon(Icons.history_rounded),
-                                    text: 'Lịch sử',
-                                  ),
-                                ],
-                              ),
-                            ),
-                            SizedBox(height: sectionSpacing),
-                            Expanded(
-                              child: TabBarView(
-                                controller: _tabController,
-                                children: [
-                                  HomeTab(
-                                    searchFieldController:
-                                        _model.searchFieldTextController,
-                                    searchFieldFocusNode:
-                                        _model.searchFieldFocusNode,
-                                    searchFieldValidator: _model
-                                        .searchFieldTextControllerValidator,
-                                    searchBarHeight: searchBarHeight,
-                                    searchFieldWidth: searchFieldWidth,
-                                    actionButtonSize: actionButtonSize,
-                                    sectionSpacing: sectionSpacing,
-                                  ),
-                                  const FavoriteTab(),
-                                  _buildPlaceholderTab(
-                                    title: 'Trang kênh nội dung',
-                                    description:
-                                        'Danh sách kênh sẽ hiển thị tại đây.',
-                                    textTheme: textTheme,
-                                  ),
-                                  const HistoryTab(),
-                                ],
-                              ),
-                            ),
-                            SizedBox(height: sectionSpacing),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 12,
-                              ),
-                              decoration: const BoxDecoration(
-                                color: Colors.white,
-                                border: Border(
-                                  top: BorderSide(
-                                    color: Color(0xFFEEEEEE),
-                                    width: 1.0,
-                                  ),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  // Nút Tài khoản với nền màu nhẹ
-                                  Semantics(
-                                    button: true,
-                                    label:
-                                        'Mở trang thông tin tài khoản cá nhân',
-                                    child: Material(
-                                      color: const Color(0xFFF0EDFF),
-                                      borderRadius: BorderRadius.circular(12),
-                                      child: InkWell(
-                                        onTap: () {
-                                          AppNavigator.goToNextPageNamed(
-                                            context,
-                                            AppRoutes.profile,
-                                          );
-                                        },
-                                        borderRadius: BorderRadius.circular(12),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 18,
-                                            vertical: 10,
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              const Icon(
-                                                Icons.person_rounded,
-                                                color: Color(0xFF392ACA),
-                                                size: 20,
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Text(
-                                                'Tài khoản',
-                                                style: GoogleFonts.inter(
-                                                  color: const Color(
-                                                    0xFF392ACA,
-                                                  ),
-                                                  fontWeight: FontWeight.w700,
-                                                  fontSize: 14,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-
-                                  // Nút Thoát với nền màu đỏ nhẹ
-                                  Semantics(
-                                    button: true,
-                                    label: 'Thoát ứng dụng',
-                                    child: Material(
-                                      color: const Color(0xFFFFECEC),
-                                      borderRadius: BorderRadius.circular(12),
-                                      child: InkWell(
-                                        onTap: () {
-                                          AppNavigator.exitApp();
-                                        },
-                                        borderRadius: BorderRadius.circular(12),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 18,
-                                            vertical: 10,
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              const Icon(
-                                                Icons
-                                                    .power_settings_new_rounded,
-                                                color: Color(0xFFFF4B4B),
-                                                size: 20,
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Text(
-                                                'Thoát',
-                                                style: GoogleFonts.inter(
-                                                  color: const Color(
-                                                    0xFFFF4B4B,
-                                                  ),
-                                                  fontWeight: FontWeight.w700,
-                                                  fontSize: 14,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
                             Semantics(
-                              container: true,
-                              liveRegion: true,
-                              label:
-                                  'Đang ở tab ${_tabLabels[_currentTabIndex]}',
-                              child: const SizedBox.shrink(),
+                              button: true,
+                              label: 'Thông tin tài khoản cá nhân',
+                              hint: 'Chạm đúp để mở hồ sơ tài khoản',
+                              child: IconButton(
+                                icon: const Icon(Icons.person_rounded, color: Colors.white),
+                                onPressed: () {
+                                  HapticFeedback.lightImpact();
+                                  AppNavigator.goToNextPageNamed(
+                                    context,
+                                    AppRoutes.profile,
+                                  );
+                                },
+                              ),
                             ),
-                            SizedBox(height: sectionSpacing),
                           ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // ─── Body Tabs ──────────────────────────────────────────────────
+            body: SafeArea(
+              top: false,
+              child: TabBarView(
+                controller: _tabController,
+                children: [
+                  HomeTab(
+                    searchFieldController: _model.searchFieldTextController,
+                    searchFieldFocusNode: _model.searchFieldFocusNode,
+                    searchFieldValidator: _model.searchFieldTextControllerValidator,
+                    searchBarHeight: 56,
+                    searchFieldWidth: 320,
+                    actionButtonSize: 44,
+                    sectionSpacing: 12,
+                  ),
+                  const FavoriteTab(),
+                  _buildPlaceholderTab(
+                    title: 'Trang kênh nội dung',
+                    description: 'Danh sách kênh bạn đã theo dõi sẽ hiển thị tại đây.',
+                    textTheme: textTheme,
+                  ),
+                  const HistoryTab(),
+                ],
+              ),
+            ),
+
+            // ─── Floating Mic AI Button Nổi Ở Giữa Dock ───────────────────
+            floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
+            floatingActionButton: ListenableBuilder(
+              listenable: _voiceController,
+              builder: (context, _) {
+                final isListening = _voiceController.isListening;
+                return Semantics(
+                  button: true,
+                  label: isListening ? 'Dừng thu âm giọng nói AI' : 'Nút trợ lý AI bằng giọng nói',
+                  hint: 'Chạm đúp để ${isListening ? "dừng thu âm và gửi câu hỏi" : "bật thu âm nhận diện giọng nói"}',
+                  child: Container(
+                    width: 74,
+                    height: 74,
+                    margin: const EdgeInsets.only(top: 14),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isListening ? const Color(0xFFFF4B4B) : const Color(0xFF392ACA),
+                      boxShadow: [
+                        BoxShadow(
+                          color: (isListening ? const Color(0xFFFF4B4B) : const Color(0xFF392ACA)).withOpacity(0.45),
+                          blurRadius: 16,
+                          spreadRadius: 3,
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () {
+                          HapticFeedback.heavyImpact();
+                          _voiceController.toggleRecording();
+                        },
+                        child: Center(
+                          child: Icon(
+                            isListening ? Icons.mic_off_rounded : Icons.mic_rounded,
+                            color: Colors.white,
+                            size: 40,
+                          ),
                         ),
                       ),
                     ),
-                  );
-                },
+                  ),
+                );
+              },
+            ),
+
+            // ─── Bottom Navigation Bar với Notch Lõm Đáy ───────────────────
+            bottomNavigationBar: BottomAppBar(
+              shape: const CircularNotchedRectangle(),
+              notchMargin: 10.0,
+              color: Colors.white,
+              elevation: 12.0,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: SizedBox(
+                height: 64,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    // Left 2 items
+                    Expanded(
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          _buildNavItem(0, Icons.home_rounded, 'Trang chủ'),
+                          _buildNavItem(1, Icons.favorite_rounded, 'Yêu thích'),
+                        ],
+                      ),
+                    ),
+                    // Notch Gap cho Nút Mic giữa
+                    const SizedBox(width: 68),
+                    // Right 2 items
+                    Expanded(
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          _buildNavItem(2, Icons.radio_rounded, 'Kênh follow'),
+                          _buildNavItem(3, Icons.history_rounded, 'Lịch sử'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
+
         // ─── Voice Command Overlay (trên cùng Stack) ───────────────────
         ListenableBuilder(
           listenable: _voiceController,
@@ -625,6 +542,42 @@ class _HomePageWidgetState extends State<HomePageWidget>
           },
         ),
       ],
+    );
+  }
+
+  Widget _buildNavItem(int index, IconData icon, String label) {
+    final isSelected = _currentTabIndex == index;
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: 'Tab $label',
+      hint: isSelected ? 'Đang ở tab này' : 'Chạm đúp để chuyển sang tab $label',
+      child: InkWell(
+        onTap: () {
+          if (_currentTabIndex == index) return;
+          HapticFeedback.lightImpact();
+          setState(() {
+            _currentTabIndex = index;
+            _lastAnnouncedTabIndex = index;
+            _tabController.animateTo(index);
+          });
+          if (index == 0) {
+            AppNavigator.refreshHomeNotifier.value = DateTime.now().millisecondsSinceEpoch;
+          }
+          _announceCurrentTab();
+        },
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Center(
+            child: Icon(
+              icon,
+              color: isSelected ? const Color(0xFF392ACA) : Colors.grey.shade600,
+              size: 32,
+            ),
+          ),
+        ),
+      ),
     );
   }
 

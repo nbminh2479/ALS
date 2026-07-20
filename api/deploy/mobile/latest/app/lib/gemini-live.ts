@@ -75,9 +75,6 @@ export async function sendToLiveApi(
   context?: string,
 ): Promise<string> {
   const parts: any[] = [];
-  if (context === "quiz") {
-    parts.push({ text: "Ngữ cảnh hiện tại: Người dùng đang ở màn hình làm bài kiểm tra trắc nghiệm (Quiz). Vui lòng ưu tiên nhận diện câu nói dưới dạng các intent: 'select_option' (chọn đáp án 0-3), 'skip_question' (bỏ qua câu hỏi) hoặc 'repeat_question' (nghe lại câu hỏi)." });
-  }
   if (input.audio) {
     parts.push({
       inlineData: {
