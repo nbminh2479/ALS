@@ -116,6 +116,9 @@ class VoiceCommandController extends ChangeNotifier {
     super.dispose();
   }
 
+  /// Callback toàn cục được gọi mỗi khi AI Voice bắt đầu lắng nghe
+  static VoidCallback? onVoiceActivated;
+
   // ─── Volume button callback ────────────────────────────────────────────────
   Future<void> _onVolumeButtonActivated() async {
     if (_state != VoiceCommandState.idle) {
@@ -125,16 +128,48 @@ class VoiceCommandController extends ChangeNotifier {
       return;
     }
 
+    // Dừng ngay lập tức mọi giọng đọc TTS đang phát trên hệ thống
+    try {
+      await _tts.stop();
+    } catch (e) {
+      debugPrint('[VoiceCommandController] Error stopping TTS on mic activate: $e');
+    }
+
+    // Kích hoạt callback dừng tất cả trình phát âm thanh khác
+    onVoiceActivated?.call();
+
     if (await _audioRecorder.hasPermission()) {
       _setState(VoiceCommandState.listening);
       _recordingStartTime = DateTime.now();
 
       // Hủy timer cũ nếu có
       _safetyTimer?.cancel();
-      // Đặt giới hạn thời gian ghi âm tối đa là 15 giây (phòng trường hợp lỗi không nhận được key up)
-      _safetyTimer = Timer(const Duration(seconds: 15), () {
-        debugPrint('[VoiceCommandController] Safety timeout reached (15s), auto stopping.');
+      // Đặt giới hạn thời gian ghi âm tối đa là 10 giây
+      _safetyTimer = Timer(const Duration(seconds: 10), () {
+        debugPrint('[VoiceCommandController] Safety timeout reached (10s), auto stopping.');
         _onVolumeButtonDeactivated();
+      });
+
+      // Tự động phát hiện im lặng sau khi nói để chốt câu lệnh ngay lập tức
+      bool hasSpoken = false;
+      DateTime? lastSpeechTime;
+
+      _amplitudeSubscription?.cancel();
+      _amplitudeSubscription = _audioRecorder
+          .onAmplitudeChanged(const Duration(milliseconds: 200))
+          .listen((amp) {
+        if (amp.current > -38.0) {
+          hasSpoken = true;
+          lastSpeechTime = DateTime.now();
+        } else if (hasSpoken && lastSpeechTime != null) {
+          final silenceMs = DateTime.now().difference(lastSpeechTime!).inMilliseconds;
+          if (silenceMs >= 1200) {
+            debugPrint('[VoiceCommandController] 1.2s silence detected — auto stopping mic!');
+            _amplitudeSubscription?.cancel();
+            _amplitudeSubscription = null;
+            _onVolumeButtonDeactivated();
+          }
+        }
       });
 
       final dir = await getTemporaryDirectory();

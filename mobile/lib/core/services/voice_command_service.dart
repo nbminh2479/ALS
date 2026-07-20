@@ -78,7 +78,7 @@ class VoiceCommandService {
     defaultValue: '',
   );
 
-  static const Duration _requestTimeout = Duration(seconds: 10);
+  static const Duration _requestTimeout = Duration(milliseconds: 3500);
 
   // Persistent HTTP client để tái sử dụng kết nối (Keep-Alive)
   final http.Client _client = http.Client();
@@ -97,32 +97,13 @@ class VoiceCommandService {
       urls.add(_lastWorkingBaseUrl!);
     }
 
-    final defaultUrls = <String>[];
-    if (kDebugMode) {
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        defaultUrls.addAll([
-          'http://10.0.2.2:3000', // Android emulator (Local)
-          'https://als-voice-server.vercel.app', // Production fallback
-        ]);
-      } else {
-        defaultUrls.addAll([
-          'http://127.0.0.1:3000', // Local host
-          'https://als-voice-server.vercel.app', // Production fallback
-        ]);
-      }
-    } else {
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        defaultUrls.addAll([
-          'https://als-voice-server.vercel.app', // Production
-          'http://10.0.2.2:3000', // Android emulator (Local)
-        ]);
-      } else {
-        defaultUrls.addAll([
-          'https://als-voice-server.vercel.app',
-          'http://127.0.0.1:3000',
-        ]);
-      }
-    }
+    final defaultUrls = <String>[
+      'https://als-voice-server.vercel.app', // Production (Nhanh & ổn định)
+      if (defaultTargetPlatform == TargetPlatform.android)
+        'http://10.0.2.2:3000'
+      else
+        'http://127.0.0.1:3000',
+    ];
 
     for (final url in defaultUrls) {
       if (!urls.contains(url)) {

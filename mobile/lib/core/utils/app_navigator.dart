@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 class AppNavigator {
   const AppNavigator._();
 
+  /// Global navigator key để truy cập NavigatorState ở bất kỳ đâu
+  static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
   /// Dùng để yêu cầu HomePage chuyển tab khi navigate từ một màn hình khác về HomePage
   static final ValueNotifier<int?> homeTabIndexNotifier = ValueNotifier<int?>(null);
 

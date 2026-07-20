@@ -9,6 +9,7 @@ import 'core/utils/app_navigator.dart';
 import 'presentation/screens/favorite/favorite_items.dart';
 import 'presentation/screens/home/home_page.dart';
 import 'presentation/screens/profile/profile_page.dart';
+import 'presentation/widgets/global_voice_wrapper.dart';
 
 const String _kRunCommand =
     'flutter run --dart-define-from-file=config/env/app_config.dev.json';
@@ -41,12 +42,18 @@ class MainApp extends StatelessWidget {
         : null;
 
     return MaterialApp(
+      navigatorKey: AppNavigator.navigatorKey,
       debugShowCheckedModeBanner: false,
       title: 'ALS Learning',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
         useMaterial3: true,
       ),
+      builder: (context, child) {
+        return GlobalVoiceWrapper(
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       // Định nghĩa routes dùng để chuyển đổi giữa các màn hình trong ứng dụng
       routes: {
         AppRoutes.login: (_) => const LoginPage(),

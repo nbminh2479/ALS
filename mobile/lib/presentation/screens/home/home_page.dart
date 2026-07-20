@@ -3,13 +3,11 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import '../../../accessibility/voice_command_controller.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/voice_command_service.dart';
 import '../../../core/utils/app_navigator.dart';
 import '../favorite/favorite_tab.dart';
 import '../history/history_tab.dart';
-import '../../widgets/voice_command_overlay.dart';
 import '../../../core/services/supabase_service.dart';
 import '../audio/audio_screen.dart';
 
@@ -31,7 +29,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
     with SingleTickerProviderStateMixin {
   late HomePageModel _model;
   late TabController _tabController;
-  late VoiceCommandController _voiceController;
   int _lastAnnouncedTabIndex = 0;
   int _currentTabIndex = 0;
 
@@ -58,22 +55,10 @@ class _HomePageWidgetState extends State<HomePageWidget>
     _model = HomePageModel()..initState(context);
     _tabController = TabController(length: 4, vsync: this);
     _tabController.addListener(_handleTabChanged);
+    _tabController.animation?.addListener(_handleTabAnimation);
 
     _model.searchFieldTextController ??= TextEditingController();
     _model.searchFieldFocusNode ??= FocusNode();
-
-    // ─── Voice Command ───────────────────────────────────────────────────
-    _voiceController = VoiceCommandController(
-      onNavigationResult: _handleVoiceNavigation,
-      onCommentResult: _handleVoiceComment,
-      onError: (msg) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(msg)));
-      },
-    );
-    _voiceController.startListeningForVolumeButton();
 
     AppNavigator.homeTabIndexNotifier.addListener(_onHomeTabNotifierChanged);
   }
@@ -115,7 +100,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
   @override
   void dispose() {
     AppNavigator.homeTabIndexNotifier.removeListener(_onHomeTabNotifierChanged);
-    _voiceController.dispose();
+    _tabController.animation?.removeListener(_handleTabAnimation);
     _tabController.removeListener(_handleTabChanged);
     _tabController.dispose();
     _model.dispose();
@@ -317,10 +302,23 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
   // ─── Tab handling ────────────────────────────────────────────────────────
 
+  void _handleTabAnimation() {
+    if (!mounted) return;
+    final animValue = _tabController.animation?.value;
+    if (animValue != null) {
+      final roundIndex = animValue.round();
+      if (roundIndex != _currentTabIndex && roundIndex >= 0 && roundIndex < 4) {
+        _lastAnnouncedTabIndex = roundIndex;
+        setState(() {
+          _currentTabIndex = roundIndex;
+        });
+        _announceCurrentTab();
+      }
+    }
+  }
+
   void _handleTabChanged() {
     if (!mounted) return;
-    if (_tabController.indexIsChanging) return;
-
     final currentIndex = _tabController.index;
     if (_lastAnnouncedTabIndex == currentIndex) return;
 
@@ -442,53 +440,9 @@ class _HomePageWidgetState extends State<HomePageWidget>
               ),
             ),
 
-            // ─── Floating Mic AI Button Nổi Ở Giữa Dock ───────────────────
+            // ─── Floating Mic AI Notch Placeholder ─────────────────────────
             floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-            floatingActionButton: ListenableBuilder(
-              listenable: _voiceController,
-              builder: (context, _) {
-                final isListening = _voiceController.isListening;
-                return Semantics(
-                  button: true,
-                  label: isListening ? 'Dừng thu âm giọng nói AI' : 'Nút trợ lý AI bằng giọng nói',
-                  hint: 'Chạm đúp để ${isListening ? "dừng thu âm và gửi câu hỏi" : "bật thu âm nhận diện giọng nói"}',
-                  child: Container(
-                    width: 74,
-                    height: 74,
-                    margin: const EdgeInsets.only(top: 14),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isListening ? const Color(0xFFFF4B4B) : const Color(0xFF392ACA),
-                      boxShadow: [
-                        BoxShadow(
-                          color: (isListening ? const Color(0xFFFF4B4B) : const Color(0xFF392ACA)).withOpacity(0.45),
-                          blurRadius: 16,
-                          spreadRadius: 3,
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      shape: const CircleBorder(),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: () {
-                          HapticFeedback.heavyImpact();
-                          _voiceController.toggleRecording();
-                        },
-                        child: Center(
-                          child: Icon(
-                            isListening ? Icons.mic_off_rounded : Icons.mic_rounded,
-                            color: Colors.white,
-                            size: 40,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
+            floatingActionButton: const SizedBox(width: 64, height: 64),
 
             // ─── Bottom Navigation Bar với Notch Lõm Đáy ───────────────────
             bottomNavigationBar: BottomAppBar(
@@ -529,17 +483,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
               ),
             ),
           ),
-        ),
-
-        // ─── Voice Command Overlay (trên cùng Stack) ───────────────────
-        ListenableBuilder(
-          listenable: _voiceController,
-          builder: (context, _) {
-            if (_voiceController.isIdle) return const SizedBox.shrink();
-            return Positioned.fill(
-              child: VoiceCommandOverlay(controller: _voiceController),
-            );
-          },
         ),
       ],
     );

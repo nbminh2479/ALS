@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import '../../../accessibility/voice_command_controller.dart';
 import '../../../core/services/supabase_service.dart';
 
 class QuizScreenWidget extends StatefulWidget {
@@ -24,14 +25,20 @@ class _QuizScreenWidgetState extends State<QuizScreenWidget> {
   bool _finished = false;
   bool _isSavingAttempt = false;
 
+  final List<Map<String, dynamic>> _pendingAttempts = [];
+
   @override
   void initState() {
     super.initState();
+    VoiceCommandController.onVoiceActivated = () {
+      _tts.stop();
+    };
     _loadQuestions();
   }
 
   @override
   void dispose() {
+    VoiceCommandController.onVoiceActivated = null;
     _tts.stop();
     super.dispose();
   }
@@ -109,20 +116,16 @@ class _QuizScreenWidgetState extends State<QuizScreenWidget> {
       _tts.speak('Đáp án $charCode chưa chính xác. Đáp án đúng là $correctChar.');
     }
 
-    // Ghi nhận nỗ lực vào database
-    try {
-      final userId = SupabaseService.currentUserId;
-      if (userId != null) {
-        await SupabaseService.client.from('quiz_attempts').insert({
-          'user_id': userId,
-          'question_id': q['id'],
-          'lesson_id': widget.lessonId,
-          'selected_option_index': index,
-          'is_correct': isCorrect,
-        });
-      }
-    } catch (e) {
-      debugPrint('Error saving quiz attempt: $e');
+    // Tạm lưu nỗ lực vào danh sách bộ nhớ (chỉ ghi vào DB khi hoàn thành bài)
+    final userId = SupabaseService.currentUserId;
+    if (userId != null) {
+      _pendingAttempts.add({
+        'user_id': userId,
+        'question_id': q['id'],
+        'lesson_id': widget.lessonId,
+        'selected_option_index': index,
+        'is_correct': isCorrect,
+      });
     }
 
     setState(() {
@@ -138,16 +141,33 @@ class _QuizScreenWidgetState extends State<QuizScreenWidget> {
   }
 
   void _nextQuestion() {
-    setState(() {
-      _selectedIdx = null;
-      if (_currentIndex < _questions.length - 1) {
+    if (_currentIndex < _questions.length - 1) {
+      setState(() {
+        _selectedIdx = null;
         _currentIndex++;
-        _speakQuestion();
-      } else {
+      });
+      _speakQuestion();
+    } else {
+      // Đã làm hết tất cả câu hỏi -> Lưu toàn bộ kết quả vào Database
+      _saveAllAttempts();
+      setState(() {
+        _selectedIdx = null;
         _finished = true;
-        _speakResult();
-      }
-    });
+      });
+      _speakResult();
+    }
+  }
+
+  Future<void> _saveAllAttempts() async {
+    if (_pendingAttempts.isEmpty) return;
+    try {
+      await SupabaseService.client
+          .from('quiz_attempts')
+          .insert(_pendingAttempts);
+      debugPrint('[QuizScreen] Successfully saved ${_pendingAttempts.length} quiz attempts.');
+    } catch (e) {
+      debugPrint('[QuizScreen] Error saving quiz attempts: $e');
+    }
   }
 
   void _speakResult() {
@@ -158,8 +178,6 @@ class _QuizScreenWidgetState extends State<QuizScreenWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    
     Widget mainContent;
     
     if (_loading) {
@@ -251,11 +269,11 @@ class _QuizScreenWidgetState extends State<QuizScreenWidget> {
         ),
         body: Column(
           children: [
-            // Nửa trên: Câu hỏi chiếm đúng 50% chiều cao
+            // Phân vùng câu hỏi
             Expanded(
-              flex: 1,
+              flex: 3,
               child: Container(
-                padding: const EdgeInsets.all(24.0),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                 color: const Color(0xFF1E293B),
                 width: double.infinity,
                 child: Center(
@@ -266,10 +284,10 @@ class _QuizScreenWidgetState extends State<QuizScreenWidget> {
                         questionText,
                         textAlign: TextAlign.center,
                         style: GoogleFonts.openSans(
-                          fontSize: 22,
+                          fontSize: 20,
                           fontWeight: FontWeight.bold,
                           color: Colors.white,
-                          height: 1.5,
+                          height: 1.4,
                         ),
                       ),
                     ),
@@ -278,12 +296,12 @@ class _QuizScreenWidgetState extends State<QuizScreenWidget> {
               ),
             ),
             
-            // Nửa dưới: 4 đáp án trắc nghiệm chiếm đúng 50% chiều cao
+            // Phân vùng 4 đáp án trắc nghiệm
             Expanded(
-              flex: 1,
+              flex: 5,
               child: Container(
                 color: const Color(0xFF0F172A),
-                padding: const EdgeInsets.all(12.0),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: Column(
                   children: [
                     // Hàng 1
@@ -311,6 +329,9 @@ class _QuizScreenWidgetState extends State<QuizScreenWidget> {
                 ),
               ),
             ),
+
+            // Khoảng trống 90dp ở đáy dành cho Nút AI Voice nổi không bị che mất đáp án
+            const SizedBox(height: 90),
           ],
         ),
       );
