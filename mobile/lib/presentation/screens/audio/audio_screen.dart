@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
@@ -599,16 +600,51 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         });
       }
 
+      HapticFeedback.mediumImpact();
       if (!mounted) return;
       setState(() {
         _isFavorite = !_isFavorite;
       });
+
+      SemanticsService.announce(
+        _isFavorite
+            ? 'Đã thêm bài vào danh sách phát Yêu thích.'
+            : 'Đã bỏ yêu thích bài học này.',
+        TextDirection.ltr,
+      );
     } catch (error) {
+      HapticFeedback.vibrate();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Không cập nhật được playlist yêu thích: $error')),
+        SnackBar(content: Text('Không cập nhật được danh sách phát yêu thích: $error')),
       );
     }
+  }
+
+  Future<void> _showAddToPlaylistModal() async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null || _lesson == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Vui lòng đăng nhập để thêm vào danh sách phát.')),
+      );
+      return;
+    }
+
+    HapticFeedback.lightImpact();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (modalContext) {
+        return _AddToPlaylistSheet(
+          lessonId: _lesson!.id,
+          lessonTitle: _lesson!.title,
+        );
+      },
+    );
   }
 
   Future<void> _loadLikeState() async {
@@ -1461,30 +1497,33 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           spacing: 10,
           runSpacing: 10,
           children: [
+            // Nút Thêm vào danh sách phát
             Semantics(
               button: true,
-              label: _isFavorite
-                  ? 'Đã thêm vào playlist yêu thích, nhấn để bỏ'
-                  : 'Thêm vào playlist yêu thích',
+              label: 'Thêm bài audio này vào danh sách phát',
+              hint: 'Chạm đúp để chọn danh sách phát lưu bài học',
               child: ElevatedButton.icon(
-                onPressed: _favoritePlaylistId == null ? null : _toggleFavorite,
-                icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border),
-                label: Text(_isFavorite ? 'Đã yêu thích' : 'Yêu thích'),
+                onPressed: _showAddToPlaylistModal,
+                icon: const Icon(Icons.playlist_add_rounded),
+                label: const Text('Thêm vào danh sách phát'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: _isFavorite ? _dangerRed : _primaryBlue,
+                  backgroundColor: _primaryBlue,
                   foregroundColor: Colors.white,
                 ),
               ),
             ),
+            // Nút Yêu thích (lưu vào danh sách phát Yêu thích mặc định)
             Semantics(
               button: true,
-              label: _isLiked ? 'Đã thích audio, nhấn để bỏ thích' : 'Thích audio',
+              label: _isFavorite
+                  ? 'Đã thêm vào danh sách phát yêu thích, chạm đúp để bỏ'
+                  : 'Thêm vào danh sách phát yêu thích',
               child: ElevatedButton.icon(
-                onPressed: _toggleLike,
-                icon: Icon(_isLiked ? Icons.thumb_up : Icons.thumb_up_outlined),
-                label: Text('$_likeCount lượt thích'),
+                onPressed: _favoritePlaylistId == null ? null : _toggleFavorite,
+                icon: Icon(_isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded),
+                label: Text(_isFavorite ? 'Đã yêu thích' : 'Yêu thích'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: _isLiked ? _dangerRed : _primaryBlue,
+                  backgroundColor: _isFavorite ? _dangerRed : _primaryBlue,
                   foregroundColor: Colors.white,
                 ),
               ),
@@ -2104,5 +2143,184 @@ class QuizAttemptGroup {
     required this.correctCount,
     required this.totalCount,
   });
+}
+
+class _AddToPlaylistSheet extends StatefulWidget {
+  const _AddToPlaylistSheet({
+    required this.lessonId,
+    required this.lessonTitle,
+  });
+
+  final String lessonId;
+  final String lessonTitle;
+
+  @override
+  State<_AddToPlaylistSheet> createState() => _AddToPlaylistSheetState();
+}
+
+class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
+  static const Color _primaryBlue = Color(0xFF392ACA);
+  bool _isLoading = true;
+  List<Map<String, dynamic>> _playlists = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPlaylists();
+  }
+
+  Future<void> _loadPlaylists() async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return;
+
+    try {
+      final res = await SupabaseService.client
+          .from('playlists')
+          .select('id, name, is_default_favorite')
+          .eq('owner_id', userId)
+          .order('is_default_favorite', ascending: false)
+          .order('created_at', ascending: false);
+
+      final list = List<Map<String, dynamic>>.from(res as List);
+      if (!mounted) return;
+      setState(() {
+        _playlists = list;
+        _isLoading = false;
+      });
+    } catch (e) {
+      debugPrint('Error loading playlists for modal: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _addToPlaylist(String playlistId, String playlistName) async {
+    try {
+      final existing = await SupabaseService.client
+          .from('playlist_items')
+          .select('id')
+          .eq('playlist_id', playlistId)
+          .eq('lesson_id', widget.lessonId)
+          .maybeSingle();
+
+      if (existing != null) {
+        HapticFeedback.lightImpact();
+        if (!mounted) return;
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bài audio đã có trong danh sách phát "$playlistName"')),
+        );
+        SemanticsService.announce(
+          'Bài audio đã có trong danh sách phát $playlistName',
+          TextDirection.ltr,
+        );
+        return;
+      }
+
+      await SupabaseService.client.from('playlist_items').insert({
+        'playlist_id': playlistId,
+        'lesson_id': widget.lessonId,
+      });
+
+      HapticFeedback.mediumImpact();
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Đã thêm bài vào danh sách phát "$playlistName" thành công!')),
+      );
+      SemanticsService.announce(
+        'Đã thêm bài vào danh sách phát $playlistName thành công.',
+        TextDirection.ltr,
+      );
+    } catch (e) {
+      HapticFeedback.vibrate();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Thêm vào danh sách phát thất bại: $e')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            header: true,
+            label: 'Thêm bài học vào danh sách phát',
+            child: Text(
+              'Thêm vào danh sách phát',
+              style: textTheme.titleLarge?.copyWith(
+                fontFamily: GoogleFonts.roboto().fontFamily,
+                fontWeight: FontWeight.bold,
+                fontSize: 20,
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            widget.lessonTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.bodyMedium?.copyWith(
+              fontFamily: GoogleFonts.inter().fontFamily,
+              color: Colors.grey.shade700,
+            ),
+          ),
+          const Divider(height: 24),
+          if (_isLoading)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(
+                child: CircularProgressIndicator(color: _primaryBlue),
+              ),
+            )
+          else if (_playlists.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Chưa có danh sách phát nào.'),
+            )
+          else
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: _playlists.length,
+                itemBuilder: (context, index) {
+                  final playlist = _playlists[index];
+                  final pId = playlist['id']?.toString() ?? '';
+                  final pName = playlist['name']?.toString() ?? 'Danh sách phát';
+                  final isFav = playlist['is_default_favorite'] == true;
+
+                  return Semantics(
+                    button: true,
+                    label: 'Danh sách phát $pName',
+                    hint: 'Chạm đúp để thêm bài học vào danh sách phát này',
+                    child: ListTile(
+                      leading: Icon(
+                        isFav ? Icons.favorite_rounded : Icons.playlist_add_rounded,
+                        color: isFav ? Colors.red : _primaryBlue,
+                      ),
+                      title: Text(
+                        pName,
+                        style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+                      ),
+                      onTap: () => _addToPlaylist(pId, pName),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 

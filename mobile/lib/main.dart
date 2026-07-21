@@ -43,6 +43,7 @@ class MainApp extends StatelessWidget {
 
     return MaterialApp(
       navigatorKey: AppNavigator.navigatorKey,
+      navigatorObservers: [AppNavigator.observer],
       debugShowCheckedModeBanner: false,
       title: 'ALS Learning',
       theme: ThemeData(

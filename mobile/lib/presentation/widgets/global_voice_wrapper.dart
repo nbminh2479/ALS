@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -33,6 +35,8 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
     'history_tab': 3,
   };
 
+  StreamSubscription? _authSubscription;
+
   @override
   void initState() {
     super.initState();
@@ -49,27 +53,35 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
       },
     );
     _voiceController.startListeningForVolumeButton();
+
+    AppNavigator.observer.currentRouteName.addListener(_onRouteOrAuthChanged);
+    _authSubscription = SupabaseService.client.auth.onAuthStateChange.listen((data) {
+      _onRouteOrAuthChanged();
+    });
+  }
+
+  void _onRouteOrAuthChanged() {
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    AppNavigator.observer.currentRouteName.removeListener(_onRouteOrAuthChanged);
+    _authSubscription?.cancel();
     _voiceController.dispose();
     super.dispose();
   }
 
   bool _isLoginScreen() {
-    final navState = AppNavigator.navigatorKey.currentState;
-    if (navState != null) {
-      Route<dynamic>? currentRoute;
-      navState.popUntil((route) {
-        currentRoute = route;
-        return true;
-      });
-      final name = currentRoute?.settings.name;
-      if (name == AppRoutes.login || name == '/login' || (name == null && SupabaseService.currentUser == null)) {
-        return true;
-      }
-    } else if (SupabaseService.currentUser == null) {
+    final currentRoute = AppNavigator.observer.currentRouteName.value;
+    if (currentRoute == AppRoutes.login || currentRoute == '/login') {
+      return true;
+    }
+    if (SupabaseService.currentUser == null) {
       return true;
     }
     return false;

@@ -6,6 +6,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/voice_command_service.dart';
 import '../../../core/utils/app_navigator.dart';
+import '../channel/channel_tab.dart';
 import '../favorite/favorite_tab.dart';
 import '../history/history_tab.dart';
 import '../../../core/services/supabase_service.dart';
@@ -430,11 +431,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
                     sectionSpacing: 12,
                   ),
                   const FavoriteTab(),
-                  _buildPlaceholderTab(
-                    title: 'Trang kênh nội dung',
-                    description: 'Danh sách kênh bạn đã theo dõi sẽ hiển thị tại đây.',
-                    textTheme: textTheme,
-                  ),
+                  const ChannelTab(),
                   const HistoryTab(),
                 ],
               ),
@@ -518,42 +515,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
               color: isSelected ? const Color(0xFF392ACA) : Colors.grey.shade600,
               size: 32,
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPlaceholderTab({
-    required String title,
-    required String description,
-    required TextTheme textTheme,
-  }) {
-    return Semantics(
-      container: true,
-      label: title,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: textTheme.headlineSmall?.copyWith(
-                  fontFamily: GoogleFonts.roboto().fontFamily,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                description,
-                textAlign: TextAlign.center,
-                style: textTheme.bodyMedium?.copyWith(
-                  fontFamily: GoogleFonts.inter().fontFamily,
-                ),
-              ),
-            ],
           ),
         ),
       ),
