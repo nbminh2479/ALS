@@ -382,10 +382,10 @@ class _HomePageWidgetState extends State<HomePageWidget>
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          _currentTabIndex == 0 ? 'Home' : _tabLabels[_currentTabIndex],
+                          _tabLabels[_currentTabIndex],
                           style: GoogleFonts.inter(
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
                             color: Colors.white,
                           ),
                         ),
@@ -439,44 +439,42 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
             // ─── Floating Mic AI Notch Placeholder ─────────────────────────
             floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-            floatingActionButton: const SizedBox(width: 64, height: 64),
+            floatingActionButton: const SizedBox(width: 76, height: 76),
 
             // ─── Bottom Navigation Bar với Notch Lõm Đáy ───────────────────
             bottomNavigationBar: BottomAppBar(
               shape: const CircularNotchedRectangle(),
-              notchMargin: 10.0,
+              notchMargin: 8.0,
               color: Colors.white,
-              elevation: 12.0,
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: SizedBox(
-                height: 64,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    // Left 2 items
-                    Expanded(
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _buildNavItem(0, Icons.home_rounded, 'Trang chủ'),
-                          _buildNavItem(1, Icons.favorite_rounded, 'Yêu thích'),
-                        ],
-                      ),
+              elevation: 10.0,
+              padding: EdgeInsets.zero,
+              height: 60,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  // Left 2 items
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        _buildNavItem(0, Icons.home_rounded, 'Trang chủ'),
+                        _buildNavItem(1, Icons.favorite_rounded, 'Yêu thích'),
+                      ],
                     ),
-                    // Notch Gap cho Nút Mic giữa
-                    const SizedBox(width: 68),
-                    // Right 2 items
-                    Expanded(
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _buildNavItem(2, Icons.radio_rounded, 'Kênh follow'),
-                          _buildNavItem(3, Icons.history_rounded, 'Lịch sử'),
-                        ],
-                      ),
+                  ),
+                  // Notch Gap cho Nút Mic giữa
+                  const SizedBox(width: 76),
+                  // Right 2 items
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        _buildNavItem(2, Icons.radio_rounded, 'Kênh follow'),
+                        _buildNavItem(3, Icons.history_rounded, 'Lịch sử'),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -508,12 +506,12 @@ class _HomePageWidgetState extends State<HomePageWidget>
         },
         borderRadius: BorderRadius.circular(16),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           child: Center(
             child: Icon(
               icon,
               color: isSelected ? const Color(0xFF392ACA) : Colors.grey.shade600,
-              size: 32,
+              size: 30,
             ),
           ),
         ),

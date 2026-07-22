@@ -162,86 +162,108 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
   Widget build(BuildContext context) {
     final hideVoiceButton = _isLoginScreen();
 
-    return Stack(
-      children: [
-        // Content màn hình hiện tại
-        widget.child,
+    return VoiceCommandScope(
+      controller: _voiceController,
+      child: Stack(
+        children: [
+          // Content màn hình hiện tại
+          widget.child,
 
-        // Nút AI Voice Nổi Toàn Cầu (Ẩn hoàn toàn nếu ở trang Đăng nhập)
-        if (!hideVoiceButton)
-          Positioned(
-            bottom: 12,
-            left: 0,
-            right: 0,
-            child: Center(
-              child: ListenableBuilder(
-                listenable: _voiceController,
-                builder: (context, _) {
-                  final isListening = _voiceController.isListening;
-                  return Semantics(
-                    button: true,
-                    label: isListening
-                        ? 'Dừng thu âm giọng nói AI'
-                        : 'Nút trợ lý AI bằng giọng nói',
-                    hint: 'Chạm đúp để ${isListening ? "dừng thu âm và gửi câu hỏi" : "bật thu âm nhận diện giọng nói"}',
-                    child: Container(
-                      width: 74,
-                      height: 74,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: isListening
-                            ? const Color(0xFFFF4B4B)
-                            : const Color(0xFF392ACA),
-                        boxShadow: [
-                          BoxShadow(
-                            color: (isListening
-                                    ? const Color(0xFFFF4B4B)
-                                    : const Color(0xFF392ACA))
-                                .withValues(alpha: 0.45),
-                            blurRadius: 16,
-                            spreadRadius: 3,
-                          ),
-                        ],
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        shape: const CircleBorder(),
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () {
-                            HapticFeedback.heavyImpact();
-                            _voiceController.toggleRecording();
-                          },
-                          child: Center(
-                            child: Icon(
-                              isListening
-                                  ? Icons.mic_off_rounded
-                                  : Icons.mic_rounded,
-                              color: Colors.white,
-                              size: 40,
+          // Nút AI Voice Nổi Toàn Cầu (Ẩn hoàn toàn nếu ở trang Đăng nhập)
+          if (!hideVoiceButton)
+            Positioned(
+              bottom: 24,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: ListenableBuilder(
+                  listenable: _voiceController,
+                  builder: (context, _) {
+                    final isListening = _voiceController.isListening;
+                    return Semantics(
+                      button: true,
+                      label: isListening
+                          ? 'Dừng thu âm giọng nói AI'
+                          : 'Nút trợ lý AI bằng giọng nói',
+                      hint: 'Chạm đúp để ${isListening ? "dừng thu âm và gửi câu hỏi" : "bật thu âm nhận diện giọng nói"}',
+                      child: Container(
+                        width: 72,
+                        height: 72,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: isListening
+                              ? const Color(0xFFFF4B4B)
+                              : const Color(0xFF392ACA),
+                          boxShadow: [
+                            BoxShadow(
+                              color: (isListening
+                                      ? const Color(0xFFFF4B4B)
+                                      : const Color(0xFF392ACA))
+                                  .withValues(alpha: 0.45),
+                              blurRadius: 16,
+                              spreadRadius: 3,
+                            ),
+                          ],
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () {
+                              HapticFeedback.heavyImpact();
+                              _voiceController.toggleRecording();
+                            },
+                            child: Center(
+                              child: Icon(
+                                isListening
+                                    ? Icons.mic_off_rounded
+                                    : Icons.mic_rounded,
+                                color: Colors.white,
+                                size: 40,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
             ),
-          ),
 
-        // Overlay hiệu ứng khi Voice Controller đang nghe/xử lý
-        if (!hideVoiceButton)
-          ListenableBuilder(
-            listenable: _voiceController,
-            builder: (context, _) {
-              if (_voiceController.isIdle) return const SizedBox.shrink();
-              return Positioned.fill(
-                child: VoiceCommandOverlay(controller: _voiceController),
-              );
-            },
-          ),
-      ],
+          // Overlay hiệu ứng khi Voice Controller đang nghe/xử lý
+          if (!hideVoiceButton)
+            ListenableBuilder(
+              listenable: _voiceController,
+              builder: (context, _) {
+                if (_voiceController.isIdle) return const SizedBox.shrink();
+                return Positioned.fill(
+                  child: VoiceCommandOverlay(controller: _voiceController),
+                );
+              },
+            ),
+        ],
+      ),
     );
   }
 }
+
+/// InheritedWidget chia sẻ VoiceCommandController toàn cục
+class VoiceCommandScope extends InheritedWidget {
+  const VoiceCommandScope({
+    super.key,
+    required this.controller,
+    required super.child,
+  });
+
+  final VoiceCommandController controller;
+
+  static VoiceCommandController? of(BuildContext context) {
+    return context.dependOnInheritedWidgetOfExactType<VoiceCommandScope>()?.controller;
+  }
+
+  @override
+  bool updateShouldNotify(VoiceCommandScope oldWidget) => controller != oldWidget.controller;
+}
+

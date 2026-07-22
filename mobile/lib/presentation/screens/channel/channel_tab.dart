@@ -444,25 +444,28 @@ class _ChannelTabState extends State<ChannelTab> {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  Text(
-                                    '${channel.followerCount} người theo dõi',
-                                    style: textTheme.bodySmall?.copyWith(
-                                      fontFamily: GoogleFonts.inter().fontFamily,
-                                      color: Colors.grey.shade700,
+                              Text.rich(
+                                TextSpan(
+                                  children: [
+                                    TextSpan(
+                                      text: '${channel.followerCount} người theo dõi',
+                                      style: textTheme.bodySmall?.copyWith(
+                                        fontFamily: GoogleFonts.inter().fontFamily,
+                                        color: Colors.grey.shade700,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '• ${channel.lessonCount} bài audio',
-                                    style: textTheme.bodySmall?.copyWith(
-                                      fontFamily: GoogleFonts.inter().fontFamily,
-                                      color: _primaryBlue,
-                                      fontWeight: FontWeight.w600,
+                                    TextSpan(
+                                      text: '  •  ${channel.lessonCount} bài audio',
+                                      style: textTheme.bodySmall?.copyWith(
+                                        fontFamily: GoogleFonts.inter().fontFamily,
+                                        color: _primaryBlue,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                               if (channel.bio != null && channel.bio!.isNotEmpty) ...[
                                 const SizedBox(height: 4),
