@@ -90,6 +90,8 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   int _followerCount = 0;
   int _likeCount = 0;
 
+  CommentModel? _replyingToComment;
+
   String? _errorMessage;
   int _activeLoadRequestId = 0;
   int _recommendRequestSeq = 0;
@@ -341,26 +343,13 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         throw Exception('Không tìm thấy audio cần phát.');
       }
 
-      await _audioPlayer.setUrl(_resolveAudioUrl(lesson.audioUrl));
-      if (requestId != _activeLoadRequestId) return;
-
-      var resumePosition = Duration.zero;
-      if (restoreFromSession) {
-        resumePosition = _savedPositions[lessonId] ?? Duration.zero;
-      } else {
-        resumePosition = await _fetchPersistedPosition(lessonId);
+      // 1. Cập nhật giao diện bài học NGAY LẬP TỨC để người dùng thấy thông tin tức thì
+      if (mounted) {
+        setState(() {
+          _lesson = lesson;
+          _isLoading = false;
+        });
       }
-
-      if (resumePosition > Duration.zero) {
-        await _audioPlayer.seek(resumePosition);
-      }
-
-      if (autoPlay) {
-        unawaited(_audioPlayer.play());
-      }
-      if (requestId != _activeLoadRequestId) return;
-
-      if (!mounted) return;
 
       final topicId = int.tryParse(lesson.topicId);
       if (topicId != null) {
@@ -371,11 +360,34 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         }
       }
 
-      setState(() {
-        _lesson = lesson;
-        _position = resumePosition;
-        _isLoading = false;
-      });
+      // 2. Nạp URL audio và lấy vị trí đã nghe DỒN VÀO SONG SONG (Concurrent execution)
+      final posFuture = restoreFromSession
+          ? Future.value(_savedPositions[lessonId] ?? Duration.zero)
+          : _fetchPersistedPosition(lessonId);
+
+      final audioUrl = _resolveAudioUrl(lesson.audioUrl);
+      final results = await Future.wait<dynamic>([
+        _audioPlayer.setUrl(audioUrl),
+        posFuture,
+      ]);
+
+      if (requestId != _activeLoadRequestId) return;
+
+      final resumePosition = results[1] as Duration;
+      if (resumePosition > Duration.zero) {
+        await _audioPlayer.seek(resumePosition);
+      }
+
+      if (autoPlay) {
+        unawaited(_audioPlayer.play());
+      }
+      if (requestId != _activeLoadRequestId) return;
+
+      if (mounted) {
+        setState(() {
+          _position = resumePosition;
+        });
+      }
 
       unawaited(_loadAuxiliaryDataForLesson(requestId));
     } catch (error) {
@@ -652,6 +664,8 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.white,
+      isDismissible: true,
+      enableDrag: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -775,6 +789,29 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     }
   }
 
+  void _startReplyToComment(CommentModel comment) {
+    HapticFeedback.lightImpact();
+    final name = comment.userName?.trim().isNotEmpty == true ? comment.userName! : 'người dùng';
+    setState(() {
+      _replyingToComment = comment;
+      if (_tabController.index != 0) {
+        _tabController.animateTo(0);
+      }
+    });
+
+    // Tự động kích hoạt bàn phím ngay sau khi khung hình hoàn tất render
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _commentFocusNode.requestFocus();
+      }
+    });
+
+    SemanticsService.announce(
+      'Đang mở bàn phím để trả lời bình luận của $name',
+      TextDirection.ltr,
+    );
+  }
+
   Future<void> _submitComment() async {
     final userId = SupabaseService.currentUserId;
     final text = _commentController.text.trim();
@@ -788,14 +825,23 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     });
 
     try {
+      final parentId = _replyingToComment != null
+          ? (_replyingToComment!.parentCommentId ?? _replyingToComment!.id)
+          : null;
+
       await SupabaseService.client.from('comments').insert({
         'lesson_id': _lesson!.id,
         'user_id': userId,
         'content': text,
+        if (parentId != null) 'parent_comment_id': parentId,
       });
 
       _commentController.clear();
       _commentFocusNode.unfocus();
+      if (parentId != null) {
+        _expandedThreadIds.add(parentId);
+      }
+      _replyingToComment = null;
       await _loadComments();
     } catch (error) {
       if (!mounted) return;
@@ -1226,68 +1272,42 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                 color: const Color(0xFF111827),
               ),
             ),
-            actions: [
-              Semantics(
-                button: true,
-                label: 'Tốc độ phát ${_playbackSpeed}x',
-                hint: 'Chạm hai lần để đổi tốc độ đọc audio',
-                child: TextButton.icon(
-                  onPressed: _cyclePlaybackSpeed,
-                  icon: const Icon(Icons.speed_rounded, color: Color(0xFF111827), size: 20),
-                  label: Text(
-                    '${_playbackSpeed}x',
-                    style: GoogleFonts.inter(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: const Color(0xFF111827),
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ),
           body: SafeArea(
-            child: GestureDetector(
-              onHorizontalDragEnd: (details) {
-                if (details.primaryVelocity != null && details.primaryVelocity! > 250) {
-                  HapticFeedback.lightImpact();
-                  Navigator.of(context).pop();
-                }
-              },
-              child: _isLoading
-                  ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
-                  : _errorMessage != null
-                  ? _buildErrorView(_errorMessage!)
-                  : _lesson == null
-                  ? _buildErrorView('Không tìm thấy dữ liệu audio.')
-                  : Column(
-                      children: [
-                        Expanded(
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _buildPlayerCard(theme),
-                                const SizedBox(height: 12),
-                                _buildMetaAndActions(theme),
-                                const SizedBox(height: 16),
-                                _buildTabs(theme),
-                              ],
-                            ),
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
+                : _errorMessage != null
+                ? _buildErrorView(_errorMessage!)
+                : _lesson == null
+                ? _buildErrorView('Không tìm thấy dữ liệu audio.')
+                : Column(
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _buildPlayerCard(theme),
+                              const SizedBox(height: 8),
+                              _buildMetaAndActions(theme),
+                              const SizedBox(height: 8),
+                              _buildTabs(theme),
+                            ],
                           ),
                         ),
+                      ),
                         Semantics(
                           container: true,
                           liveRegion: true,
                           label: _currentTabIndex == 0
                               ? 'Đang ở tab Bình luận'
-                              : 'Đang ở tab Audio gợi ý',
+                              : 'Đang ở tab Gợi ý',
                           child: const SizedBox.shrink(),
                         ),
                       ],
                     ),
-            ),
           ),
         ),
         // ─── Voice Command Overlay (trên cùng Stack) ───────────────────
@@ -1311,6 +1331,8 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,
+      isDismissible: true,
+      enableDrag: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1318,7 +1340,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         return StatefulBuilder(
           builder: (context, setModalState) {
             return Padding(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1343,11 +1365,11 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                     ),
                   ),
                   const SizedBox(height: 14),
-                  // Mức tốc độ mặc định
+                  // Mức tốc độ phát (bao gồm 2.5x và 3.0x)
                   Wrap(
                     spacing: 10,
                     runSpacing: 10,
-                    children: [0.75, 1.0, 1.25, 1.5, 1.75, 2.0].map((speed) {
+                    children: [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0].map((speed) {
                       final isSelected = (_playbackSpeed - speed).abs() < 0.01;
                       return ChoiceChip(
                         label: Text('${speed}x'),
@@ -1372,43 +1394,8 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                       );
                     }).toList(),
                   ),
-                  const SizedBox(height: 18),
-                  // Slider tùy chỉnh mịn
-                  Text(
-                    'Tùy chỉnh linh hoạt: ${_playbackSpeed.toStringAsFixed(2)}x',
-                    style: GoogleFonts.inter(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF374151),
-                    ),
-                  ),
-                  SliderTheme(
-                    data: SliderThemeData(
-                      activeTrackColor: const Color(0xFFFACC15),
-                      inactiveTrackColor: const Color(0xFFE5E7EB),
-                      thumbColor: const Color(0xFF111827),
-                    ),
-                    child: Slider(
-                      value: _playbackSpeed.clamp(0.5, 3.0),
-                      min: 0.5,
-                      max: 3.0,
-                      divisions: 50,
-                      label: '${_playbackSpeed.toStringAsFixed(2)}x',
-                      onChanged: (val) async {
-                        _playbackSpeed = (val * 20).round() / 20;
-                        await _audioPlayer.setSpeed(_playbackSpeed);
-                        setModalState(() {});
-                        if (mounted) setState(() {});
-                      },
-                      onChangeEnd: (val) {
-                        SemanticsService.announce(
-                          'Tốc độ phát ${_playbackSpeed.toStringAsFixed(2)}x',
-                          TextDirection.ltr,
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 10),
+                  // Đệm dưới rộng rãi (120px) để không bị nút AI Voice che khuất
+                  const SizedBox(height: 120),
                 ],
               ),
             );
@@ -1754,83 +1741,77 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     );
   }
 
-  /// Thanh công cụ thao tác nhanh (Action Toolbar) — Khử triệt để lỗi RenderFlex Overflow
+  /// Thanh công cụ thao tác nhanh (Action Toolbar) — Hiển thị trọn vẹn 3 nút không bị khuất
   Widget _buildMetaAndActions(ThemeData theme) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: const Color(0xFFE5E3ED)),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            // Nút Yêu thích
-            Semantics(
-              button: true,
-              label: _isFavorite ? 'Đã thêm vào bài học yêu thích' : 'Yêu thích bài học này',
-              child: TextButton.icon(
-                onPressed: _favoritePlaylistId == null ? null : _toggleFavorite,
-                icon: Icon(
-                  _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                  color: _isFavorite ? Colors.red : const Color(0xFF111827),
-                  size: 20,
-                ),
-                label: Text(
-                  _isFavorite ? 'Đã thích' : 'Yêu thích',
-                  style: GoogleFonts.inter(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF111827),
-                  ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          // Nút Yêu thích
+          Semantics(
+            button: true,
+            label: _isFavorite ? 'Đã yêu thích bài học này' : 'Yêu thích bài học này',
+            child: TextButton.icon(
+              onPressed: _favoritePlaylistId == null ? null : _toggleFavorite,
+              icon: Icon(
+                _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                color: _isFavorite ? Colors.red : const Color(0xFF111827),
+                size: 22,
+              ),
+              label: Text(
+                _isFavorite ? 'Đã thích' : 'Yêu thích',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF111827),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+          ),
 
-            // Nút Lưu Playlist
-            Semantics(
-              button: true,
-              label: 'Thêm vào danh sách phát khác',
-              child: TextButton.icon(
-                onPressed: _showAddToPlaylistModal,
-                icon: const Icon(Icons.playlist_add_rounded, color: Color(0xFF111827), size: 20),
-                label: Text(
-                  'Lưu danh sách',
-                  style: GoogleFonts.inter(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF111827),
-                  ),
+          // Nút Lưu Playlist (Rút gọn chữ "Lưu" để 3 nút hiển thị vừa vặn 100%)
+          Semantics(
+            button: true,
+            label: 'Thêm vào danh sách phát khác',
+            child: TextButton.icon(
+              onPressed: _showAddToPlaylistModal,
+              icon: const Icon(Icons.playlist_add_rounded, color: Color(0xFF111827), size: 22),
+              label: Text(
+                'Lưu',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF111827),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+          ),
 
-            // Nút Tốc độ phát
-            Semantics(
-              button: true,
-              label: 'Tốc độ phát ${_playbackSpeed}x',
-              child: TextButton.icon(
-                onPressed: _showSpeedSelectionModal,
-                icon: const Icon(Icons.speed_rounded, color: Color(0xFF111827), size: 18),
-                label: Text(
-                  '${_playbackSpeed}x',
-                  style: GoogleFonts.inter(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF111827),
-                  ),
+          // Nút Tốc độ phát
+          Semantics(
+            button: true,
+            label: 'Tốc độ phát ${_playbackSpeed}x',
+            child: TextButton.icon(
+              onPressed: _showSpeedSelectionModal,
+              icon: const Icon(Icons.speed_rounded, color: Color(0xFF111827), size: 22),
+              label: Text(
+                '${_playbackSpeed}x',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF111827),
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1851,7 +1832,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
             unselectedLabelStyle: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w500),
             tabs: const [
               Tab(text: 'Bình luận'),
-              Tab(text: 'Audio gợi ý'),
+              Tab(text: 'Gợi ý'),
               Tab(text: 'Trắc nghiệm'),
             ],
           ),
@@ -1877,16 +1858,54 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
     return Column(
       children: [
-        if (commentsEnabled)
+        if (commentsEnabled) ...[
+          if (_replyingToComment != null)
+            Container(
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF3C7),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFACC15)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.reply_rounded, size: 16, color: Color(0xFFD97706)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Đang trả lời ${_replyingToComment!.userName ?? "người dùng"}',
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF92400E),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  InkWell(
+                    onTap: () {
+                      setState(() {
+                        _replyingToComment = null;
+                      });
+                    },
+                    child: const Icon(Icons.close_rounded, size: 18, color: Color(0xFF92400E)),
+                  ),
+                ],
+              ),
+            ),
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _commentController,
                   focusNode: _commentFocusNode,
-                  decoration: const InputDecoration(
-                    hintText: 'Nhập bình luận...',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    hintText: _replyingToComment != null
+                        ? 'Nhập câu trả lời...'
+                        : 'Nhập bình luận...',
+                    border: const OutlineInputBorder(),
                     isDense: true,
                   ),
                   minLines: 1,
@@ -1910,6 +1929,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
               ),
             ],
           ),
+        ],
         if (!commentsEnabled)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -2002,10 +2022,10 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   }) {
     final userName = comment.userName?.trim().isNotEmpty == true
         ? comment.userName!
-        : 'NgÆ°á»i dÃ¹ng';
+        : 'Người dùng';
     final isChannelOwner = _lesson != null && comment.userId == _lesson!.creatorId;
     final isCurrentUser = SupabaseService.currentUserId == comment.userId;
-    final roleLabel = isChannelOwner ? 'Chủ kênh' : (isCurrentUser ? 'Bạn' : 'Người dùng');
+    final roleLabel = isChannelOwner ? 'Tác giả' : (isCurrentUser ? 'Bạn' : 'Người dùng');
     final chipColor = isChannelOwner ? _primaryBlue : const Color(0xFFE8E8EE);
     final chipTextColor = isChannelOwner ? Colors.white : Colors.black87;
     final semanticReply =
@@ -2013,81 +2033,87 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
     return Semantics(
       container: true,
-      label: '$roleLabel $userName bÃ¬nh luáº­n: ${comment.content}.$semanticReply',
-      child: Container(
-        margin: EdgeInsetsDirectional.fromSTEB(isReply ? 10 : 0, 2, 0, 6),
-        padding: const EdgeInsetsDirectional.fromSTEB(0, 4, 0, 2),
-        decoration: BoxDecoration(
-          border: isReply
-              ? const Border(
-                  left: BorderSide(
-                    color: Color(0xFFCFD3DF),
-                    width: 2,
+      button: true,
+      label: '$roleLabel $userName đã bình luận: ${comment.content}.$semanticReply Chạm hai lần để trả lời bình luận này.',
+      onTap: () => _startReplyToComment(comment),
+      child: InkWell(
+        onTap: () => _startReplyToComment(comment),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          margin: EdgeInsetsDirectional.fromSTEB(isReply ? 10 : 0, 2, 0, 6),
+          padding: const EdgeInsetsDirectional.fromSTEB(6, 4, 6, 4),
+          decoration: BoxDecoration(
+            border: isReply
+                ? const Border(
+                    left: BorderSide(
+                      color: Color(0xFFCFD3DF),
+                      width: 2,
+                    ),
+                  )
+                : null,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CircleAvatar(
+                radius: 16,
+                backgroundColor: isChannelOwner ? _primaryBlue : const Color(0xFFE4E7F3),
+                child: Text(
+                  userName.characters.first.toUpperCase(),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: isChannelOwner ? Colors.white : Colors.black87,
+                    fontWeight: FontWeight.w700,
                   ),
-                )
-              : null,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            CircleAvatar(
-              radius: 16,
-              backgroundColor: isChannelOwner ? _primaryBlue : const Color(0xFFE4E7F3),
-              child: Text(
-                userName.characters.first.toUpperCase(),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: isChannelOwner ? Colors.white : Colors.black87,
-                  fontWeight: FontWeight.w700,
                 ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      Text(
-                        userName,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: chipColor,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          roleLabel,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: chipTextColor,
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        Text(
+                          userName,
+                          style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                      ),
-                      Text(
-                        _formatRelativeTime(comment.createdAt),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: const Color(0xFF7A7F8E),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: chipColor,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            roleLabel,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: chipTextColor,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    comment.content,
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                ],
+                        Text(
+                          _formatRelativeTime(comment.createdAt),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: const Color(0xFF7A7F8E),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      comment.content,
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -2483,7 +2509,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
           .from('playlists')
           .select('id, name, is_default_favorite')
           .eq('owner_id', userId)
-          .order('is_default_favorite', ascending: false)
+          .eq('is_default_favorite', false)
           .order('created_at', ascending: false);
 
       final list = List<Map<String, dynamic>>.from(res as List);
@@ -2564,7 +2590,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
             child: Text(
               'Thêm vào danh sách phát',
               style: textTheme.titleLarge?.copyWith(
-                fontFamily: GoogleFonts.roboto().fontFamily,
+                fontFamily: GoogleFonts.inter().fontFamily,
                 fontWeight: FontWeight.bold,
                 fontSize: 20,
               ),
@@ -2591,7 +2617,7 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
           else if (_playlists.isEmpty)
             const Padding(
               padding: EdgeInsets.all(16),
-              child: Text('Chưa có danh sách phát nào.'),
+              child: Text('Chưa có danh sách phát tạo riêng nào.'),
             )
           else
             Flexible(
@@ -2602,16 +2628,15 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                   final playlist = _playlists[index];
                   final pId = playlist['id']?.toString() ?? '';
                   final pName = playlist['name']?.toString() ?? 'Danh sách phát';
-                  final isFav = playlist['is_default_favorite'] == true;
 
                   return Semantics(
                     button: true,
                     label: 'Danh sách phát $pName',
                     hint: 'Chạm đúp để thêm bài học vào danh sách phát này',
                     child: ListTile(
-                      leading: Icon(
-                        isFav ? Icons.favorite_rounded : Icons.playlist_add_rounded,
-                        color: isFav ? Colors.red : _primaryBlue,
+                      leading: const Icon(
+                        Icons.playlist_add_rounded,
+                        color: Color(0xFFD97706),
                       ),
                       title: Text(
                         pName,
@@ -2623,6 +2648,8 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                 },
               ),
             ),
+          // Đệm dưới 90px để tránh nút AI Voice che khuất nội dung
+          const SizedBox(height: 90),
         ],
       ),
     );
