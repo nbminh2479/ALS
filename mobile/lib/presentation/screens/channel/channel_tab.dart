@@ -33,7 +33,10 @@ class ChannelTab extends StatefulWidget {
   State<ChannelTab> createState() => _ChannelTabState();
 }
 
-class _ChannelTabState extends State<ChannelTab> {
+class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   static const Color _primaryBlue = Color(0xFF392ACA);
   static const Color _dangerRed = Color(0xFFDF1519);
 
@@ -57,10 +60,12 @@ class _ChannelTabState extends State<ChannelTab> {
       return;
     }
 
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
+    if (_channels.isEmpty) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
 
     try {
       // 1. Lấy danh sách following_id từ bảng follows
@@ -248,6 +253,7 @@ class _ChannelTabState extends State<ChannelTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final textTheme = Theme.of(context).textTheme;
 
     return RefreshIndicator(

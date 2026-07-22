@@ -16,7 +16,10 @@ class FavoriteTab extends StatefulWidget {
   State<FavoriteTab> createState() => _FavoriteTabState();
 }
 
-class _FavoriteTabState extends State<FavoriteTab> {
+class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   static const Color _primaryBlue = Color(0xFF392ACA);
 
   bool _isLoading = true;
@@ -39,10 +42,12 @@ class _FavoriteTabState extends State<FavoriteTab> {
       return;
     }
 
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
+    if (_playlists.isEmpty) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
 
     try {
       final response = await SupabaseService.client
@@ -238,6 +243,7 @@ class _FavoriteTabState extends State<FavoriteTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final textTheme = Theme.of(context).textTheme;
     final colorScheme = Theme.of(context).colorScheme;
 

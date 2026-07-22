@@ -40,7 +40,10 @@ class HomeTab extends StatefulWidget {
   State<HomeTab> createState() => _HomeTabState();
 }
 
-class _HomeTabState extends State<HomeTab> {
+class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   // Hallmark Design System Tokens
   static const Color _primaryInk = Color(0xFF392ACA);
   static const Color _amberAccent = Color(0xFFF59E0B);
@@ -101,7 +104,9 @@ class _HomeTabState extends State<HomeTab> {
   // ─── Data Loading ──────────────────────────────────────────────────────────
 
   Future<void> _loadHomeDataFast() async {
-    setState(() => _isLoading = true);
+    if (_baseLessons.isEmpty) {
+      setState(() => _isLoading = true);
+    }
 
     await Future.wait([
       _fetchTopics(),
@@ -612,6 +617,7 @@ class _HomeTabState extends State<HomeTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final textTheme = Theme.of(context).textTheme;
 
     return Container(

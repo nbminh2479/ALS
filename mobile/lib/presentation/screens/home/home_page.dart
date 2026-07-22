@@ -74,11 +74,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
         _tabController.animateTo(newIndex);
       });
 
-      if (newIndex == 0) {
-        AppNavigator.refreshHomeNotifier.value =
-            DateTime.now().millisecondsSinceEpoch;
-      }
-
       // Reset sau khi chuyển tab thành công
       AppNavigator.homeTabIndexNotifier.value = null;
     }
@@ -328,10 +323,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
       _currentTabIndex = currentIndex;
     });
 
-    if (currentIndex == 0) {
-      AppNavigator.refreshHomeNotifier.value =
-          DateTime.now().millisecondsSinceEpoch;
-    }
     _announceCurrentTab();
   }
 
@@ -499,9 +490,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
             _lastAnnouncedTabIndex = index;
             _tabController.animateTo(index);
           });
-          if (index == 0) {
-            AppNavigator.refreshHomeNotifier.value = DateTime.now().millisecondsSinceEpoch;
-          }
           _announceCurrentTab();
         },
         borderRadius: BorderRadius.circular(16),
