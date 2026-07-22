@@ -5,7 +5,6 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_navigator.dart';
-import '../../widgets/accessible_action_button.dart';
 import '../audio/audio_screen.dart';
 
 /// Item bài học trong Danh sách phát
@@ -45,7 +44,7 @@ class PlaylistDetailScreen extends StatefulWidget {
 }
 
 class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
-  static const Color _primaryBlue = Color(0xFF392ACA);
+  static const Color _primaryBlue = Color(0xFFFACC15);
   static const Color _dangerRed = Color(0xFFDF1519);
 
   bool _isLoading = true;
@@ -328,14 +327,9 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
         preferredSize: const Size.fromHeight(56),
         child: AppBar(
           backgroundColor: _primaryBlue,
-          leading: AccessibleActionButton(
-            icon: Icons.arrow_back,
-            semanticLabel: 'Quay lại danh sách phát',
-            buttonSize: 40,
-            fillColor: Colors.transparent,
-            onPressed: () {
-              AppNavigator.goBack(context);
-            },
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF111827)),
+            onPressed: () => AppNavigator.goBack(context),
           ),
           centerTitle: true,
           title: Semantics(
@@ -345,10 +339,10 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
               child: Text(
                 widget.playlistName,
                 style: textTheme.headlineMedium?.copyWith(
-                  fontFamily: GoogleFonts.roboto().fontFamily,
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
+                  fontFamily: GoogleFonts.inter().fontFamily,
+                  color: const Color(0xFF111827),
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
             ),
@@ -360,7 +354,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                 label: 'Xóa danh sách phát ${widget.playlistName}',
                 hint: 'Chạm đúp để xóa danh sách phát này',
                 child: IconButton(
-                  icon: const Icon(Icons.delete_forever_rounded, color: Colors.white),
+                  icon: const Icon(Icons.delete_forever_rounded, color: Color(0xFF111827)),
                   onPressed: _deletePlaylist,
                 ),
               ),
@@ -517,11 +511,11 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                             height: 44,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: _primaryBlue.withOpacity(0.1),
+                              color: const Color(0xFFFACC15).withOpacity(0.1),
                             ),
                             child: const Icon(
                               Icons.play_arrow_rounded,
-                              color: _primaryBlue,
+                              color: Color(0xFFD97706),
                               size: 28,
                             ),
                           ),

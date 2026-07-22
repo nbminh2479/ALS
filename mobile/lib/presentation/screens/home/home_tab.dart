@@ -45,8 +45,8 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
   bool get wantKeepAlive => true;
 
   // Hallmark Design System Tokens
-  static const Color _primaryInk = Color(0xFF392ACA);
-  static const Color _amberAccent = Color(0xFFF59E0B);
+  static const Color _primaryInk = Color(0xFFFACC15);
+  static const Color _amberAccent = Color(0xFFD97706);
   static const Color _surfaceBg = Color(0xFFF6F5FA);
   static const Color _cardBorder = Color(0xFFE5E3ED);
   static const Color _textDark = Color(0xFF111827);
@@ -796,7 +796,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                   child: const Center(
                     child: Icon(
                       Icons.mic_rounded,
-                      color: Colors.white,
+                      color: Color(0xFF111827),
                       size: 26,
                     ),
                   ),
@@ -826,7 +826,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
           gradient: const LinearGradient(
-            colors: [Color(0xFF392ACA), Color(0xFF231799)],
+            colors: [Color(0xFFFACC15), Color(0xFFEAB308)],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -856,7 +856,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.18),
+                            color: const Color(0xFF111827),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
@@ -865,7 +865,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                               fontSize: 11,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.8,
-                              color: _amberAccent,
+                              color: const Color(0xFFFACC15),
                             ),
                           ),
                         ),
@@ -877,8 +877,8 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.inter(
                             fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                            color: const Color(0xFF111827),
                             height: 1.25,
                           ),
                         ),
@@ -889,7 +889,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                             const Icon(
                               Icons.record_voice_over_rounded,
                               size: 14,
-                              color: Color(0xFFCBD5E1),
+                              color: Color(0xFF1F2937),
                             ),
                             const SizedBox(width: 5),
                             Expanded(
@@ -899,8 +899,8 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                                 overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.inter(
                                   fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  color: const Color(0xFFE2E8F0),
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF1F2937),
                                 ),
                               ),
                             ),
@@ -909,14 +909,14 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                               const Icon(
                                 Icons.access_time_rounded,
                                 size: 14,
-                                color: Color(0xFFCBD5E1),
+                                color: Color(0xFF374151),
                               ),
                               const SizedBox(width: 4),
                               Text(
                                 durationStr,
                                 style: GoogleFonts.inter(
                                   fontSize: 12,
-                                  color: const Color(0xFFE2E8F0),
+                                  color: const Color(0xFF374151),
                                 ),
                               ),
                             ],
@@ -932,12 +932,12 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                     height: 54,
                     decoration: const BoxDecoration(
                       shape: BoxShape.circle,
-                      color: _amberAccent,
+                      color: Color(0xFF111827),
                     ),
                     child: const Icon(
                       Icons.play_arrow_rounded,
                       size: 36,
-                      color: Colors.black,
+                      color: Color(0xFFFACC15),
                     ),
                   ),
                 ],
@@ -1028,13 +1028,13 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
               color: isSelected ? _primaryInk : Colors.white,
               borderRadius: BorderRadius.circular(24),
               border: Border.all(
-                color: isSelected ? _amberAccent : _cardBorder,
+                color: isSelected ? const Color(0xFFD97706) : _cardBorder,
                 width: isSelected ? 1.8 : 1.0,
               ),
               boxShadow: isSelected
                   ? [
                       BoxShadow(
-                        color: _primaryInk.withValues(alpha: 0.25),
+                        color: _primaryInk.withValues(alpha: 0.35),
                         blurRadius: 8,
                         offset: const Offset(0, 2),
                       ),
@@ -1046,7 +1046,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
               style: GoogleFonts.inter(
                 fontSize: 14,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                color: isSelected ? Colors.white : const Color(0xFF374151),
+                color: isSelected ? const Color(0xFF111827) : const Color(0xFF374151),
               ),
             ),
           ),
@@ -1150,7 +1150,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                                   style: GoogleFonts.inter(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
-                                    color: _primaryInk,
+                                    color: const Color(0xFFD97706),
                                   ),
                                 ),
                               ),
@@ -1201,7 +1201,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                       child: const Icon(
                         Icons.play_arrow_rounded,
                         size: 28,
-                        color: Colors.white,
+                        color: Color(0xFF111827),
                       ),
                     ),
                   ],

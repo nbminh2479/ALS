@@ -34,8 +34,7 @@ class AudioScreenWidget extends StatefulWidget {
 
 class _AudioScreenWidgetState extends State<AudioScreenWidget>
     with SingleTickerProviderStateMixin {
-  static const Color _primaryBlue = Color(0xFF392ACA);
-  static const Color _dangerRed = Color(0xFFDF1519);
+  static const Color _primaryBlue = Color(0xFFFACC15);
   static const String _fastApiUrlDefine = String.fromEnvironment(
     'FASTAPI_URL',
     defaultValue: '',
@@ -70,6 +69,9 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
 
+  double _playbackSpeed = 1.0;
+  bool _isDescriptionExpanded = false;
+
   bool _isLoading = true;
   bool _isSubmittingComment = false;
   bool _isLoadingComments = false;
@@ -91,6 +93,26 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   String? _errorMessage;
   int _activeLoadRequestId = 0;
   int _recommendRequestSeq = 0;
+
+  Future<void> _cyclePlaybackSpeed() async {
+    if (_playbackSpeed == 1.0) {
+      _playbackSpeed = 1.25;
+    } else if (_playbackSpeed == 1.25) {
+      _playbackSpeed = 1.5;
+    } else if (_playbackSpeed == 1.5) {
+      _playbackSpeed = 2.0;
+    } else {
+      _playbackSpeed = 1.0;
+    }
+    await _audioPlayer.setSpeed(_playbackSpeed);
+    HapticFeedback.mediumImpact();
+    if (!mounted) return;
+    setState(() {});
+    SemanticsService.announce(
+      'Đã đổi tốc độ phát sang ${_playbackSpeed}x',
+      TextDirection.ltr,
+    );
+  }
 
   @override
   void initState() {
@@ -124,17 +146,12 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     _voiceController.startListeningForVolumeButton();
 
     _positionSubscription = _audioPlayer.positionStream.listen((position) {
-      if (!mounted) return;
-      setState(() {
-        _position = position;
-      });
+      _position = position;
     });
 
     _durationSubscription = _audioPlayer.durationStream.listen((duration) {
-      if (!mounted) return;
-      setState(() {
-        _duration = duration ?? Duration.zero;
-      });
+      _duration = duration ?? Duration.zero;
+      if (mounted) setState(() {});
     });
 
     _playerStateSubscription = _audioPlayer.playerStateStream.listen((state) {
@@ -1197,55 +1214,80 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           appBar: AppBar(
             backgroundColor: _primaryBlue,
             leading: IconButton(
-              icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+              icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF111827)),
               onPressed: () => Navigator.of(context).pop(),
               tooltip: 'Quay lại',
             ),
             title: Text(
-              _lesson?.title ?? 'Audio',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleLarge?.copyWith(
-                color: Colors.white,
-                fontFamily: GoogleFonts.roboto().fontFamily,
-                fontWeight: FontWeight.w700,
+              'Đang phát audio',
+              style: GoogleFonts.inter(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: const Color(0xFF111827),
               ),
             ),
+            actions: [
+              Semantics(
+                button: true,
+                label: 'Tốc độ phát ${_playbackSpeed}x',
+                hint: 'Chạm hai lần để đổi tốc độ đọc audio',
+                child: TextButton.icon(
+                  onPressed: _cyclePlaybackSpeed,
+                  icon: const Icon(Icons.speed_rounded, color: Color(0xFF111827), size: 20),
+                  label: Text(
+                    '${_playbackSpeed}x',
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF111827),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
           body: SafeArea(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
-                : _errorMessage != null
-                ? _buildErrorView(_errorMessage!)
-                : _lesson == null
-                ? _buildErrorView('Không tìm thấy dữ liệu audio.')
-                : Column(
-                    children: [
-                      Expanded(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _buildPlayerCard(theme),
-                              const SizedBox(height: 12),
-                              _buildMetaAndActions(theme),
-                              const SizedBox(height: 18),
-                              _buildTabs(theme),
-                            ],
+            child: GestureDetector(
+              onHorizontalDragEnd: (details) {
+                if (details.primaryVelocity != null && details.primaryVelocity! > 250) {
+                  HapticFeedback.lightImpact();
+                  Navigator.of(context).pop();
+                }
+              },
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
+                  : _errorMessage != null
+                  ? _buildErrorView(_errorMessage!)
+                  : _lesson == null
+                  ? _buildErrorView('Không tìm thấy dữ liệu audio.')
+                  : Column(
+                      children: [
+                        Expanded(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _buildPlayerCard(theme),
+                                const SizedBox(height: 12),
+                                _buildMetaAndActions(theme),
+                                const SizedBox(height: 16),
+                                _buildTabs(theme),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      Semantics(
-                        container: true,
-                        liveRegion: true,
-                        label: _currentTabIndex == 0
-                            ? 'Đang ở tab Bình luận'
-                            : 'Đang ở tab Audio liên quan',
-                        child: const SizedBox.shrink(),
-                      ),
-                    ],
-                  ),
+                        Semantics(
+                          container: true,
+                          liveRegion: true,
+                          label: _currentTabIndex == 0
+                              ? 'Đang ở tab Bình luận'
+                              : 'Đang ở tab Audio gợi ý',
+                          child: const SizedBox.shrink(),
+                        ),
+                      ],
+                    ),
+            ),
           ),
         ),
         // ─── Voice Command Overlay (trên cùng Stack) ───────────────────
@@ -1264,6 +1306,118 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     );
   }
 
+  void _showSpeedSelectionModal() {
+    HapticFeedback.mediumImpact();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade300,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Tốc độ phát audio',
+                    style: GoogleFonts.inter(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF111827),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  // Mức tốc độ mặc định
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [0.75, 1.0, 1.25, 1.5, 1.75, 2.0].map((speed) {
+                      final isSelected = (_playbackSpeed - speed).abs() < 0.01;
+                      return ChoiceChip(
+                        label: Text('${speed}x'),
+                        selected: isSelected,
+                        selectedColor: const Color(0xFFFACC15),
+                        backgroundColor: const Color(0xFFF3F4F6),
+                        labelStyle: GoogleFonts.inter(
+                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                          color: const Color(0xFF111827),
+                        ),
+                        onSelected: (_) async {
+                          _playbackSpeed = speed;
+                          await _audioPlayer.setSpeed(_playbackSpeed);
+                          HapticFeedback.mediumImpact();
+                          setModalState(() {});
+                          if (mounted) setState(() {});
+                          SemanticsService.announce(
+                            'Đã đổi tốc độ phát sang ${speed}x',
+                            TextDirection.ltr,
+                          );
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 18),
+                  // Slider tùy chỉnh mịn
+                  Text(
+                    'Tùy chỉnh linh hoạt: ${_playbackSpeed.toStringAsFixed(2)}x',
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF374151),
+                    ),
+                  ),
+                  SliderTheme(
+                    data: SliderThemeData(
+                      activeTrackColor: const Color(0xFFFACC15),
+                      inactiveTrackColor: const Color(0xFFE5E7EB),
+                      thumbColor: const Color(0xFF111827),
+                    ),
+                    child: Slider(
+                      value: _playbackSpeed.clamp(0.5, 3.0),
+                      min: 0.5,
+                      max: 3.0,
+                      divisions: 50,
+                      label: '${_playbackSpeed.toStringAsFixed(2)}x',
+                      onChanged: (val) async {
+                        _playbackSpeed = (val * 20).round() / 20;
+                        await _audioPlayer.setSpeed(_playbackSpeed);
+                        setModalState(() {});
+                        if (mounted) setState(() {});
+                      },
+                      onChangeEnd: (val) {
+                        SemanticsService.announce(
+                          'Tốc độ phát ${_playbackSpeed.toStringAsFixed(2)}x',
+                          TextDirection.ltr,
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _buildErrorView(String message) {
     return Center(
       child: Padding(
@@ -1278,164 +1432,282 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   }
 
   Widget _buildPlayerCard(ThemeData theme) {
-    final durationSeconds = _duration.inSeconds;
-    final positionSeconds = _position.inSeconds.clamp(
-      0,
-      durationSeconds > 0 ? durationSeconds : 0,
-    );
+    final descText = _lesson?.description?.trim() ?? '';
+    final hasLongDesc = descText.length > 80;
 
     return Semantics(
       container: true,
-      label: 'Trình phát audio',
+      label: 'Trình phát audio bài học ${_lesson?.title ?? ""}',
       child: Card(
         color: Colors.white,
         elevation: 2,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Tiêu đề bài học cỡ lớn
               Text(
                 _lesson?.title ?? '',
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontFamily: GoogleFonts.roboto().fontFamily,
-                  fontWeight: FontWeight.w700,
+                style: GoogleFonts.inter(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF111827),
+                  height: 1.3,
                 ),
               ),
-              const SizedBox(height: 6),
-              InkWell(
-                onTap: _openCreatorChannel,
-                borderRadius: BorderRadius.circular(10),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 18,
-                        backgroundColor: const Color(0xFFE4E7F3),
-                        backgroundImage: _lesson?.creatorAvatarUrl?.isNotEmpty == true
-                            ? NetworkImage(_lesson!.creatorAvatarUrl!)
-                            : null,
-                        child: _lesson?.creatorAvatarUrl?.isNotEmpty == true
-                            ? null
-                            : Text(
-                                (_lesson?.creatorName?.trim().isNotEmpty == true
-                                        ? _lesson!.creatorName!
-                                        : 'K')
-                                    .characters
-                                    .first
-                                    .toUpperCase(),
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
+
+              // Mô tả audio hiển thị NGAY DƯỚI tiêu đề (có xử lý thu gọn/đọc thêm)
+              if (descText.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      descText,
+                      maxLines: _isDescriptionExpanded ? 10 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(
+                        fontSize: 13,
+                        color: const Color(0xFF4B5563),
+                        height: 1.35,
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                    ),
+                    if (hasLongDesc)
+                      InkWell(
+                        onTap: () {
+                          setState(() {
+                            _isDescriptionExpanded = !_isDescriptionExpanded;
+                          });
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            _isDescriptionExpanded ? 'Thu gọn mô tả' : 'Đọc thêm mô tả',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFFD97706),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
+
+              // Hàng thông tin kênh phát & Nút theo dõi rút gọn
+              Row(
+                children: [
+                  InkWell(
+                    onTap: _openCreatorChannel,
+                    borderRadius: BorderRadius.circular(20),
+                    child: CircleAvatar(
+                      radius: 20,
+                      backgroundColor: const Color(0xFFFACC15).withValues(alpha: 0.2),
+                      backgroundImage: _lesson?.creatorAvatarUrl?.isNotEmpty == true
+                          ? NetworkImage(_lesson!.creatorAvatarUrl!)
+                          : null,
+                      child: _lesson?.creatorAvatarUrl?.isNotEmpty == true
+                          ? null
+                          : Text(
+                              (_lesson?.creatorName?.trim().isNotEmpty == true
+                                      ? _lesson!.creatorName!
+                                      : 'K')
+                                  .characters
+                                  .first
+                                  .toUpperCase(),
+                              style: GoogleFonts.inter(
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFF111827),
+                              ),
+                            ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: InkWell(
+                      onTap: _openCreatorChannel,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _lesson?.creatorName ?? 'Kênh chưa rõ',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.inter(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF111827),
+                            ),
+                          ),
+                          Text(
+                            '$_followerCount người theo dõi',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (SupabaseService.currentUserId != null &&
+                      SupabaseService.currentUserId != _lesson?.creatorId)
+                    Semantics(
+                      button: true,
+                      label: _isFollowingCreator ? 'Bỏ theo dõi kênh' : 'Theo dõi kênh',
+                      child: TextButton.icon(
+                        onPressed: _isFollowLoading ? null : _toggleFollowCreator,
+                        icon: _isFollowLoading
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Icon(
+                                _isFollowingCreator
+                                    ? Icons.check_circle_rounded
+                                    : Icons.person_add_alt_1_rounded,
+                                size: 18,
+                                color: _isFollowingCreator
+                                    ? Colors.grey.shade700
+                                    : const Color(0xFF111827),
+                              ),
+                        label: Text(
+                          _isFollowingCreator ? 'Đang follow' : 'Theo dõi',
+                          style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: _isFollowingCreator
+                                ? Colors.grey.shade700
+                                : const Color(0xFF111827),
+                          ),
+                        ),
+                        style: TextButton.styleFrom(
+                          backgroundColor: _isFollowingCreator
+                              ? const Color(0xFFF3F4F6)
+                              : const Color(0xFFFACC15),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
+              // Thanh Slider tua audio chuẩn Trợ năng (dùng StreamBuilder để tránh giật lag)
+              StreamBuilder<Duration>(
+                stream: _audioPlayer.positionStream,
+                initialData: _position,
+                builder: (context, snapshot) {
+                  final currentPos = snapshot.data ?? Duration.zero;
+                  final durationSeconds = _duration.inSeconds;
+                  final positionSeconds = currentPos.inSeconds.clamp(
+                    0,
+                    durationSeconds > 0 ? durationSeconds : 0,
+                  );
+
+                  return Column(
+                    children: [
+                      Semantics(
+                        slider: true,
+                        value: '${_formatDuration(currentPos)} trên ${_formatDuration(_duration)}',
+                        hint: 'Vuốt lên hoặc xuống để tua bài học',
+                        child: SliderTheme(
+                          data: SliderThemeData(
+                            trackHeight: 6,
+                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
+                            activeTrackColor: const Color(0xFFFACC15),
+                            inactiveTrackColor: const Color(0xFFE5E7EB),
+                            thumbColor: const Color(0xFF111827),
+                          ),
+                          child: Slider(
+                            value: positionSeconds.toDouble(),
+                            min: 0,
+                            max: durationSeconds > 0 ? durationSeconds.toDouble() : 1,
+                            onChanged: durationSeconds > 0
+                                ? (value) async {
+                                    await _audioPlayer.seek(Duration(seconds: value.toInt()));
+                                  }
+                                : null,
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              _lesson?.creatorName ?? 'Kênh chưa rõ',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
+                              _formatDuration(currentPos),
+                              style: GoogleFonts.inter(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF374151),
                               ),
                             ),
                             Text(
-                              '$_followerCount người theo dõi',
-                              style: theme.textTheme.bodySmall,
+                              _formatDuration(_duration),
+                              style: GoogleFonts.inter(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF374151),
+                              ),
                             ),
                           ],
                         ),
                       ),
-                      const Icon(Icons.arrow_forward_ios_rounded, size: 14),
                     ],
-                  ),
-                ),
+                  );
+                },
               ),
-              if (SupabaseService.currentUserId != null &&
-                  SupabaseService.currentUserId != _lesson?.creatorId)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Semantics(
-                    button: true,
-                    label: _isFollowingCreator
-                        ? 'Bỏ theo dõi kênh'
-                        : 'Theo dõi kênh',
-                    child: ElevatedButton.icon(
-                      onPressed: _isFollowLoading ? null : _toggleFollowCreator,
-                      icon: _isFollowLoading
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(
-                              _isFollowingCreator
-                                  ? Icons.check_circle_rounded
-                                  : Icons.person_add_alt_1_rounded,
-                            ),
-                      label: Text(_isFollowingCreator ? 'Đang theo dõi' : 'Theo dõi'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _isFollowingCreator
-                            ? const Color(0xFF2A2A2A)
-                            : _primaryBlue,
-                        foregroundColor: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 10),
-              Slider(
-                value: positionSeconds.toDouble(),
-                min: 0,
-                max: durationSeconds > 0 ? durationSeconds.toDouble() : 1,
-                onChanged: durationSeconds > 0
-                    ? (value) async {
-                        await _audioPlayer.seek(Duration(seconds: value.toInt()));
-                      }
-                    : null,
-              ),
+              const SizedBox(height: 14),
+
+              // Hàng nút điều khiển nghe nhạc cỡ lớn rộng rãi, khoảng cách thoáng
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(_formatDuration(_position), style: theme.textTheme.bodySmall),
-                  Text(_formatDuration(_duration), style: theme.textTheme.bodySmall),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   _buildControlButton(
                     icon: Icons.skip_previous_rounded,
                     semanticLabel: 'Audio trước đó',
+                    buttonSize: 44,
+                    iconSize: 24,
                     onPressed: _goToPreviousAudio,
                   ),
                   _buildControlButton(
                     icon: Icons.replay_10_rounded,
                     semanticLabel: 'Tua lùi 10 giây',
+                    buttonSize: 44,
+                    iconSize: 24,
                     onPressed: () => _seekBySeconds(-10),
                   ),
                   _buildControlButton(
-                    icon: _isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
-                    semanticLabel: _isPlaying ? 'Tạm dừng' : 'Phát',
-                    buttonSize: 72,
-                    iconSize: 42,
-                    fillColor: _dangerRed,
+                    icon: _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    semanticLabel: _isPlaying ? 'Tạm dừng phát audio' : 'Bắt đầu phát audio',
+                    buttonSize: 64,
+                    iconSize: 38,
+                    fillColor: const Color(0xFFFACC15),
                     onPressed: _togglePlayPause,
                   ),
                   _buildControlButton(
                     icon: Icons.forward_10_rounded,
                     semanticLabel: 'Tua tới 10 giây',
+                    buttonSize: 44,
+                    iconSize: 24,
                     onPressed: () => _seekBySeconds(10),
                   ),
                   _buildControlButton(
                     icon: Icons.skip_next_rounded,
                     semanticLabel: 'Audio tiếp theo',
+                    buttonSize: 44,
+                    iconSize: 24,
                     onPressed: _goToNextAudio,
                   ),
                 ],
@@ -1446,13 +1718,14 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       ),
     );
   }
+
   Widget _buildControlButton({
     required IconData icon,
     required String semanticLabel,
     required Future<void> Function() onPressed,
-    double buttonSize = 52,
-    double iconSize = 28,
-    Color fillColor = _primaryBlue,
+    double buttonSize = 44,
+    double iconSize = 24,
+    Color fillColor = const Color(0xFFFACC15),
   }) {
     return Semantics(
       button: true,
@@ -1462,75 +1735,103 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         height: buttonSize,
         child: Material(
           color: fillColor,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(buttonSize / 2),
+          elevation: 2,
           child: InkWell(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(buttonSize / 2),
             onTap: () {
+              HapticFeedback.lightImpact();
               onPressed();
             },
-            child: Icon(icon, color: Colors.white, size: iconSize),
+            child: Icon(
+              icon,
+              color: const Color(0xFF111827),
+              size: iconSize,
+            ),
           ),
         ),
       ),
     );
   }
 
+  /// Thanh công cụ thao tác nhanh (Action Toolbar) — Khử triệt để lỗi RenderFlex Overflow
   Widget _buildMetaAndActions(ThemeData theme) {
-    final lesson = _lesson!;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Mô tả audio',
-          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          lesson.description?.trim().isNotEmpty == true
-              ? lesson.description!
-              : 'Chưa có mô tả cho audio này.',
-          style: theme.textTheme.bodyMedium,
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE5E3ED)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            // Nút Thêm vào danh sách phát
+            // Nút Yêu thích
             Semantics(
               button: true,
-              label: 'Thêm bài audio này vào danh sách phát',
-              hint: 'Chạm đúp để chọn danh sách phát lưu bài học',
-              child: ElevatedButton.icon(
-                onPressed: _showAddToPlaylistModal,
-                icon: const Icon(Icons.playlist_add_rounded),
-                label: const Text('Thêm vào danh sách phát'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _primaryBlue,
-                  foregroundColor: Colors.white,
+              label: _isFavorite ? 'Đã thêm vào bài học yêu thích' : 'Yêu thích bài học này',
+              child: TextButton.icon(
+                onPressed: _favoritePlaylistId == null ? null : _toggleFavorite,
+                icon: Icon(
+                  _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                  color: _isFavorite ? Colors.red : const Color(0xFF111827),
+                  size: 20,
+                ),
+                label: Text(
+                  _isFavorite ? 'Đã thích' : 'Yêu thích',
+                  style: GoogleFonts.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF111827),
+                  ),
                 ),
               ),
             ),
-            // Nút Yêu thích (lưu vào danh sách phát Yêu thích mặc định)
+            const SizedBox(width: 8),
+
+            // Nút Lưu Playlist
             Semantics(
               button: true,
-              label: _isFavorite
-                  ? 'Đã thêm vào danh sách phát yêu thích, chạm đúp để bỏ'
-                  : 'Thêm vào danh sách phát yêu thích',
-              child: ElevatedButton.icon(
-                onPressed: _favoritePlaylistId == null ? null : _toggleFavorite,
-                icon: Icon(_isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded),
-                label: Text(_isFavorite ? 'Đã yêu thích' : 'Yêu thích'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _isFavorite ? _dangerRed : _primaryBlue,
-                  foregroundColor: Colors.white,
+              label: 'Thêm vào danh sách phát khác',
+              child: TextButton.icon(
+                onPressed: _showAddToPlaylistModal,
+                icon: const Icon(Icons.playlist_add_rounded, color: Color(0xFF111827), size: 20),
+                label: Text(
+                  'Lưu danh sách',
+                  style: GoogleFonts.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF111827),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+
+            // Nút Tốc độ phát
+            Semantics(
+              button: true,
+              label: 'Tốc độ phát ${_playbackSpeed}x',
+              child: TextButton.icon(
+                onPressed: _showSpeedSelectionModal,
+                icon: const Icon(Icons.speed_rounded, color: Color(0xFF111827), size: 18),
+                label: Text(
+                  '${_playbackSpeed}x',
+                  style: GoogleFonts.inter(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF111827),
+                  ),
                 ),
               ),
             ),
           ],
         ),
-      ],
+      ),
     );
   }
 
@@ -1542,12 +1843,16 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         children: [
           TabBar(
             controller: _tabController,
-            labelColor: _primaryBlue,
-            indicatorColor: _primaryBlue,
+            labelColor: const Color(0xFFD97706),
+            unselectedLabelColor: const Color(0xFF4B5563),
+            indicatorColor: const Color(0xFFD97706),
+            indicatorWeight: 3,
+            labelStyle: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700),
+            unselectedLabelStyle: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w500),
             tabs: const [
               Tab(text: 'Bình luận'),
-              Tab(text: 'Audio liên quan'),
-              Tab(text: 'Lịch sử làm bài'),
+              Tab(text: 'Audio gợi ý'),
+              Tab(text: 'Trắc nghiệm'),
             ],
           ),
           const SizedBox(height: 12),

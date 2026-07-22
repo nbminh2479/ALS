@@ -37,7 +37,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
   @override
   bool get wantKeepAlive => true;
 
-  static const Color _primaryBlue = Color(0xFF392ACA);
+  static const Color _primaryBlue = Color(0xFFFACC15);
   static const Color _dangerRed = Color(0xFFDF1519);
 
   bool _isLoading = true;
@@ -464,7 +464,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
                                       text: '  •  ${channel.lessonCount} bài audio',
                                       style: textTheme.bodySmall?.copyWith(
                                         fontFamily: GoogleFonts.inter().fontFamily,
-                                        color: _primaryBlue,
+                                        color: const Color(0xFFD97706),
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
@@ -498,7 +498,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
                           child: IconButton(
                             icon: const Icon(
                               Icons.notifications_active,
-                              color: _primaryBlue,
+                              color: Color(0xFFD97706),
                             ),
                             onPressed: () => _unfollowChannel(channel),
                           ),

@@ -21,7 +21,7 @@ class CreatorChannelDetailScreen extends StatefulWidget {
 }
 
 class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen> {
-  static const Color _primaryBlue = Color(0xFF392ACA);
+  static const Color _primaryBlue = Color(0xFFFACC15);
 
   bool _isLoading = true;
   String? _error;
@@ -165,10 +165,10 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
       appBar: AppBar(
         backgroundColor: _primaryBlue,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF111827)),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: const Text('Kênh', style: TextStyle(color: Colors.white)),
+        title: const Text('Kênh', style: TextStyle(color: Color(0xFF111827), fontWeight: FontWeight.w800)),
       ),
       body: SafeArea(
         child: _isLoading
@@ -272,7 +272,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                                         ? const Chip(label: Text('Đang nghe'))
                                         : const Icon(
                                             Icons.play_circle_fill_rounded,
-                                            color: _primaryBlue,
+                                            color: Color(0xFFD97706),
                                           ),
                                     onTap: () {
                                       if (isCurrent) return;
@@ -302,7 +302,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                                   child: ListTile(
                                     leading: const Icon(
                                       Icons.queue_music_rounded,
-                                      color: _primaryBlue,
+                                      color: Color(0xFFD97706),
                                     ),
                                     title: Text(playlist.name),
                                     subtitle: Text(

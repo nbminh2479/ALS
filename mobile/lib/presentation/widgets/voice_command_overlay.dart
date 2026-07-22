@@ -223,7 +223,7 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
                                 child: CustomPaint(
                                   painter: VoiceWavePainter(
                                     phase: _waveController.value * 2 * math.pi,
-                                    color: const Color(0xFF392ACA),
+                                    color: const Color(0xFFFACC15),
                                   ),
                                 ),
                               );
@@ -313,10 +313,10 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
             height: 76,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: const Color(0xFF392ACA),
+              color: const Color(0xFFFACC15),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF392ACA).withValues(alpha: 0.3 * (1.0 - pulse)),
+                  color: const Color(0xFFFACC15).withValues(alpha: 0.3 * (1.0 - pulse)),
                   blurRadius: 12,
                   spreadRadius: 2.0 + (pulse * 4.0),
                 ),
@@ -325,7 +325,7 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
             child: const Icon(
               Icons.mic_rounded,
               size: 34,
-              color: Colors.white,
+              color: Color(0xFF111827),
             ),
           ),
         );
@@ -336,7 +336,7 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
   Widget _buildProgressBar() {
     return const RepaintBoundary(
       child: LinearProgressIndicator(
-        color: Color(0xFF392ACA),
+        color: Color(0xFFFACC15),
         backgroundColor: Color(0xFFECEFF1),
       ),
     );

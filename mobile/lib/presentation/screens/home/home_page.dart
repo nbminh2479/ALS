@@ -365,7 +365,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   decoration: const BoxDecoration(
-                    color: Color(0xFF392ACA),
+                    color: Color(0xFFFACC15),
                   ),
                   child: SafeArea(
                     bottom: false,
@@ -376,8 +376,8 @@ class _HomePageWidgetState extends State<HomePageWidget>
                           _tabLabels[_currentTabIndex],
                           style: GoogleFonts.inter(
                             fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                            color: const Color(0xFF111827),
                           ),
                         ),
                         Row(
@@ -387,7 +387,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
                               label: 'Thông tin tài khoản cá nhân',
                               hint: 'Chạm đúp để mở hồ sơ tài khoản',
                               child: IconButton(
-                                icon: const Icon(Icons.person_rounded, color: Colors.white),
+                                icon: const Icon(Icons.person_rounded, color: Color(0xFF111827)),
                                 onPressed: () {
                                   HapticFeedback.lightImpact();
                                   AppNavigator.goToNextPageNamed(
@@ -498,7 +498,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
           child: Center(
             child: Icon(
               icon,
-              color: isSelected ? const Color(0xFF392ACA) : Colors.grey.shade600,
+              color: isSelected ? const Color(0xFFD97706) : Colors.grey.shade600,
               size: 30,
             ),
           ),

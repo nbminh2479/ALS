@@ -20,7 +20,7 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
   @override
   bool get wantKeepAlive => true;
 
-  static const Color _primaryBlue = Color(0xFF392ACA);
+  static const Color _primaryBlue = Color(0xFFFACC15);
 
   bool _isLoading = true;
   String? _error;
@@ -342,7 +342,7 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
                       style: textTheme.titleMedium?.copyWith(
                         fontFamily: GoogleFonts.roboto().fontFamily,
                         fontWeight: FontWeight.bold,
-                        color: _primaryBlue,
+                        color: const Color(0xFFD97706),
                       ),
                     ),
                   ),
@@ -418,7 +418,7 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
                               : Icons.playlist_play_rounded,
                           color: playlist.isDefaultFavorite
                               ? Colors.red
-                              : _primaryBlue,
+                              : const Color(0xFFD97706),
                         ),
                       ),
                       title: Row(
@@ -463,7 +463,7 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
                       trailing: const ExcludeSemantics(
                         child: Icon(
                           Icons.arrow_forward_ios_rounded,
-                          color: _primaryBlue,
+                          color: Color(0xFFD97706),
                           size: 20,
                         ),
                       ),

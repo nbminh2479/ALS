@@ -15,7 +15,7 @@ class _HistoryTabState extends State<HistoryTab> with AutomaticKeepAliveClientMi
   @override
   bool get wantKeepAlive => true;
 
-  static const Color _primaryBlue = Color(0xFF392ACA);
+  static const Color _primaryBlue = Color(0xFFFACC15);
   static const int _historyPageSize = 80;
 
   List<_HistoryItem> _items = <_HistoryItem>[];
@@ -204,20 +204,20 @@ class _HistoryTabState extends State<HistoryTab> with AutomaticKeepAliveClientMi
                                                   const SizedBox(height: 6),
                                                   Row(
                                                     children: [
-                                                      const Icon(
-                                                        Icons.record_voice_over_rounded,
-                                                        size: 13,
-                                                        color: Color(0xFF00897B),
-                                                      ),
-                                                      const SizedBox(width: 4),
-                                                      Text(
-                                                        item.channelName,
-                                                        style: GoogleFonts.inter(
-                                                          fontSize: 12,
-                                                          fontWeight: FontWeight.w600,
-                                                          color: const Color(0xFF00897B),
-                                                        ),
-                                                      ),
+                                                       const Icon(
+                                                         Icons.record_voice_over_rounded,
+                                                         size: 13,
+                                                         color: Color(0xFFD97706),
+                                                       ),
+                                                       const SizedBox(width: 4),
+                                                       Text(
+                                                         item.channelName,
+                                                         style: GoogleFonts.inter(
+                                                           fontSize: 12,
+                                                           fontWeight: FontWeight.w600,
+                                                           color: const Color(0xFFD97706),
+                                                         ),
+                                                       ),
                                                     ],
                                                   ),
                                                   if (item.description.isNotEmpty) ...[

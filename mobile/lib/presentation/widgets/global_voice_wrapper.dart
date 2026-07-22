@@ -193,12 +193,12 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
                           shape: BoxShape.circle,
                           color: isListening
                               ? const Color(0xFFFF4B4B)
-                              : const Color(0xFF392ACA),
+                              : const Color(0xFFFACC15),
                           boxShadow: [
                             BoxShadow(
                               color: (isListening
                                       ? const Color(0xFFFF4B4B)
-                                      : const Color(0xFF392ACA))
+                                      : const Color(0xFFFACC15))
                                   .withValues(alpha: 0.45),
                               blurRadius: 16,
                               spreadRadius: 3,
@@ -219,7 +219,7 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
                                 isListening
                                     ? Icons.mic_off_rounded
                                     : Icons.mic_rounded,
-                                color: Colors.white,
+                                color: isListening ? Colors.white : const Color(0xFF111827),
                                 size: 40,
                               ),
                             ),
