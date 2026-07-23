@@ -42,13 +42,23 @@ export default function CommentsPage() {
   async function handleReply(lessonId: string, parentId: string) {
     if (!replyContent.trim()) return;
     const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    const { data: userProfile } = await supabase.from("profiles").select("is_comment_disabled, comment_banned_until").eq("id", user.id).single();
+    const isCommentBanned = userProfile?.is_comment_disabled || (userProfile?.comment_banned_until && new Date(userProfile.comment_banned_until) > new Date());
+    if (isCommentBanned) {
+      showToast("error", "Tài khoản của bạn đã bị khóa chức năng bình luận do vi phạm Quy tắc ứng xử.");
+      return;
+    }
+
     const { error } = await supabase.from("comments").insert({
-      lesson_id: lessonId, user_id: user!.id,
+      lesson_id: lessonId, user_id: user.id,
       parent_comment_id: parentId, content: replyContent,
     });
     if (error) showToast("error", error.message);
     else { showToast("success", "Đã trả lời"); setReplyTo(null); setReplyContent(""); fetchComments(); }
   }
+
 
   return (
     <div>

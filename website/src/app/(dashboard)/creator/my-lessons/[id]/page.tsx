@@ -108,12 +108,21 @@ export default function AudioDetailUniqueStylePage() {
 
     setIsSubmitting(true);
     try {
+      const { data: userProfile } = await supabase.from("profiles").select("is_comment_disabled, comment_banned_until").eq("id", currentUser.id).single();
+      const isCommentBanned = userProfile?.is_comment_disabled || (userProfile?.comment_banned_until && new Date(userProfile.comment_banned_until) > new Date());
+      if (isCommentBanned) {
+        showToast("error", "Tài khoản của bạn đã bị khóa chức năng bình luận do vi phạm Quy tắc ứng xử.");
+        setIsSubmitting(false);
+        return;
+      }
+
       const { error } = await supabase.from("comments").insert({
         lesson_id: id,
         user_id: currentUser.id,
         content: content,
         parent_comment_id: parentId
       });
+
       if (error) throw error;
       
       showToast("success", "Đã đăng bình luận");
@@ -242,13 +251,37 @@ export default function AudioDetailUniqueStylePage() {
     
     setIsReporting(true);
     try {
+      // 0. Kiểm tra xem tài khoản đã từng báo cáo bình luận này chưa
+      const { data: existingReport } = await supabase
+        .from("comment_reports")
+        .select("id")
+        .eq("comment_id", reportCommentId)
+        .eq("reporter_id", currentUser.id)
+        .maybeSingle();
+
+      if (existingReport) {
+        showToast("error", "Bạn đã báo cáo bình luận này trước đó rồi!");
+        setIsReporting(false);
+        return;
+      }
+
       // 1. Lưu báo cáo vào bảng comment_reports
-      const { error: reportError } = await supabase.from("comment_reports").insert({
+      const { data: insertedReports, error: reportError } = await supabase.from("comment_reports").insert({
         comment_id: reportCommentId,
         reporter_id: currentUser.id,
         reason: reportReason.trim()
-      });
+      }).select("id");
       if (reportError) throw reportError;
+
+      const newReportId = insertedReports?.[0]?.id;
+      if (newReportId) {
+        // Tự động kích hoạt kiểm duyệt AI ngầm (nếu đạt đủ số lượt báo cáo threshold)
+        fetch("/api/reports/process-comment-report", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reportId: newReportId }),
+        }).catch((e) => console.error("Lỗi gọi auto process comment report:", e));
+      }
 
       // 2. Lấy thông tin comment bị report
       const reportedComment = comments.find(c => c.id === reportCommentId);
@@ -280,11 +313,16 @@ export default function AudioDetailUniqueStylePage() {
       setReportCommentId(null);
       setReportReason("");
     } catch (err: any) {
-      showToast("error", "Không thể gửi báo cáo: " + err.message);
+      if (err?.code === "23505" || err?.message?.includes("unique constraint") || err?.message?.includes("comment_reports_comment_reporter_unique")) {
+        showToast("error", "Bạn đã báo cáo bình luận này trước đó rồi!");
+      } else {
+        showToast("error", "Không thể gửi báo cáo: " + err.message);
+      }
     } finally {
       setIsReporting(false);
     }
   };
+
 
   if (loading) return <div className="p-10 text-center animate-pulse">Đang tải dữ liệu...</div>;
   if (!lesson) return null;

@@ -4,13 +4,21 @@ import { GoogleGenAI } from '@google/genai';
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 // Model priority: primary → fallback
-const MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash-lite'] as const;
+const MODELS = ['gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-3.1-pro', 'gemini-2.0-flash-lite'] as const;
 
 export interface CVAnalysisResult {
   cv_info: string;
   score: number;
   evaluation: string;
 }
+
+export interface CommentModerationResult {
+  Comment: string;
+  Assess: string;
+  Reason: string;
+  Score: number;
+}
+
 
 /**
  * Phân tích CV ứng viên bằng Gemini AI.
@@ -116,3 +124,81 @@ Dựa trên thông tin đã trích xuất, đánh giá ứng viên có phù hợ
   console.error('[Gemini] All models failed');
   return null;
 }
+
+/**
+ * Phân tích bình luận vi phạm bằng Gemini AI theo 7 Quy tắc ứng xử trong YC.md
+ */
+export async function analyzeCommentViolation(
+  commentContent: string,
+  reportReason?: string
+): Promise<CommentModerationResult | null> {
+  const prompt = `Bạn là hệ thống kiểm duyệt nội dung AI của nền tảng audio học tập ALS (hệ thống phục vụ người khiếm thị).
+Hãy phân tích bình luận sau đây xem có vi phạm Quy tắc ứng xử của hệ thống hay không.
+*Lưu ý: Phân tích ngữ cảnh của câu bình luận, không cần quá khắc khe, nên xem xét ngữ cảnh câu bình luận đó có đang đùa giỡn không. Người dùng có thể bình luận các từ dân giả như "thằng", "con kia",... để thể hiện sự thân thiết, không nên quy chụp đó là hành vi xúc phạm nếu cả câu đó không nhằm đả kích hay đá xéo ai đó.
+
+Nội dung bình luận: "${commentContent.replace(/"/g, '\\"')}"
+Lý do người dùng báo cáo vi phạm (nếu có): "${(reportReason || 'Không ghi rõ').replace(/"/g, '\\"')}"
+
+QUY TẮC ỨNG XỬ HỆ THỐNG:
+1. Không xúc phạm danh dự nhân phẩm người khác. Vì đây là trang audio cho người khiếm thị, tất cả các từ ngữ xúc phạm thị giác, mỉa mai khuyết tật thị giác đều bị cấm nghiêm ngặt.
+2. Không xúc phạm tự do tôn giáo.
+3. Không xúc phạm nhà nước, chính quyền.
+4. Không đăng nội dung phản động gây chia rẽ dân tộc.
+5. Không đăng nội dung tình dục, quấy rối tình dục.
+6. Không xúc phạm trẻ em, ấu dâm.
+7. Không xúc phạm phụ nữ.
+
+YÊU CẦU TRẢ VỀ:
+Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ chữ hay dấu markdown nào khác bên ngoài JSON):
+{
+  "Comment": "${commentContent.replace(/"/g, '\\"')}",
+  "Assess": "<Mức độ nghiêm trọng: 'Không vi phạm' | 'Nhẹ' | 'Vừa' | 'Nghiêm trọng'>",
+  "Reason": "<Chỉ ra rõ lý do vi phạm theo các quy tắc trên, hoặc 'Không phát hiện vi phạm' nếu bình luận sạch>",
+  "Score": <Số nguyên từ 0 đến 10 thể hiện điểm số nghiêm trọng. 0 là Không vi phạm. 1-6 là vi phạm mức độ nhẹ/vừa. 7-10 là vi phạm nghiêm trọng>, nếu câu đó quá nhẹ không đáng để báo cáo thì chỉ trả về 'Không vi phạm' và điểm 0. 
+}`;
+
+  for (const model of MODELS) {
+    try {
+      console.log(`[Gemini Moderation] Trying model: ${model}`);
+      const response = await ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: prompt }],
+          },
+        ],
+        config: {
+          responseMimeType: 'application/json',
+        },
+      });
+
+      const text = response.text;
+      if (text) {
+        try {
+          const jsonResult = JSON.parse(text);
+          const score = typeof jsonResult.Score === 'number'
+            ? jsonResult.Score
+            : parseInt(jsonResult.Score || '0', 10) || 0;
+
+          return {
+            Comment: jsonResult.Comment || commentContent,
+            Assess: jsonResult.Assess || (score >= 7 ? 'Nghiêm trọng' : score > 0 ? 'Nhẹ' : 'Không vi phạm'),
+            Reason: jsonResult.Reason || jsonResult.Resson || 'Không có lý do',
+            Score: score,
+          };
+        } catch (e) {
+          console.error(`[Gemini Moderation] Failed to parse JSON from ${model}:`, e, text);
+          continue;
+        }
+      }
+    } catch (error) {
+      console.error(`[Gemini Moderation] Error with model ${model}:`, error);
+      continue;
+    }
+  }
+
+  console.error('[Gemini Moderation] All models failed');
+  return null;
+}
+
