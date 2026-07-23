@@ -154,7 +154,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
           .from('listening_history')
           .select(
             'lesson_id, listened_at, '
-            'lessons(id, title, description, duration_seconds, topic_id, creator_id, '
+            'lessons(id, title, description, duration_seconds, listen_count, topic_id, creator_id, '
             'profiles!lessons_creator_id_fkey(full_name))',
           )
           .eq('user_id', userId)
@@ -167,6 +167,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
           setState(() {
             _continueListeningLesson = lessonData;
           });
+          unawaited(_fetchLikeCountsForLessons([lessonData]));
         }
       }
     } catch (e) {
@@ -518,6 +519,9 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
           .eq('playlists.is_default_favorite', true);
 
       final counts = <String, int>{};
+      for (final lId in lessonIds) {
+        counts[lId] = 0;
+      }
       for (final row in response as List) {
         final lId = row['lesson_id']?.toString() ?? '';
         if (lId.isNotEmpty) {
@@ -629,24 +633,80 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     );
   }
 
+  Future<void> _refreshHomeStatsSilent() async {
+    try {
+      await Future.wait([
+        _fetchContinueListening(),
+        _fetchLikeCountsForLessons(_lessons),
+      ]);
+
+      final lessonIds = _baseLessons
+          .map((e) => e['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toList();
+
+      if (lessonIds.isNotEmpty) {
+        final updatedLessons = await SupabaseService.client
+            .from('lessons')
+            .select('id, listen_count')
+            .inFilter('id', lessonIds);
+
+        final Map<String, int> listenMap = {};
+        for (final row in updatedLessons as List) {
+          final lId = row['id']?.toString() ?? '';
+          if (lId.isNotEmpty) {
+            listenMap[lId] = (row['listen_count'] as num?)?.toInt() ?? 0;
+          }
+        }
+
+        if (mounted && listenMap.isNotEmpty) {
+          setState(() {
+            for (final lesson in _baseLessons) {
+              final id = lesson['id']?.toString();
+              if (id != null && listenMap.containsKey(id)) {
+                lesson['listen_count'] = listenMap[id];
+              }
+            }
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('[HomeTab] Silent refresh error: $e');
+    }
+  }
+
   Future<void> _onListenAudio(String lessonId) async {
     HapticFeedback.mediumImpact();
+
+    final item = _lessons.firstWhere(
+      (e) => e['id']?.toString() == lessonId,
+      orElse: () => <String, dynamic>{},
+    );
+
+    final initialListenCount = (item['listen_count'] as num?)?.toInt() ?? 0;
+    final initialLikeCount = _likeCounts[lessonId] ?? 0;
+
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => AudioScreenWidget(lessonId: lessonId),
+        builder: (_) => AudioScreenWidget(
+          lessonId: lessonId,
+          initialListenCount: initialListenCount,
+          initialLikeCount: initialLikeCount,
+        ),
       ),
     );
 
     if (!mounted) return;
-    unawaited(_loadHomeDataFast());
+    unawaited(_refreshHomeStatsSilent());
   }
 
   String _formatDuration(dynamic seconds) {
     if (seconds == null) return '';
     final sec = (seconds is num) ? seconds.toInt() : int.tryParse(seconds.toString()) ?? 0;
     if (sec <= 0) return '';
-    final mins = (sec / 60).round();
-    return mins > 0 ? '$mins phút' : '$sec giây';
+    final mins = (sec ~/ 60).toString().padLeft(2, '0');
+    final remainingSecs = (sec % 60).toString().padLeft(2, '0');
+    return '$mins:$remainingSecs';
   }
 
   // ─── Build Method ──────────────────────────────────────────────────────────
@@ -1204,7 +1264,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                                 ? 'Đang được chọn'
                                 : 'Chạm hai lần để chọn bài học thuộc chủ đề $topicName',
                             child: ListTile(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                               leading: CircleAvatar(
                                 radius: 18,
                                 backgroundColor: isSelected
@@ -1219,8 +1279,8 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                               title: Text(
                                 topicName,
                                 style: GoogleFonts.inter(
-                                  fontSize: 16,
-                                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                  fontSize: 15,
+                                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
                                   color: isSelected ? const Color(0xFFD97706) : const Color(0xFF111827),
                                 ),
                               ),
@@ -1230,7 +1290,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                                       color: Color(0xFFD97706),
                                       size: 24,
                                     )
-                                  : null,
+                                  : const SizedBox(width: 24, height: 24),
                               onTap: () {
                                 Navigator.of(context).pop();
                                 _onSelectTopic(topicId, topicName);

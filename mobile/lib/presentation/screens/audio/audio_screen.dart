@@ -24,9 +24,18 @@ import '../../../core/utils/app_navigator.dart';
 import '../quiz/quiz_screen.dart';
 
 class AudioScreenWidget extends StatefulWidget {
-  const AudioScreenWidget({super.key, required this.lessonId});
+  const AudioScreenWidget({
+    super.key,
+    required this.lessonId,
+    this.initialListenCount,
+    this.initialLikeCount,
+    this.initialIsFavorite,
+  });
 
   final String lessonId;
+  final int? initialListenCount;
+  final int? initialLikeCount;
+  final bool? initialIsFavorite;
 
   @override
   State<AudioScreenWidget> createState() => _AudioScreenWidgetState();
@@ -121,6 +130,15 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   void initState() {
     super.initState();
     _currentLessonId = widget.lessonId;
+    if (widget.initialListenCount != null) {
+      _listenCount = widget.initialListenCount!;
+    }
+    if (widget.initialLikeCount != null) {
+      _likeCount = widget.initialLikeCount!;
+    }
+    if (widget.initialIsFavorite != null) {
+      _isFavorite = widget.initialIsFavorite!;
+    }
 
     _tabController = TabController(length: 3, vsync: this);
     _tabController.addListener(_handleTabChanged);
@@ -344,16 +362,21 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         throw Exception('Không tìm thấy audio cần phát.');
       }
 
-      // 1. Cập nhật giao diện bài học NGAY LẬP TỨC để người dùng thấy thông tin tức thì
+      // 1. Cập nhật giao diện bài học NGAY LẬP TỨC (+1 lượt nghe ngay khi click)
       if (mounted) {
         setState(() {
           _lesson = lesson;
-          _listenCount = lesson.listenCount;
+          _listenCount = lesson.listenCount + 1;
           _isLoading = false;
         });
       }
 
+      // 2. Kích hoạt ngay các luồng dữ liệu song song (Yêu thích, Số lượt thích, Tăng lượt nghe DB, Kênh)
+      // KHÔNG CHỜ MẠNG TẢI AUDIO BUFFER XOAY XOAY MỚI LOAD!
       unawaited(_incrementListenCount(lessonId));
+      unawaited(_loadPlaylistState());
+      unawaited(_loadLikeState());
+      unawaited(_loadFollowSnapshot());
 
       final topicId = int.tryParse(lesson.topicId);
       if (topicId != null) {
@@ -364,7 +387,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         }
       }
 
-      // 2. Nạp URL audio và lấy vị trí đã nghe DỒN VÀO SONG SONG (Concurrent execution)
+      // 3. Nạp URL audio và lấy vị trí đã nghe DỒN VÀO SONG SONG (Concurrent execution)
       final posFuture = restoreFromSession
           ? Future.value(_savedPositions[lessonId] ?? Duration.zero)
           : _fetchPersistedPosition(lessonId);
@@ -589,16 +612,24 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           .eq('is_default_favorite', true)
           .limit(1);
 
+      String playlistId;
       if (playlists.isEmpty) {
-        if (!mounted) return;
-        setState(() {
-          _favoritePlaylistId = null;
-          _isFavorite = false;
-        });
-        return;
+        // Tự động tạo Playlist Yêu thích mặc định cho tài khoản người dùng nếu chưa có
+        final created = await SupabaseService.client
+            .from('playlists')
+            .insert({
+              'owner_id': userId,
+              'name': 'Yêu thích',
+              'is_default_favorite': true,
+              'is_public': false,
+            })
+            .select('id')
+            .single();
+        playlistId = created['id'] as String;
+      } else {
+        playlistId = playlists.first['id'] as String;
       }
 
-      final playlistId = playlists.first['id'] as String;
       final List<dynamic> items = await SupabaseService.client
           .from('playlist_items')
           .select('id')
@@ -618,6 +649,21 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
   Future<void> _incrementListenCount(String lessonId) async {
     try {
+      final userId = SupabaseService.currentUserId;
+      if (userId != null) {
+        unawaited(SupabaseService.client.from('listening_history').insert({
+          'user_id': userId,
+          'lesson_id': lessonId,
+          'listened_at': DateTime.now().toIso8601String(),
+        }));
+      }
+
+      // 1. Gọi hàm RPC increment_listen_count trên Supabase để tăng listen_count trong bảng lessons
+      await SupabaseService.client.rpc('increment_listen_count', params: {
+        'lesson_id': lessonId,
+      });
+
+      // 2. Lấy giá trị listen_count mới nhất từ bảng lessons
       final res = await SupabaseService.client
           .from('lessons')
           .select('listen_count')
@@ -625,26 +671,31 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           .maybeSingle();
 
       if (res != null) {
-        final current = (res['listen_count'] as num?)?.toInt() ?? 0;
-        final newCount = current + 1;
-        await SupabaseService.client
-            .from('lessons')
-            .update({'listen_count': newCount})
-            .eq('id', lessonId);
-
-        if (mounted && _lesson != null && _lesson!.id == lessonId) {
+        final newCount = (res['listen_count'] as num?)?.toInt() ?? 0;
+        if (mounted && _currentLessonId == lessonId) {
           setState(() {
             _listenCount = newCount;
           });
         }
       }
     } catch (error) {
-      debugPrint('Error incrementing listen count: $error');
+      debugPrint('Error incrementing listen count via RPC: $error');
     }
   }
 
   Future<void> _toggleFavorite() async {
-    if (_favoritePlaylistId == null || _lesson == null) return;
+    final userId = SupabaseService.currentUserId;
+    if (userId == null || _lesson == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Vui lòng đăng nhập để yêu thích bài học.')),
+      );
+      return;
+    }
+
+    if (_favoritePlaylistId == null) {
+      await _loadPlaylistState();
+    }
+    if (_favoritePlaylistId == null) return;
 
     try {
       if (_isFavorite) {
