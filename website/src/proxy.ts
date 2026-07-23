@@ -69,21 +69,24 @@ export async function proxy(request: NextRequest) {
 
   // === Phân quyền theo role (chỉ khi đã đăng nhập và truy cập dashboard) ===
   if (user && !isPublicRoute && pathname !== "/") {
-    // Lấy profile + role
+    // Lấy profile + role + banned_until
     const { data: profile } = await supabase
       .from("profiles")
-      .select("role, is_active")
+      .select("role, is_active, banned_until")
       .eq("id", user.id)
       .single();
 
-    // Tài khoản bị vô hiệu hóa
-    if (profile && !profile.is_active) {
+    const isTempBanned = profile?.banned_until && new Date(profile.banned_until) > new Date();
+
+    // Tài khoản bị vô hiệu hóa hoặc tạm khóa
+    if (profile && (!profile.is_active || isTempBanned)) {
       await supabase.auth.signOut();
       const url = request.nextUrl.clone();
       url.pathname = "/login";
-      url.searchParams.set("error", "account_disabled");
+      url.searchParams.set("error", isTempBanned ? "account_suspended" : "account_disabled");
       return NextResponse.redirect(url);
     }
+
 
     const role = profile?.role || "user";
 

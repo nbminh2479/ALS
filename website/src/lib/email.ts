@@ -183,3 +183,53 @@ export async function sendInterviewEmail(
     html,
   });
 }
+
+/**
+ * Gửi email thông báo xử lý vi phạm bình luận
+ */
+export async function sendViolationNoticeEmail(
+  to: string,
+  userName: string,
+  commentContent: string,
+  reason: string,
+  score: number,
+  penaltyAction: string
+) {
+  const subject = `[ALS] Thông báo xử lý vi phạm bình luận`;
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden;">
+      <div style="background-color: #dc2626; color: white; padding: 20px; text-align: center;">
+        <h2 style="margin: 0;">Thông Báo Xử Lý Vi Phạm Bình Luận</h2>
+      </div>
+      <div style="padding: 20px;">
+        <p>Chào <strong>${userName}</strong>,</p>
+        <p>Hệ thống kiểm duyệt ALS đã phát hiện bình luận của bạn vi phạm Quy tắc ứng xử của cộng đồng học tập ALS.</p>
+        
+        <div style="background-color: #fef2f2; border-left: 4px solid #ef4444; padding: 15px; margin: 20px 0; border-radius: 4px;">
+          <p style="margin: 0 0 8px 0;"><strong>Bình luận bị xử lý:</strong> "${commentContent}"</p>
+          <p style="margin: 0 0 8px 0;"><strong>Thang điểm vi phạm:</strong> <span style="color: #dc2626; font-weight: bold;">${score}/10</span></p>
+          <p style="margin: 0 0 8px 0;"><strong>Lý do vi phạm:</strong> ${reason}</p>
+          <p style="margin: 0;"><strong>Hình thức xử phạt:</strong> <span style="color: #991b1b; font-weight: bold;">${penaltyAction}</span></p>
+        </div>
+
+        <p>ALS là cộng đồng học tập đặc biệt hỗ trợ người khiếm thị. Vui lòng tôn trọng Quy tắc ứng xử để giữ gìn môi trường học tập văn minh, tôn trọng lẫn nhau.</p>
+        <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 20px 0;" />
+        <p style="color: #6b7280; font-size: 12px; text-align: center;">ALS - Hệ thống học tập hỗ trợ người khiếm thị</p>
+      </div>
+    </div>
+  `;
+
+  try {
+    await transporter.sendMail({
+      from: `"ALS System" <${process.env.EMAIL_USER}>`,
+      to,
+      subject,
+      html,
+    });
+    console.log(`[Violation Email] Sent notice to ${to}`);
+  } catch (error) {
+    console.error(`[Violation Email] Failed to send email to ${to}:`, error);
+  }
+}
+
