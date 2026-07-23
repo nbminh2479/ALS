@@ -949,109 +949,239 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     );
   }
 
-  /// Carousel Chọn Chủ đề Học tập (Height 48dp chuẩn Accessibility Target Size)
+  /// Phương án 1: Nút Lọc Chủ đề Học tập + Modal Bottom Sheet chiều dọc (Dành cho Người khiếm thị)
   Widget _buildTopicSelectorSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18),
-          child: Text(
-            'Chủ đề học tập',
-            style: GoogleFonts.inter(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: _textDark,
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 46,
-          child: _isTopicsLoading
-              ? const Center(
-                  child: SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: _primaryInk),
-                  ),
-                )
-              : ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: _topics.length + 1,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    if (index == 0) {
-                      final isSelected = _selectedTopicId == null;
-                      return _buildTopicChip(
-                        name: 'Tất cả gợi ý',
-                        isSelected: isSelected,
-                        onTap: () => _onSelectTopic(null, 'Tất cả'),
-                      );
-                    }
-                    final topic = _topics[index - 1];
-                    final isSelected = _selectedTopicId == topic.id;
-                    return _buildTopicChip(
-                      name: topic.name,
-                      isSelected: isSelected,
-                      onTap: () => _onSelectTopic(topic.id, topic.name),
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
-  }
+    final selectedTopicName = _selectedTopicId == null
+        ? 'Tất cả gợi ý'
+        : (_topics.firstWhere((t) => t.id == _selectedTopicId, orElse: () => TopicModel(id: '', name: 'Tất cả', createdAt: DateTime.now())).name);
 
-  Widget _buildTopicChip({
-    required String name,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
-    return Semantics(
-      button: true,
-      selected: isSelected,
-      label: 'Chủ đề: $name',
-      hint: isSelected
-          ? 'Đang chọn chủ đề này'
-          : 'Chạm hai lần để lọc các bài học thuộc chủ đề $name',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(24),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-            decoration: BoxDecoration(
-              color: isSelected ? _primaryInk : Colors.white,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: isSelected ? const Color(0xFFD97706) : _cardBorder,
-                width: isSelected ? 1.8 : 1.0,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Semantics(
+        button: true,
+        label: 'Đổi chủ đề học tập. Đang chọn chủ đề $selectedTopicName',
+        hint: 'Chạm hai lần để mở bảng danh sách chọn chủ đề học tập',
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFE5E3ED), width: 1.5),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0A000000),
+                blurRadius: 8,
+                offset: Offset(0, 2),
               ),
-              boxShadow: isSelected
-                  ? [
-                      BoxShadow(
-                        color: _primaryInk.withValues(alpha: 0.35),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: _showTopicSelectionModal,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFACC15),
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                    ]
-                  : null,
-            ),
-            child: Text(
-              name,
-              style: GoogleFonts.inter(
-                fontSize: 14,
-                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                color: isSelected ? const Color(0xFF111827) : const Color(0xFF374151),
+                      child: const Icon(
+                        Icons.grid_view_rounded,
+                        color: Color(0xFF111827),
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Chủ đề học tập',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF6B7280),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            selectedTopicName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.inter(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: const Color(0xFF111827),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFFFDE68A)),
+                      ),
+                      child: Row(
+                        children: [
+                          Text(
+                            'Đổi chủ đề',
+                            style: GoogleFonts.inter(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFFD97706),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            color: Color(0xFFD97706),
+                            size: 20,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  /// Mở Modal Bottom Sheet danh sách chủ đề theo chiều dọc chuẩn Trợ năng
+  void _showTopicSelectionModal() {
+    HapticFeedback.mediumImpact();
+    final modalHeight = MediaQuery.of(context).size.height * 0.55;
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      isDismissible: true,
+      enableDrag: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (modalContext) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            final itemCount = _topics.length + 1;
+
+            return SizedBox(
+              height: modalHeight,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Handle bar vuốt xuống
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Semantics(
+                      header: true,
+                      label: 'Bảng chọn chủ đề học tập. Vuốt lên xuống để xem danh sách và chọn chủ đề',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.category_rounded, color: Color(0xFFD97706), size: 24),
+                          const SizedBox(width: 10),
+                          Text(
+                            'Chọn chủ đề học tập',
+                            style: GoogleFonts.inter(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: const Color(0xFF111827),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Divider(height: 1),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: ListView.separated(
+                        itemCount: itemCount,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (context, index) {
+                          final isAll = index == 0;
+                          final topicName = isAll ? 'Tất cả gợi ý' : _topics[index - 1].name;
+                          final topicId = isAll ? null : _topics[index - 1].id;
+                          final isSelected = _selectedTopicId == topicId;
+
+                          return Semantics(
+                            button: true,
+                            selected: isSelected,
+                            label: 'Chủ đề: $topicName',
+                            hint: isSelected
+                                ? 'Đang được chọn'
+                                : 'Chạm hai lần để chọn bài học thuộc chủ đề $topicName',
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                              leading: CircleAvatar(
+                                radius: 18,
+                                backgroundColor: isSelected
+                                    ? const Color(0xFFFACC15)
+                                    : const Color(0xFFF3F4F6),
+                                child: Icon(
+                                  isAll ? Icons.auto_awesome_rounded : Icons.topic_rounded,
+                                  size: 20,
+                                  color: const Color(0xFF111827),
+                                ),
+                              ),
+                              title: Text(
+                                topicName,
+                                style: GoogleFonts.inter(
+                                  fontSize: 16,
+                                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                  color: isSelected ? const Color(0xFFD97706) : const Color(0xFF111827),
+                                ),
+                              ),
+                              trailing: isSelected
+                                  ? const Icon(
+                                      Icons.check_circle_rounded,
+                                      color: Color(0xFFD97706),
+                                      size: 24,
+                                    )
+                                  : null,
+                              onTap: () {
+                                Navigator.of(context).pop();
+                                _onSelectTopic(topicId, topicName);
+                              },
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    // Đệm dưới rộng rãi (90px) để không bị nút AI Voice che khuất
+                    const SizedBox(height: 90),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
