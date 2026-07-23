@@ -152,13 +152,21 @@ class VoiceCommandService {
   // ─── Voice Navigation ──────────────────────────────────────────────────────
 
   /// Gửi audio (base64 PCM16) để điều hướng.
-  Future<VoiceNavigationResult> navigateWithAudio(String base64Audio) async {
-    return _navigateRequest({'audio': base64Audio});
+  Future<VoiceNavigationResult> navigateWithAudio(String base64Audio, {String? context}) async {
+    final body = <String, dynamic>{'audio': base64Audio};
+    if (context != null) {
+      body['context'] = context;
+    }
+    return _navigateRequest(body);
   }
 
   /// Gửi text (transcript) để điều hướng — dùng khi đã có STT sẵn.
-  Future<VoiceNavigationResult> navigateWithText(String text) async {
-    return _navigateRequest({'text': text});
+  Future<VoiceNavigationResult> navigateWithText(String text, {String? context}) async {
+    final body = <String, dynamic>{'text': text};
+    if (context != null) {
+      body['context'] = context;
+    }
+    return _navigateRequest(body);
   }
 
   Future<VoiceNavigationResult> _navigateRequest(

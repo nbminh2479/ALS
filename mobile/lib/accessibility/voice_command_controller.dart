@@ -47,12 +47,14 @@ class VoiceCommandController extends ChangeNotifier {
     this.onCommentResult,
     this.onError,
     this.onStateChanged,
+    this.context,
   });
 
   final OnNavigationResult? onNavigationResult;
   final OnCommentResult? onCommentResult;
   final void Function(String message)? onError;
   final void Function(VoiceCommandState state)? onStateChanged;
+  final String? context;
 
   final VoiceCommandService _service = VoiceCommandService.instance;
   final AudioRecorder _audioRecorder = AudioRecorder();
@@ -84,6 +86,13 @@ class VoiceCommandController extends ChangeNotifier {
     _volumeDetector!.start();
     _service.warmup(); // Kích hoạt hâm nóng server Next.js ở background
     debugPrint('[VoiceCommandController] Volume button detector started');
+  }
+
+  /// Tạm dừng lắng nghe phím âm lượng để nhường quyền cho các màn hình khác
+  void stopListeningForVolumeButton() {
+    _volumeDetector?.dispose();
+    _volumeDetector = null;
+    debugPrint('[VoiceCommandController] Volume button detector stopped');
   }
 
   /// Dừng mọi thứ.
@@ -188,7 +197,7 @@ class VoiceCommandController extends ChangeNotifier {
     _setState(VoiceCommandState.processing);
 
     try {
-      final result = await _service.navigateWithText(text);
+      final result = await _service.navigateWithText(text, context: context);
       debugPrint('[VoiceCommandController] Navigate result: $result');
       onNavigationResult?.call(result);
       _setState(VoiceCommandState.completed);
@@ -213,7 +222,7 @@ class VoiceCommandController extends ChangeNotifier {
     _setState(VoiceCommandState.processing);
 
     try {
-      final result = await _service.navigateWithAudio(base64Audio);
+      final result = await _service.navigateWithAudio(base64Audio, context: context);
       debugPrint('[VoiceCommandController] Navigate result: $result');
       onNavigationResult?.call(result);
       _setState(VoiceCommandState.completed);
