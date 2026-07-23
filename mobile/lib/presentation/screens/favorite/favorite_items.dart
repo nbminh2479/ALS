@@ -18,6 +18,7 @@ class _FavoriteLessonItem {
     this.creatorName,
     this.durationSeconds,
     this.listenCount,
+    this.likeCount,
     required this.addedAt,
   });
 
@@ -27,6 +28,7 @@ class _FavoriteLessonItem {
   final String? creatorName;
   final int? durationSeconds;
   final int? listenCount;
+  final int? likeCount;
   final DateTime addedAt;
 }
 
@@ -193,6 +195,23 @@ class _FavorieItemsWidgetState extends State<FavorieItemsWidget> {
         }
       }
 
+      // Step 4: Lấy lượt thích (từ playlist_items với is_default_favorite = true)
+      final likeCounts = <String, int>{};
+      if (lessonIds.isNotEmpty) {
+        final likeRes = await SupabaseService.client
+            .from('playlist_items')
+            .select('lesson_id, playlists!inner(is_default_favorite)')
+            .inFilter('lesson_id', lessonIds)
+            .eq('playlists.is_default_favorite', true);
+
+        for (final row in List<Map<String, dynamic>>.from(likeRes as List)) {
+          final lId = row['lesson_id']?.toString() ?? '';
+          if (lId.isNotEmpty) {
+            likeCounts[lId] = (likeCounts[lId] ?? 0) + 1;
+          }
+        }
+      }
+
       final items = <_FavoriteLessonItem>[];
       for (final raw in rawList) {
         final itemId = raw['id']?.toString() ?? '';
@@ -207,6 +226,7 @@ class _FavorieItemsWidgetState extends State<FavorieItemsWidget> {
           final listenCount = lesson['listen_count'] as int?;
           final creatorId = lesson['creator_id']?.toString() ?? '';
           final creatorName = creatorNames[creatorId];
+          final likeCount = likeCounts[lessonId] ?? 0;
 
           items.add(
             _FavoriteLessonItem(
@@ -216,6 +236,7 @@ class _FavorieItemsWidgetState extends State<FavorieItemsWidget> {
               creatorName: creatorName,
               durationSeconds: duration,
               listenCount: listenCount,
+              likeCount: likeCount,
               addedAt: addedAt,
             ),
           );
@@ -528,12 +549,50 @@ class _FavorieItemsWidgetState extends State<FavorieItemsWidget> {
                                                                             color: Color(0xFFD81B60),
                                                                           ),
                                                                           const SizedBox(width: 4),
+                                                                          Expanded(
+                                                                            child: Text(
+                                                                              item.creatorName ?? 'Kênh ẩn danh',
+                                                                              maxLines: 1,
+                                                                              overflow: TextOverflow.ellipsis,
+                                                                              style: GoogleFonts.inter(
+                                                                                fontSize: 13,
+                                                                                fontWeight: FontWeight.w600,
+                                                                                color: const Color(0xFFD81B60),
+                                                                              ),
+                                                                            ),
+                                                                          ),
+                                                                        ],
+                                                                      ),
+                                                                      const SizedBox(height: 4),
+                                                                      Row(
+                                                                        children: [
+                                                                          const Icon(
+                                                                            Icons.headphones_rounded,
+                                                                            size: 12,
+                                                                            color: Color(0xFF6B7280),
+                                                                          ),
+                                                                          const SizedBox(width: 3),
                                                                           Text(
-                                                                            item.creatorName ?? 'Kênh ẩn danh',
+                                                                            '${item.listenCount ?? 0}',
                                                                             style: GoogleFonts.inter(
-                                                                              fontSize: 13,
+                                                                              fontSize: 12,
+                                                                              color: const Color(0xFF6B7280),
                                                                               fontWeight: FontWeight.w600,
-                                                                              color: const Color(0xFFD81B60),
+                                                                            ),
+                                                                          ),
+                                                                          const SizedBox(width: 10),
+                                                                          const Icon(
+                                                                            Icons.favorite_rounded,
+                                                                            size: 12,
+                                                                            color: Color(0xFFDC2626),
+                                                                          ),
+                                                                          const SizedBox(width: 3),
+                                                                          Text(
+                                                                            '${item.likeCount ?? 0}',
+                                                                            style: GoogleFonts.inter(
+                                                                              fontSize: 12,
+                                                                              color: const Color(0xFF6B7280),
+                                                                              fontWeight: FontWeight.w600,
                                                                             ),
                                                                           ),
                                                                         ],

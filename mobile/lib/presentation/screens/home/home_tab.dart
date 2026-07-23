@@ -500,6 +500,41 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     _applySearch(query);
   }
 
+  Map<String, int> _likeCounts = {};
+
+  Future<void> _fetchLikeCountsForLessons(List<Map<String, dynamic>> lessons) async {
+    final lessonIds = lessons
+        .map((e) => e['id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toList();
+
+    if (lessonIds.isEmpty) return;
+
+    try {
+      final response = await SupabaseService.client
+          .from('playlist_items')
+          .select('lesson_id, playlists!inner(is_default_favorite)')
+          .inFilter('lesson_id', lessonIds)
+          .eq('playlists.is_default_favorite', true);
+
+      final counts = <String, int>{};
+      for (final row in response as List) {
+        final lId = row['lesson_id']?.toString() ?? '';
+        if (lId.isNotEmpty) {
+          counts[lId] = (counts[lId] ?? 0) + 1;
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _likeCounts = {..._likeCounts, ...counts};
+        });
+      }
+    } catch (e) {
+      debugPrint('[HomeTab] Error fetching like counts: $e');
+    }
+  }
+
   void _setBaseLessons(List<Map<String, dynamic>> lessons) {
     setState(() {
       _baseLessons = lessons;
@@ -507,6 +542,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
         _lessons = lessons;
       }
     });
+    unawaited(_fetchLikeCountsForLessons(lessons));
   }
 
   void _applySearch(String query) {
@@ -622,77 +658,72 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
 
     return Container(
       color: _surfaceBg,
-      child: Column(
-        children: [
-          // 1. Thanh tìm kiếm uốn tròn hiện đại (Text + Voice Recording Working Mic)
-          _buildSearchBar(),
+      child: RefreshIndicator(
+        color: _primaryInk,
+        onRefresh: _loadHomeDataFast,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            // 1. Thanh tìm kiếm nằm trên cùng của vùng cuộn (khi cuộn xuống sẽ bị khuất theo yêu cầu)
+            SliverToBoxAdapter(
+              child: _buildSearchBar(),
+            ),
 
-          // 2. Nội dung danh sách trang chủ
-          Expanded(
-            child: RefreshIndicator(
-              color: _primaryInk,
-              onRefresh: _loadHomeDataFast,
-              child: CustomScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  // Spacer
-                  const SliverToBoxAdapter(child: SizedBox(height: 12)),
+            // Spacer
+            const SliverToBoxAdapter(child: SizedBox(height: 12)),
 
-                  // 3. Section Bài học đang nghe dở (Spotlight Hero)
-                  if (_continueListeningLesson != null && _searchQuery.trim().isEmpty)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: _buildContinueListeningCard(),
-                      ),
-                    ),
+            // 2. Section Bài học đang nghe dở (Spotlight Hero)
+            if (_continueListeningLesson != null && _searchQuery.trim().isEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _buildContinueListeningCard(),
+                ),
+              ),
 
-                  // 4. Section Carousel Chọn Chủ Đề Học Tập
-                  if (_searchQuery.trim().isEmpty)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        child: _buildTopicSelectorSection(),
-                      ),
-                    ),
+            // 3. Section Carousel Chọn Chủ Đề Học Tập
+            if (_searchQuery.trim().isEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: _buildTopicSelectorSection(),
+                ),
+              ),
 
-                  // 5. Tiêu đề danh sách bài học
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 10),
-                      child: _buildSectionHeader(),
-                    ),
-                  ),
-
-                  // 6. Danh sách bài học audio dạng Hallmark Accessible List
-                  if (_isLoading)
-                    const SliverFillRemaining(
-                      child: Center(
-                        child: CircularProgressIndicator(color: _primaryInk),
-                      ),
-                    )
-                  else if (_lessons.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: _buildEmptyState(textTheme),
-                    )
-                  else
-                    SliverPadding(
-                      padding: const EdgeInsets.only(bottom: 24),
-                      sliver: SliverList(
-                        delegate: SliverChildBuilderDelegate(
-                          (context, index) {
-                            return _buildLessonCard(_lessons[index]);
-                          },
-                          childCount: _lessons.length,
-                        ),
-                      ),
-                    ),
-                ],
+            // 4. Tiêu đề danh sách bài học
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 4, 18, 10),
+                child: _buildSectionHeader(),
               ),
             ),
-          ),
-        ],
+
+            // 5. Danh sách bài học audio dạng Hallmark Accessible List
+            if (_isLoading)
+              const SliverFillRemaining(
+                child: Center(
+                  child: CircularProgressIndicator(color: _primaryInk),
+                ),
+              )
+            else if (_lessons.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: _buildEmptyState(textTheme),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.only(bottom: 24),
+                sliver: SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      return _buildLessonCard(_lessons[index]);
+                    },
+                    childCount: _lessons.length,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -809,22 +840,24 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     );
   }
 
-  /// Thẻ "Đang nghe dở" Spotlight Hero Card cỡ lớn nổi bật ở đầu trang chủ
+  /// Thẻ "Đang nghe dở" Hero Spotlight Card bố trí đồng nhất với danh sách bên dưới
   Widget _buildContinueListeningCard() {
     final item = _continueListeningLesson!;
     final title = item['title'] ?? 'Bài học chưa hoàn thành';
     final lessonId = item['id'].toString();
     final channelName = _channelName(item);
     final durationStr = _formatDuration(item['duration_seconds']);
+    final listenCount = (item['listen_count'] as num?)?.toInt() ?? 0;
+    final likeCount = _likeCounts[lessonId] ?? 0;
 
     return Semantics(
       container: true,
       button: true,
-      label: 'Bài học đang nghe dở: $title. Kênh $channelName. $durationStr. Chạm hai lần để phát tiếp bài giảng này.',
+      label: 'Bài học đang nghe dở: $title. Tác giả $channelName. $listenCount lượt nghe. $likeCount lượt thích. $durationStr. Chạm hai lần để phát tiếp bài giảng này.',
       hint: 'Chạm hai lần để mở lại bài giảng',
       child: Container(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(16),
           gradient: const LinearGradient(
             colors: [Color(0xFFFACC15), Color(0xFFEAB308)],
             begin: Alignment.topLeft,
@@ -833,112 +866,158 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
           boxShadow: [
             BoxShadow(
               color: _primaryInk.withValues(alpha: 0.3),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
+              blurRadius: 14,
+              offset: const Offset(0, 5),
             ),
           ],
         ),
         child: Material(
           color: Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(16),
           child: InkWell(
             onTap: () => _onListenAudio(lessonId),
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
             child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Row(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Badge nhãn
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF111827),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '🎧 ĐANG NGHE DỞ',
-                            style: GoogleFonts.inter(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.8,
-                              color: const Color(0xFFFACC15),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        // Tiêu đề bài học
-                        Text(
-                          title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.inter(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: const Color(0xFF111827),
-                            height: 1.25,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        // Tác giả & Thời lượng
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.record_voice_over_rounded,
-                              size: 14,
-                              color: Color(0xFF1F2937),
-                            ),
-                            const SizedBox(width: 5),
-                            Expanded(
-                              child: Text(
-                                channelName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.inter(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: const Color(0xFF1F2937),
-                                ),
-                              ),
-                            ),
-                            if (durationStr.isNotEmpty) ...[
-                              const SizedBox(width: 8),
-                              const Icon(
-                                Icons.access_time_rounded,
-                                size: 14,
-                                color: Color(0xFF374151),
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                durationStr,
-                                style: GoogleFonts.inter(
-                                  fontSize: 12,
-                                  color: const Color(0xFF374151),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
+                  // Hàng 1: Badge "ĐANG NGHE DỞ" Nổi bật
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF111827),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '🎧 ĐANG NGHE DỞ',
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                        color: const Color(0xFFFACC15),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 14),
-                  // Nút Play to Amber
-                  Container(
-                    width: 54,
-                    height: 54,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Color(0xFF111827),
-                    ),
-                    child: const Icon(
-                      Icons.play_arrow_rounded,
-                      size: 36,
-                      color: Color(0xFFFACC15),
-                    ),
+                  const SizedBox(height: 10),
+
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // 1. Tên bài học ĐẶT DÒNG ĐẦU TIÊN
+                            Text(
+                              title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFF111827),
+                                height: 1.25,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+
+                            // 2. Tác giả
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.record_voice_over_rounded,
+                                  size: 14,
+                                  color: Color(0xFF1F2937),
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: Text(
+                                    channelName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF1F2937),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+
+                            // 3. Chỉ số gọn nhẹ đồng nhất: Icon + Con số (Tự động thông báo đầy đủ cho TalkBack)
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.headphones_rounded,
+                                  size: 13,
+                                  color: Color(0xFF111827),
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  '$listenCount',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF111827),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                const Icon(
+                                  Icons.favorite_rounded,
+                                  size: 13,
+                                  color: Color(0xFF991B1B),
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  '$likeCount',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF111827),
+                                  ),
+                                ),
+                                if (durationStr.isNotEmpty) ...[
+                                  const SizedBox(width: 12),
+                                  const Icon(
+                                    Icons.access_time_rounded,
+                                    size: 13,
+                                    color: Color(0xFF1F2937),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    durationStr,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: const Color(0xFF1F2937),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+
+                      // Nút Play đen nổi bật 48x48dp
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFF111827),
+                        ),
+                        child: const Icon(
+                          Icons.play_arrow_rounded,
+                          size: 32,
+                          color: Color(0xFFFACC15),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -952,15 +1031,15 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
   /// Phương án 1: Nút Lọc Chủ đề Học tập + Modal Bottom Sheet chiều dọc (Dành cho Người khiếm thị)
   Widget _buildTopicSelectorSection() {
     final selectedTopicName = _selectedTopicId == null
-        ? 'Tất cả gợi ý'
+        ? 'Đề xuất dành cho bạn'
         : (_topics.firstWhere((t) => t.id == _selectedTopicId, orElse: () => TopicModel(id: '', name: 'Tất cả', createdAt: DateTime.now())).name);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Semantics(
         button: true,
-        label: 'Đổi chủ đề học tập. Đang chọn chủ đề $selectedTopicName',
-        hint: 'Chạm hai lần để mở bảng danh sách chọn chủ đề học tập',
+        label: 'Đổi chủ đề. Đang chọn chủ đề $selectedTopicName',
+        hint: 'Chạm hai lần để mở bảng danh sách chọn chủ đề',
         child: Container(
           decoration: BoxDecoration(
             color: Colors.white,
@@ -992,7 +1071,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: const Icon(
-                        Icons.grid_view_rounded,
+                        Icons.category_rounded,
                         color: Color(0xFF111827),
                         size: 22,
                       ),
@@ -1003,7 +1082,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Chủ đề học tập',
+                            'Chủ đề',
                             style: GoogleFonts.inter(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -1025,29 +1104,17 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                       ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      width: 36,
+                      height: 36,
                       decoration: BoxDecoration(
                         color: const Color(0xFFFFFBEB),
-                        borderRadius: BorderRadius.circular(20),
+                        shape: BoxShape.circle,
                         border: Border.all(color: const Color(0xFFFDE68A)),
                       ),
-                      child: Row(
-                        children: [
-                          Text(
-                            'Đổi chủ đề',
-                            style: GoogleFonts.inter(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: const Color(0xFFD97706),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            color: Color(0xFFD97706),
-                            size: 20,
-                          ),
-                        ],
+                      child: const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: Color(0xFFD97706),
+                        size: 24,
                       ),
                     ),
                   ],
@@ -1100,13 +1167,13 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                     const SizedBox(height: 14),
                     Semantics(
                       header: true,
-                      label: 'Bảng chọn chủ đề học tập. Vuốt lên xuống để xem danh sách và chọn chủ đề',
+                      label: 'Bảng chọn chủ đề. Vuốt lên xuống để xem danh sách và chọn chủ đề',
                       child: Row(
                         children: [
                           const Icon(Icons.category_rounded, color: Color(0xFFD97706), size: 24),
                           const SizedBox(width: 10),
                           Text(
-                            'Chọn chủ đề học tập',
+                            'Chọn chủ đề',
                             style: GoogleFonts.inter(
                               fontSize: 18,
                               fontWeight: FontWeight.w800,
@@ -1125,7 +1192,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                         separatorBuilder: (_, __) => const Divider(height: 1),
                         itemBuilder: (context, index) {
                           final isAll = index == 0;
-                          final topicName = isAll ? 'Tất cả gợi ý' : _topics[index - 1].name;
+                          final topicName = isAll ? 'Đề xuất dành cho bạn' : _topics[index - 1].name;
                           final topicId = isAll ? null : _topics[index - 1].id;
                           final isSelected = _selectedTopicId == topicId;
 
@@ -1144,7 +1211,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                                     ? const Color(0xFFFACC15)
                                     : const Color(0xFFF3F4F6),
                                 child: Icon(
-                                  isAll ? Icons.auto_awesome_rounded : Icons.topic_rounded,
+                                  isAll ? Icons.auto_awesome_rounded : Icons.collections_bookmark_rounded,
                                   size: 20,
                                   color: const Color(0xFF111827),
                                 ),
@@ -1187,7 +1254,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
 
   /// Tiêu đề section cho danh sách bài học
   Widget _buildSectionHeader() {
-    String headerText = 'Bài học gợi ý cho bạn';
+    String headerText = 'Đề xuất dành cho bạn';
     if (_searchQuery.trim().isNotEmpty) {
       headerText = 'Kết quả tìm kiếm';
     } else if (_selectedTopicId != null) {
@@ -1195,7 +1262,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
         (t) => t.id == _selectedTopicId,
         orElse: () => TopicModel(id: '', name: 'Chủ đề', createdAt: DateTime.now()),
       );
-      headerText = 'Bài học thuộc: ${selectedTopic.name}';
+      headerText = 'Chủ đề: ${selectedTopic.name}';
     }
 
     return Text(
@@ -1208,24 +1275,26 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     );
   }
 
-  /// Card Bài học Audio thiết kế chuẩn Hallmark & Accessibility
+  /// Card Bài học Audio gọn gàng thiết kế chuẩn Hallmark & Accessibility
   Widget _buildLessonCard(Map<String, dynamic> item) {
     final title = item['title'] ?? 'Không có tiêu đề';
     final subtitle = item['description'] ?? '';
     final channelName = _channelName(item);
     final lessonId = item['id'].toString();
     final durationStr = _formatDuration(item['duration_seconds']);
+    final listenCount = (item['listen_count'] as num?)?.toInt() ?? 0;
+    final likeCount = _likeCounts[lessonId] ?? 0;
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _cardBorder, width: 1),
+        border: Border.all(color: const Color(0xFFE5E7EB), width: 1.2),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x08000000),
-            blurRadius: 6,
+            color: Color(0x06000000),
+            blurRadius: 8,
             offset: Offset(0, 2),
           ),
         ],
@@ -1237,39 +1306,41 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
           child: Semantics(
             container: true,
             button: true,
-            label: 'Bài học: $title. Kênh phát: $channelName. $durationStr. ${subtitle.isNotEmpty ? 'Mô tả: $subtitle.' : ''} Nhấn hai lần để nghe bài học này.',
+            label: 'Bài học: $title. Tác giả $channelName. $listenCount lượt nghe. $likeCount lượt thích. $durationStr. ${subtitle.isNotEmpty ? 'Mô tả: $subtitle.' : ''} Nhấn hai lần để nghe bài học này.',
             hint: 'Chạm hai lần để mở phát bài giảng audio',
             child: InkWell(
               onTap: () => _onListenAudio(lessonId),
               borderRadius: BorderRadius.circular(14),
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(14),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    // Nội dung thông tin bài học
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          // 1. Tên bài học ĐẶT DÒNG ĐẦU TIÊN TẠI MỌI THẺ
                           Text(
                             title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.inter(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: _textDark,
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w800,
+                              color: const Color(0xFF111827),
                               height: 1.25,
                             ),
                           ),
                           const SizedBox(height: 6),
+
+                          // 2. Tác giả / Kênh phát
                           Row(
                             children: [
                               const Icon(
                                 Icons.record_voice_over_rounded,
                                 size: 14,
-                                color: _primaryInk,
+                                color: Color(0xFFD97706),
                               ),
                               const SizedBox(width: 4),
                               Expanded(
@@ -1284,32 +1355,78 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                                   ),
                                 ),
                               ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+
+                          // 3. Chỉ số gọn nhẹ: Chỉ Icon + Con số (Tiết kiệm diện tích màn hình)
+                          // Giúp hiển thị được nhiều card audio trên cùng màn hình.
+                          // Nhãn Semantics bên trên vẫn đọc đủ "lượt nghe", "lượt thích" cho người khiếm thị.
+                          Row(
+                            children: [
+                              // Icon & số lượt nghe
+                              const Icon(
+                                Icons.headphones_rounded,
+                                size: 13,
+                                color: Color(0xFF92400E),
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '$listenCount',
+                                style: GoogleFonts.inter(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF92400E),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+
+                              // Icon & số lượt thích
+                              const Icon(
+                                Icons.favorite_rounded,
+                                size: 13,
+                                color: Color(0xFFDC2626),
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '$likeCount',
+                                style: GoogleFonts.inter(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFFDC2626),
+                                ),
+                              ),
+
+                              // Thời lượng
                               if (durationStr.isNotEmpty) ...[
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 12),
                                 const Icon(
                                   Icons.access_time_rounded,
                                   size: 13,
-                                  color: Color(0xFF6B7280),
+                                  color: Color(0xFF4B5563),
                                 ),
-                                const SizedBox(width: 4),
+                                const SizedBox(width: 3),
                                 Text(
                                   durationStr,
                                   style: GoogleFonts.inter(
                                     fontSize: 12,
-                                    color: const Color(0xFF6B7280),
+                                    fontWeight: FontWeight.w500,
+                                    color: const Color(0xFF4B5563),
                                   ),
                                 ),
                               ],
                             ],
                           ),
+
+                          // 4. Mô tả ngắn (nếu có)
                           if (subtitle.isNotEmpty) ...[
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 5),
                             Text(
                               subtitle,
-                              maxLines: 2,
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.inter(
-                                fontSize: 13,
+                                fontSize: 12.5,
                                 color: const Color(0xFF6B7280),
                                 height: 1.3,
                               ),
@@ -1320,13 +1437,20 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                     ),
                     const SizedBox(width: 12),
 
-                    // Nút phát tròn Indigo 44x44dp
+                    // Nút phát Vàng tròn nổi bật 42x42dp
                     Container(
-                      width: 44,
-                      height: 44,
-                      decoration: const BoxDecoration(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: _primaryInk,
+                        color: const Color(0xFFFACC15),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFFFACC15).withValues(alpha: 0.35),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
                       ),
                       child: const Icon(
                         Icons.play_arrow_rounded,
@@ -1367,7 +1491,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
             ),
             const SizedBox(height: 20),
             Text(
-              'Không tìm thấy bài học',
+              'Không tìm thấy',
               style: GoogleFonts.inter(
                 fontSize: 20,
                 fontWeight: FontWeight.w700,

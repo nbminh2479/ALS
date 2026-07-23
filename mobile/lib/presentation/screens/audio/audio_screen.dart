@@ -89,6 +89,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
   int _followerCount = 0;
   int _likeCount = 0;
+  int _listenCount = 0;
 
   CommentModel? _replyingToComment;
 
@@ -347,9 +348,12 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (mounted) {
         setState(() {
           _lesson = lesson;
+          _listenCount = lesson.listenCount;
           _isLoading = false;
         });
       }
+
+      unawaited(_incrementListenCount(lessonId));
 
       final topicId = int.tryParse(lesson.topicId);
       if (topicId != null) {
@@ -612,6 +616,33 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     }
   }
 
+  Future<void> _incrementListenCount(String lessonId) async {
+    try {
+      final res = await SupabaseService.client
+          .from('lessons')
+          .select('listen_count')
+          .eq('id', lessonId)
+          .maybeSingle();
+
+      if (res != null) {
+        final current = (res['listen_count'] as num?)?.toInt() ?? 0;
+        final newCount = current + 1;
+        await SupabaseService.client
+            .from('lessons')
+            .update({'listen_count': newCount})
+            .eq('id', lessonId);
+
+        if (mounted && _lesson != null && _lesson!.id == lessonId) {
+          setState(() {
+            _listenCount = newCount;
+          });
+        }
+      }
+    } catch (error) {
+      debugPrint('Error incrementing listen count: $error');
+    }
+  }
+
   Future<void> _toggleFavorite() async {
     if (_favoritePlaylistId == null || _lesson == null) return;
 
@@ -633,6 +664,11 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (!mounted) return;
       setState(() {
         _isFavorite = !_isFavorite;
+        if (_isFavorite) {
+          _likeCount += 1;
+        } else {
+          _likeCount = math.max(0, _likeCount - 1);
+        }
       });
 
       SemanticsService.announce(
@@ -683,31 +719,14 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
     try {
       final List<dynamic> likes = await SupabaseService.client
-          .from('ratings')
-          .select('id')
+          .from('playlist_items')
+          .select('id, playlists!inner(is_default_favorite)')
           .eq('lesson_id', _lesson!.id)
-          .gte('score', 4);
-
-      var liked = false;
-      final userId = SupabaseService.currentUserId;
-      if (userId != null) {
-        final List<dynamic> userRating = await SupabaseService.client
-            .from('ratings')
-            .select('score')
-            .eq('lesson_id', _lesson!.id)
-            .eq('user_id', userId)
-            .limit(1);
-
-        if (userRating.isNotEmpty) {
-          final score = (userRating.first['score'] as num?)?.toInt() ?? 0;
-          liked = score >= 4;
-        }
-      }
+          .eq('playlists.is_default_favorite', true);
 
       if (!mounted) return;
       setState(() {
         _likeCount = likes.length;
-        _isLiked = liked;
       });
     } catch (error) {
       debugPrint('Load like state error: $error');
@@ -1443,6 +1462,58 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                   color: const Color(0xFF111827),
                   height: 1.3,
                 ),
+              ),
+              const SizedBox(height: 6),
+
+              // Chỉ số lượt nghe & lượt thích
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.headphones_rounded, size: 14, color: Color(0xFFD97706)),
+                        const SizedBox(width: 4),
+                        Text(
+                          '$_listenCount lượt nghe',
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFFD97706),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEE2E2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.favorite_rounded, size: 14, color: Color(0xFFDC2626)),
+                        const SizedBox(width: 4),
+                        Text(
+                          '$_likeCount lượt thích',
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFFDC2626),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
 
               // Mô tả audio hiển thị NGAY DƯỚI tiêu đề (có xử lý thu gọn/đọc thêm)

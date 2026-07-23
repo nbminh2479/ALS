@@ -16,6 +16,7 @@ class _PlaylistItem {
     this.creatorName,
     this.durationSeconds,
     this.listenCount,
+    this.likeCount,
   });
 
   final String playlistItemId;
@@ -24,6 +25,7 @@ class _PlaylistItem {
   final String? creatorName;
   final int? durationSeconds;
   final int? listenCount;
+  final int? likeCount;
 }
 
 /// Màn hình Chi tiết Danh sách phát — Hiển thị các bài audio có trong danh sách phát.
@@ -132,6 +134,22 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
         }
       }
 
+      final likeCounts = <String, int>{};
+      if (lessonIds.isNotEmpty) {
+        final likeRes = await SupabaseService.client
+            .from('playlist_items')
+            .select('lesson_id, playlists!inner(is_default_favorite)')
+            .inFilter('lesson_id', lessonIds)
+            .eq('playlists.is_default_favorite', true);
+
+        for (final row in List<Map<String, dynamic>>.from(likeRes as List)) {
+          final lId = row['lesson_id']?.toString() ?? '';
+          if (lId.isNotEmpty) {
+            likeCounts[lId] = (likeCounts[lId] ?? 0) + 1;
+          }
+        }
+      }
+
       final items = <_PlaylistItem>[];
       for (final raw in rawItems) {
         final itemId = raw['id']?.toString() ?? '';
@@ -144,6 +162,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
           final listenCount = lesson['listen_count'] as int?;
           final creatorId = lesson['creator_id']?.toString() ?? '';
           final creatorName = creatorNames[creatorId];
+          final likeCount = likeCounts[lessonId] ?? 0;
 
           items.add(
             _PlaylistItem(
@@ -153,6 +172,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
               creatorName: creatorName,
               durationSeconds: duration,
               listenCount: listenCount,
+              likeCount: likeCount,
             ),
           );
         }
@@ -537,27 +557,54 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              const SizedBox(height: 4),
                               Row(
                                 children: [
                                   if (item.creatorName != null) ...[
-                                    Text(
-                                      item.creatorName!,
-                                      style: textTheme.bodySmall?.copyWith(
-                                        fontFamily: GoogleFonts.inter().fontFamily,
-                                        color: Colors.grey.shade700,
-                                        fontWeight: FontWeight.w500,
+                                    Expanded(
+                                      child: Text(
+                                        item.creatorName!,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: textTheme.bodySmall?.copyWith(
+                                          fontFamily: GoogleFonts.inter().fontFamily,
+                                          color: Colors.grey.shade700,
+                                          fontWeight: FontWeight.w500,
+                                        ),
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
                                   ],
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
                                   Text(
-                                    '⏱ ${_formatDuration(item.durationSeconds)}',
+                                    '🎧 ${item.listenCount ?? 0}',
                                     style: textTheme.bodySmall?.copyWith(
                                       fontFamily: GoogleFonts.inter().fontFamily,
-                                      color: Colors.grey.shade600,
+                                      color: Colors.grey.shade700,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '❤️ ${item.likeCount ?? 0}',
+                                    style: textTheme.bodySmall?.copyWith(
+                                      fontFamily: GoogleFonts.inter().fontFamily,
+                                      color: Colors.grey.shade700,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (item.durationSeconds != null) ...[
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '⏱ ${_formatDuration(item.durationSeconds)}',
+                                      style: textTheme.bodySmall?.copyWith(
+                                        fontFamily: GoogleFonts.inter().fontFamily,
+                                        color: Colors.grey.shade600,
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ],

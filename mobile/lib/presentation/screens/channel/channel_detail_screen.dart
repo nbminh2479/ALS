@@ -106,8 +106,33 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
         followerCount: (followerResponse as List).length,
       );
 
-      final lessons = (lessonsResponse as List)
-          .map((raw) => _ChannelLesson.fromJson(Map<String, dynamic>.from(raw)))
+      final rawLessons = List<Map<String, dynamic>>.from(lessonsResponse as List);
+      final lessonIds = rawLessons.map((e) => e['id']?.toString() ?? '').where((id) => id.isNotEmpty).toList();
+      final likeCounts = <String, int>{};
+
+      if (lessonIds.isNotEmpty) {
+        final likeRes = await SupabaseService.client
+            .from('playlist_items')
+            .select('lesson_id, playlists!inner(is_default_favorite)')
+            .inFilter('lesson_id', lessonIds)
+            .eq('playlists.is_default_favorite', true);
+
+        for (final row in List<Map<String, dynamic>>.from(likeRes as List)) {
+          final lId = row['lesson_id']?.toString() ?? '';
+          if (lId.isNotEmpty) {
+            likeCounts[lId] = (likeCounts[lId] ?? 0) + 1;
+          }
+        }
+      }
+
+      final lessons = rawLessons
+          .map((raw) {
+            final id = raw['id']?.toString() ?? '';
+            return _ChannelLesson.fromJson(
+              Map<String, dynamic>.from(raw),
+              likeCount: likeCounts[id] ?? 0,
+            );
+          })
           .toList();
 
       final playlists = rawPlaylists
@@ -265,7 +290,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                                     title: Text(lesson.title),
                                     subtitle: Text(
                                       '${lesson.topicName ?? 'Chủ đề chưa rõ'} • ${_formatDuration(lesson.durationSeconds)}\n'
-                                      '${lesson.listenCount} lượt nghe • ${_formatDate(lesson.createdAt)}',
+                                      '${lesson.listenCount} lượt nghe • ${lesson.likeCount} lượt thích • ${_formatDate(lesson.createdAt)}',
                                     ),
                                     isThreeLine: true,
                                     trailing: isCurrent
@@ -343,6 +368,7 @@ class _ChannelLesson {
     required this.title,
     required this.durationSeconds,
     required this.listenCount,
+    required this.likeCount,
     required this.createdAt,
     this.topicName,
   });
@@ -351,10 +377,11 @@ class _ChannelLesson {
   final String title;
   final int durationSeconds;
   final int listenCount;
+  final int likeCount;
   final DateTime createdAt;
   final String? topicName;
 
-  factory _ChannelLesson.fromJson(Map<String, dynamic> json) {
+  factory _ChannelLesson.fromJson(Map<String, dynamic> json, {int likeCount = 0}) {
     final rawTopic = json['topics'];
     String? topicName;
     if (rawTopic is Map<String, dynamic>) {
@@ -368,6 +395,7 @@ class _ChannelLesson {
       title: (json['title'] ?? 'Không có tiêu đề').toString(),
       durationSeconds: (json['duration_seconds'] as num?)?.toInt() ?? 0,
       listenCount: (json['listen_count'] as num?)?.toInt() ?? 0,
+      likeCount: likeCount,
       createdAt: DateTime.tryParse(json['created_at']?.toString() ?? '') ?? DateTime.now(),
       topicName: topicName,
     );
