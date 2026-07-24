@@ -22,7 +22,7 @@ export default function UsersPage() {
   const [total, setTotal] = useState(0);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [actionMenu, setActionMenu] = useState<string | null>(null);
-  const pageSize = 20;
+  const pageSize = 10;
 
   // Lấy danh sách users
   const fetchUsers = useCallback(async () => {
@@ -262,21 +262,30 @@ export default function UsersPage() {
         </div>
 
         {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between px-4 py-3 border-t" style={{ borderColor: "var(--border)" }}>
-            <p className="text-sm text-gray-500">Trang {page + 1} / {totalPages}</p>
-            <div className="flex gap-2">
-              <button disabled={page === 0} onClick={() => setPage(page - 1)}
-                className="p-2 rounded-lg border hover:bg-gray-50 disabled:opacity-40 transition-all" style={{ borderColor: "var(--border)" }}>
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button disabled={page >= totalPages - 1} onClick={() => setPage(page + 1)}
-                className="p-2 rounded-lg border hover:bg-gray-50 disabled:opacity-40 transition-all" style={{ borderColor: "var(--border)" }}>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
+        <div className="flex items-center justify-between px-6 py-4 border-t border-gray-100 bg-gray-50/50">
+          <p className="text-xs sm:text-sm font-semibold text-gray-600">
+            Trang {page + 1} / {totalPages || 1} (Tổng {total} người dùng)
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              disabled={page === 0}
+              onClick={() => setPage(page - 1)}
+              className="p-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 transition-all shadow-xs"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="text-xs font-bold px-3 py-1 bg-white border border-gray-200 rounded-xl text-indigo-600">
+              {page + 1}
+            </span>
+            <button
+              disabled={page >= totalPages - 1 || totalPages <= 1}
+              onClick={() => setPage(page + 1)}
+              className="p-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 transition-all shadow-xs"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
-        )}
+        </div>
       </div>
 
       {/* Modal tạo tài khoản */}

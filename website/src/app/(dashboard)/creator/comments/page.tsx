@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { MessageSquare, Trash2, Reply } from "lucide-react";
+import { MessageSquare, Trash2, Reply, ChevronLeft, ChevronRight } from "lucide-react";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
 
@@ -16,22 +16,41 @@ export default function CommentsPage() {
   const [loading, setLoading] = useState(true);
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [replyContent, setReplyContent] = useState("");
+  const [page, setPage] = useState(0);
+  const [total, setTotal] = useState(0);
+  const pageSize = 10;
 
   const fetchComments = useCallback(async () => {
     setLoading(true);
     const { data: { user } } = await supabase.auth.getUser();
-    // Lấy comments trên tất cả bài học của creator
-    const { data } = await supabase
+    if (!user) { setLoading(false); return; }
+
+    const { data: myLessons } = await supabase.from("lessons").select("id").eq("creator_id", user.id);
+    const lessonIds = (myLessons || []).map((l: any) => l.id);
+
+    if (lessonIds.length === 0) {
+      setComments([]);
+      setTotal(0);
+      setLoading(false);
+      return;
+    }
+
+    const { data, count } = await supabase
       .from("comments")
-      .select("*, profiles!comments_user_id_fkey(full_name, username, avatar_url), lessons!comments_lesson_id_fkey(title)")
+      .select("*, profiles!comments_user_id_fkey(full_name, username, avatar_url), lessons!comments_lesson_id_fkey(title)", { count: "exact" })
       .eq("is_deleted", false)
-      .in("lesson_id", (await supabase.from("lessons").select("id").eq("creator_id", user!.id)).data?.map((l: any) => l.id) || [])
-      .order("created_at", { ascending: false });
+      .in("lesson_id", lessonIds)
+      .order("created_at", { ascending: false })
+      .range(page * pageSize, (page + 1) * pageSize - 1);
+
     setComments(data || []);
+    setTotal(count || 0);
     setLoading(false);
-  }, []);
+  }, [page]);
 
   useEffect(() => { fetchComments(); }, [fetchComments]);
+
+  const totalPages = Math.ceil(total / pageSize);
 
   async function handleDelete(id: string) {
     const { error } = await supabase.from("comments").update({ is_deleted: true }).eq("id", id);
@@ -115,6 +134,23 @@ export default function CommentsPage() {
           </div>
         ))}
       </div>
+
+      {/* Pagination */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between px-4 py-3 mt-4 rounded-xl border bg-white" style={{ borderColor: "var(--border)" }}>
+          <p className="text-sm text-gray-500">Trang {page + 1} / {totalPages} (Tổng {total} bình luận)</p>
+          <div className="flex gap-2">
+            <button disabled={page === 0} onClick={() => setPage(page - 1)}
+              className="p-2 rounded-lg border hover:bg-gray-50 disabled:opacity-40 transition-all" style={{ borderColor: "var(--border)" }}>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button disabled={page >= totalPages - 1} onClick={() => setPage(page + 1)}
+              className="p-2 rounded-lg border hover:bg-gray-50 disabled:opacity-40 transition-all" style={{ borderColor: "var(--border)" }}>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Users, BookOpen, ClipboardCheck, Flag, Headphones, UserCheck } from "lucide-react";
 import Link from "next/link";
 import CreatorDashboard from "./CreatorDashboard";
+import AdminDashboard from "./AdminDashboard";
 
 /**
  * Trang tổng quan — hiển thị thống kê theo role.
@@ -17,6 +18,10 @@ export default async function OverviewPage() {
     .single();
 
   const role = profile?.role || "user";
+
+  if (role === "admin") {
+    return <AdminDashboard />;
+  }
 
   if (role === "content_creator") {
     return <CreatorDashboard user={user!} />;

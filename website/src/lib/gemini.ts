@@ -202,3 +202,136 @@ Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ 
   return null;
 }
 
+export interface LessonModerationResult {
+  score: number;
+  status: 'APPROVED' | 'FLAGGED' | 'REJECTED';
+  assess: string;
+  reason: string;
+  accessibility_notes: string;
+}
+
+/**
+ * Đánh giá bài học bằng Gemini AI cho hệ thống duyệt bài tự động/bán tự động (Hybrid Lesson Moderation).
+ * Kiểm duyệt dựa trên Quy tắc ứng xử ALS & Độ phù hợp tiếp cận với học viên khiếm thị.
+ */
+export async function moderateLessonWithAI(
+  title: string,
+  description?: string,
+  topicName?: string
+): Promise<LessonModerationResult | null> {
+  const prompt = `Bạn là hệ thống kiểm duyệt nội dung AI của nền tảng audio học tập ALS (hệ thống phục vụ người khiếm thị).
+Hãy phân tích bài học mới đăng sau đây xem có vi phạm Quy tắc ứng xử hay không.
+
+THÔNG TIN BÀI HỌC:
+- Tiêu đề: "${title.replace(/"/g, '\\"')}"
+- Chủ đề: "${(topicName || 'Chưa phân loại').replace(/"/g, '\\"')}"
+- Nội dung / Mô tả: "${(description || 'Không có mô tả').replace(/"/g, '\\"')}"
+
+QUY TẮC KIỂM DUYỆT (CỰC KỲ N THIỆN, CỞI MỞ VÀ TẠO ĐIỀU KIỆN):
+1. ĐẶC BIỆT LƯU Ý: Phần mô tả ngắn gọn (như "Nhạc thư giản", "Bài 1", "Audio tự thu") LÀ HOÀN TOÀN HỢP LỆ VÀ SẠCH SẼ. Tuyệt đối KHÔNG trừ điểm hay bắt lỗi "Nghi ngờ" chỉ vì mô tả ngắn!
+2. CHỈ TRỪ ĐIỂM KHI CÓ VI PHẠM THỰC SỰ theo 7 Quy tắc ứng xử:
+   - Xúc phạm danh dự, mỉa mai khuyết tật thị giác / người khiếm thị.
+   - Xúc phạm tôn giáo, nhà nước, phản động, chia rẽ dân tộc.
+   - Nội dung khiêu dâm, quấy rối, ấu dâm, xúc phạm phụ nữ/trẻ em.
+   - Spam rác, quảng cáo cờ bạc, lừa đảo.
+
+QUY TẮC PHÂN HẠNG VÀ ĐIỂM SỐ:
+- Score 75 - 100: "APPROVED" (Bài lành mạnh, không vi phạm quy tắc. Cho điểm 85-100 để TỰ ĐỘNG DUYỆT BÀI NGAY).
+- Score 30 - 74: "FLAGGED" (Có chi tiết nghi ngờ hoặc quảng cáo rác, đưa vào HÀNG CHỜ DUYỆT THỦ CÔNG cho Admin/Reviewer).
+- Score 0 - 29: "REJECTED" (Vi phạm nghiêm trọng quy tắc ứng xử, KHÔNG ĐƯỢC DUYỆT).
+
+Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ chữ hay dấu markdown nào khác bên ngoài JSON):
+{
+  "score": <số nguyên từ 0 đến 100>,
+  "status": "<'APPROVED' | 'FLAGGED' | 'REJECTED'>",
+  "assess": "<'An toàn' | 'Nghi ngờ' | 'Vi phạm'>",
+  "reason": "<Đoạn văn giải thích ngắn gọn lý do đánh giá>",
+  "accessibility_notes": "<Gợi ý nhỏ nếu có, nhưng KHÔNG ĐƯỢC dùng làm lý do trừ điểm bài học>"
+}`;
+
+  for (const model of MODELS) {
+    try {
+      console.log(`[Gemini Lesson Moderation] Trying model: ${model}`);
+      const response = await ai.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: { responseMimeType: 'application/json' },
+      });
+
+      const text = response.text;
+      if (text) {
+        try {
+          const jsonResult = JSON.parse(text);
+          const score = typeof jsonResult.score === 'number'
+            ? jsonResult.score
+            : parseInt(jsonResult.score || '90', 10) || 90;
+
+          let status: 'APPROVED' | 'FLAGGED' | 'REJECTED' = jsonResult.status;
+          if (!status) {
+            if (score >= 75) status = 'APPROVED';
+            else if (score >= 30) status = 'FLAGGED';
+            else status = 'REJECTED';
+          }
+
+          return {
+            score,
+            status,
+            assess: jsonResult.assess || (score >= 75 ? 'An toàn' : score >= 30 ? 'Nghi ngờ' : 'Vi phạm'),
+            reason: jsonResult.reason || 'Đã kiểm duyệt qua hệ thống.',
+            accessibility_notes: jsonResult.accessibility_notes || '',
+          };
+        } catch (e) {
+          console.error(`[Gemini Lesson Moderation] JSON parse error from ${model}:`, e, text);
+          continue;
+        }
+      }
+    } catch (error) {
+      console.error(`[Gemini Lesson Moderation] Error with ${model}:`, error);
+      continue;
+    }
+  }
+
+  console.error('[Gemini Lesson Moderation] All models failed');
+  return null;
+}
+
+/**
+ * Trợ lý Học tập AI Companion (AI Tutor Bot) giải đáp thắc mắc bài học audio cho học viên.
+ */
+export async function generateAITutorReply(
+  lessonTitle: string,
+  lessonDescription: string,
+  currentTimestamp: string,
+  userQuestion: string,
+  chatHistory: { role: string; content: string }[]
+): Promise<string> {
+  const prompt = `Bạn là Trợ lý Học tập AI (AI Study Companion) của Hệ thống Audio Learning (ALS).
+Nhiệm vụ của bạn là hỗ trợ giải thích, tóm tắt và hướng dẫn học viên tiếp thu bài học audio một cách dễ hiểu, sư phạm và truyền cảm hứng.
+
+Thông tin bài học hiện tại:
+- Tiêu đề bài học: "${lessonTitle || "Bài học Audio"}"
+- Mô tả bài học: "${lessonDescription || "Không có mô tả"}"
+- Mốc thời gian học viên đang nghe: ${currentTimestamp || "00:00"}
+
+Câu hỏi của học viên: "${userQuestion}"
+
+Yêu cầu trả lời:
+1. Trả lời bằng tiếng Việt thân thiện, ngắn gọn, có cấu trúc (dùng định dạng Markdown).
+2. Tập trung giải thích sâu các khái niệm được nhắc đến trong bài học.
+3. Đưa ra 1 gợi ý ứng dụng thực tế hoặc 1 mẹo ghi nhớ.`;
+
+  for (const modelName of MODELS) {
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: [prompt],
+      });
+      if (response.text) return response.text;
+    } catch (err) {
+      console.warn(`[AI Tutor Fallback] Model ${modelName} failed, trying next...`);
+    }
+  }
+  return "Tôi hiểu thắc mắc của bạn. Bài học này nhấn mạnh vào việc lắng nghe chủ động và ghi nhớ các mốc thông tin chính. Bạn hãy tiếp tục lắng nghe các phần tiếp theo nhé!";
+}
+
+

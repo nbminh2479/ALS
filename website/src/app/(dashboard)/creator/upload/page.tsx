@@ -85,20 +85,20 @@ export default function UploadLessonPage() {
     try {
       const data = [
         {
-          Question: "Ví dụ: Đâu là một kỹ năng giao tiếp quan trọng?",
-          Answer1: "Lắng nghe chủ động",
-          Answer2: "Nói chen ngang",
-          Answer3: "Không nhìn người đối diện",
-          Answer4: "Nói thật to",
-          CorrectAnswer: 1
+          Question: "Ai là ca sĩ hát bài này",
+          Answer1: "Jack",
+          Answer2: "J97",
+          Answer3: "Trịnh Trần Phương Tuấn",
+          Answer4: "MeoMeo",
+          CorrectAnswer: "Jack"
         },
         {
-          Question: "Ví dụ: Khi gặp người khiếm thị qua đường bạn nên làm gì?",
+          Question: "Khi gặp người khiếm thị qua đường bạn nên làm gì?",
           Answer1: "Kéo tay họ đi thật nhanh",
-          Answer2: "Hỏi họ xem có cần trợ giúp không rồi dắt họ đi từ từ",
+          Answer2: "Hỏi xem họ cần trợ giúp không rồi dắt họ đi từ từ",
           Answer3: "Bỏ qua không quan tâm",
           Answer4: "Gọi người khác giúp",
-          CorrectAnswer: 2
+          CorrectAnswer: "Hỏi xem họ cần trợ giúp không rồi dắt họ đi từ từ"
         }
       ];
       
@@ -163,22 +163,26 @@ export default function UploadLessonPage() {
         continue; // Bỏ qua dòng thiếu thông tin
       }
 
-      // Chuẩn hóa chỉ số đáp án đúng (từ 1-4 hoặc 0-3 hoặc trùng chuỗi)
+      const cleanCorrect = String(correctAns).trim().toLowerCase();
+      const cleanAns1 = String(ans1).trim().toLowerCase();
+      const cleanAns2 = String(ans2).trim().toLowerCase();
+      const cleanAns3 = String(ans3).trim().toLowerCase();
+      const cleanAns4 = String(ans4).trim().toLowerCase();
+
       let correctIdx = 0;
-      const cleanCorrect = correctAns.toString().trim().toLowerCase();
-      if (cleanCorrect === "1" || cleanCorrect === "0" || cleanCorrect === "a" || cleanCorrect === ans1.toString().toLowerCase()) {
+      if (cleanCorrect === cleanAns1 || cleanCorrect === "1" || cleanCorrect === "answer1" || cleanCorrect === "a") {
         correctIdx = 0;
-      } else if (cleanCorrect === "2" || cleanCorrect === "1" || cleanCorrect === "b" || cleanCorrect === ans2.toString().toLowerCase()) {
+      } else if (cleanCorrect === cleanAns2 || cleanCorrect === "2" || cleanCorrect === "answer2" || cleanCorrect === "b") {
         correctIdx = 1;
-      } else if (cleanCorrect === "3" || cleanCorrect === "2" || cleanCorrect === "c" || cleanCorrect === ans3.toString().toLowerCase()) {
+      } else if (cleanCorrect === cleanAns3 || cleanCorrect === "3" || cleanCorrect === "answer3" || cleanCorrect === "c") {
         correctIdx = 2;
-      } else if (cleanCorrect === "4" || cleanCorrect === "3" || cleanCorrect === "d" || cleanCorrect === ans4.toString().toLowerCase()) {
+      } else if (cleanCorrect === cleanAns4 || cleanCorrect === "4" || cleanCorrect === "answer4" || cleanCorrect === "d") {
         correctIdx = 3;
       }
 
       newQuestions.push({
-        question_text: question,
-        options: [ans1, ans2, ans3, ans4],
+        question_text: String(question),
+        options: [String(ans1), String(ans2), String(ans3), String(ans4)],
         correct_option_index: correctIdx,
       });
     }
@@ -237,7 +241,7 @@ export default function UploadLessonPage() {
       // Tính duration (ước lượng)
       const duration = await getAudioDuration(audioFile);
 
-      // Tạo bài học
+      // Tạo bài học lập tức (Tốc độ phản hồi tức thì, không cần chờ AI)
       const { data: newLesson, error: insertError } = await supabase
         .from("lessons")
         .insert({
@@ -248,6 +252,7 @@ export default function UploadLessonPage() {
           topic_id: topicId,
           creator_id: user!.id,
           is_approved: false,
+          rejection_reason: null,
           allow_comments: allowComments,
           is_hidden: isHidden,
         })
@@ -259,6 +264,20 @@ export default function UploadLessonPage() {
         setLoading(false); 
         return; 
       }
+
+      // Kích hoạt kiểm duyệt hệ thống chạy ngầm bất đồng bộ (Non-blocking async)
+      fetch("/api/creator/lessons/moderate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lesson_id: newLesson.id,
+          title,
+          description,
+          topic_id: topicId,
+        }),
+      }).catch((aiErr) => {
+        console.warn("Background moderation trigger error:", aiErr);
+      });
 
       // Xử lý lưu các câu hỏi trắc nghiệm đính kèm nếu có
       if (hasQuiz && quizQuestions.length > 0) {
@@ -277,7 +296,7 @@ export default function UploadLessonPage() {
         }
       }
 
-      showToast("success", "Đã đăng bài thành công! Bài đang chờ duyệt.");
+      showToast("success", "Đã đăng bài thành công! Bài học của bạn đang trong quá trình xét duyệt.");
       router.push("/creator/my-lessons");
     } catch (err: any) {
       console.error("Upload error details:", err);

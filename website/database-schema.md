@@ -6,18 +6,21 @@ Bảng mở rộng auth.users - lưu thông tin người dùng
 
 ### Columns
 
-| Name               | Type          | Constraints |
-| ------------------ | ------------- | ----------- |
-| `id`               | `uuid`        | Primary     |
-| `role`             | `text`        |             |
-| `full_name`        | `text`        | Nullable    |
-| `avatar_url`       | `text`        | Nullable    |
-| `bio`              | `text`        | Nullable    |
-| `is_active`        | `bool`        |             |
-| `updated_at`       | `timestamptz` |             |
-| `username`         | `text`        | Unique      |
-| `username_changed` | `bool`        | Nullable    |
-| `contact_email`    | `text`        | Nullable    |
+| Name                   | Type          | Constraints |
+| ---------------------- | ------------- | ----------- |
+| `id`                   | `uuid`        | Primary     |
+| `role`                 | `text`        |             |
+| `full_name`            | `text`        | Nullable    |
+| `avatar_url`           | `text`        | Nullable    |
+| `bio`                  | `text`        | Nullable    |
+| `is_active`            | `bool`        |             |
+| `updated_at`           | `timestamptz` |             |
+| `username`             | `text`        | Unique      |
+| `username_changed`     | `bool`        | Nullable    |
+| `contact_email`        | `text`        | Nullable    |
+| `banned_until`         | `timestamptz` | Nullable    |
+| `comment_banned_until` | `timestamptz` | Nullable    |
+| `is_comment_disabled`  | `bool`        | Nullable    |
 
 ## Table `topics`
 
@@ -297,14 +300,17 @@ Khiếu nại từ content_creator khi audio bị từ chối
 
 ### Columns
 
-| Name          | Type          | Constraints |
-| ------------- | ------------- | ----------- |
-| `id`          | `uuid`        | Primary     |
-| `comment_id`  | `uuid`        | Nullable    |
-| `reporter_id` | `uuid`        | Nullable    |
-| `reason`      | `text`        |             |
-| `status`      | `text`        | Nullable    |
-| `created_at`  | `timestamptz` | Nullable    |
+| Name              | Type          | Constraints |
+| ----------------- | ------------- | ----------- |
+| `id`              | `uuid`        | Primary     |
+| `comment_id`      | `uuid`        | Nullable    |
+| `reporter_id`     | `uuid`        | Nullable    |
+| `reason`          | `text`        |             |
+| `status`          | `text`        | Nullable    |
+| `created_at`      | `timestamptz` | Nullable    |
+| `ai_result`       | `jsonb`       | Nullable    |
+| `ai_processed_at` | `timestamptz` | Nullable    |
+| `action_taken`    | `text`        | Nullable    |
 
 ## Table `email_otps`
 
@@ -326,6 +332,34 @@ Khiếu nại từ content_creator khi audio bị từ chối
 | ---------- | --------- | ----------- |
 | `date_str` | `varchar` | Primary     |
 | `last_val` | `int4`    |             |
+
+## Table `user_violations`
+
+### Columns
+
+| Name           | Type          | Constraints |
+| -------------- | ------------- | ----------- |
+| `id`           | `uuid`        | Primary     |
+| `user_id`      | `uuid`        |             |
+| `comment_id`   | `uuid`        | Nullable    |
+| `report_id`    | `uuid`        | Nullable    |
+| `score`        | `int4`        |             |
+| `assess`       | `text`        |             |
+| `reason`       | `text`        |             |
+| `severity`     | `text`        |             |
+| `action_taken` | `text`        |             |
+| `created_at`   | `timestamptz` |             |
+
+## Table `system_settings`
+
+### Columns
+
+| Name         | Type          | Constraints |
+| ------------ | ------------- | ----------- |
+| `key`        | `text`        | Primary     |
+| `value`      | `jsonb`       |             |
+| `updated_at` | `timestamptz` |             |
+| `updated_by` | `uuid`        | Nullable    |
 
 ## RLS Policies
 
@@ -481,11 +515,25 @@ Khiếu nại từ content_creator khi audio bị từ chối
 
 | Policy                    | Command | Roles  | Action     | USING  | WITH CHECK |
 | ------------------------- | ------- | ------ | ---------- | ------ | ---------- |
-| `Cho phép tất cả báo cáo` | ALL     | public | PERMISSIVE | `true` | —<br />    |
+| `Cho phép tất cả báo cáo` | ALL     | public | PERMISSIVE | `true` | —          |
+
+### `user_violations`
+
+| Policy                         | Command | Roles         | Action     | USING                                       | WITH CHECK |
+| ------------------------------ | ------- | ------------- | ---------- | ------------------------------------------- | ---------- |
+| `user_violations_select_admin` | SELECT  | authenticated | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —          |
+| `user_violations_insert_admin` | ALL     | authenticated | PERMISSIVE | `true`                                      | —          |
+
+### `system_settings`
+
+| Policy                       | Command | Roles         | Action     | USING  | WITH CHECK |
+| ---------------------------- | ------- | ------------- | ---------- | ------ | ---------- |
+| `system_settings_select_all` | SELECT  | authenticated | PERMISSIVE | `true` | —          |
+| `system_settings_admin`      | ALL     | authenticated | PERMISSIVE | `true` | —          |
 
 II. Cú pháp SQL của các bảng
 
--- WARNING: This schema is for context only and is not meant to be run.
+-- -- WARNING: This schema is for context only and is not meant to be run.
 -- Table order and constraints may not be valid for execution.
 
 CREATE TABLE public.profiles (
@@ -499,6 +547,9 @@ updated_at timestamp with time zone NOT NULL DEFAULT now(),
 username text NOT NULL UNIQUE,
 username_changed boolean DEFAULT false,
 contact_email text,
+banned_until timestamp with time zone,
+comment_banned_until timestamp with time zone,
+is_comment_disabled boolean DEFAULT false,
 CONSTRAINT profiles_pkey PRIMARY KEY (id),
 CONSTRAINT profiles_id_fkey FOREIGN KEY (id) REFERENCES auth.users(id)
 );
@@ -722,6 +773,9 @@ reporter_id uuid,
 reason text NOT NULL,
 status text DEFAULT 'pending'::text CHECK (status = ANY (ARRAY['pending'::text, 'resolved'::text, 'dismissed'::text])),
 created_at timestamp with time zone DEFAULT now(),
+ai_result jsonb,
+ai_processed_at timestamp with time zone,
+action_taken text,
 CONSTRAINT comment_reports_pkey PRIMARY KEY (id),
 CONSTRAINT comment_reports_comment_id_fkey FOREIGN KEY (comment_id) REFERENCES public.comments(id),
 CONSTRAINT comment_reports_reporter_id_fkey FOREIGN KEY (reporter_id) REFERENCES public.profiles(id)
@@ -738,4 +792,28 @@ CREATE TABLE public.application_code_seq (
 date_str character varying NOT NULL,
 last_val integer NOT NULL DEFAULT 1000,
 CONSTRAINT application_code_seq_pkey PRIMARY KEY (date_str)
+);
+CREATE TABLE public.user_violations (
+id uuid NOT NULL DEFAULT gen_random_uuid(),
+user_id uuid NOT NULL,
+comment_id uuid,
+report_id uuid,
+score integer NOT NULL DEFAULT 0,
+assess text NOT NULL,
+reason text NOT NULL,
+severity text NOT NULL CHECK (severity = ANY (ARRAY['severe'::text, 'mild'::text])),
+action_taken text NOT NULL,
+created_at timestamp with time zone NOT NULL DEFAULT now(),
+CONSTRAINT user_violations_pkey PRIMARY KEY (id),
+CONSTRAINT user_violations_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.profiles(id),
+CONSTRAINT user_violations_comment_id_fkey FOREIGN KEY (comment_id) REFERENCES public.comments(id),
+CONSTRAINT user_violations_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.comment_reports(id)
+);
+CREATE TABLE public.system_settings (
+key text NOT NULL,
+value jsonb NOT NULL,
+updated_at timestamp with time zone NOT NULL DEFAULT now(),
+updated_by uuid,
+CONSTRAINT system_settings_pkey PRIMARY KEY (key),
+CONSTRAINT system_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.profiles(id)
 );

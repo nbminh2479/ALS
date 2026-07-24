@@ -123,14 +123,16 @@ export default function Header({ role, username, fullName, avatarUrl }: HeaderPr
           {/* Notifications Dropdown */}
           {showNotifications && (
             <>
-              <div className="fixed inset-0 z-40" onClick={() => setShowNotifications(false)} />
-              <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-xl border bg-white z-50 animate-scale-in flex flex-col"
-                style={{ borderColor: "var(--border)", boxShadow: "var(--shadow-lg)", maxHeight: '80vh' }}>
-                <div className="p-3 border-b flex justify-between items-center" style={{ borderColor: "var(--border)" }}>
-                  <p className="text-sm font-bold text-gray-900">Thông báo</p>
+              <div className="fixed inset-0 z-40 bg-black/20 sm:bg-transparent backdrop-blur-[2px] sm:backdrop-blur-none" onClick={() => setShowNotifications(false)} />
+              <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-auto sm:mt-2 sm:w-85 rounded-2xl border bg-white z-50 animate-scale-in flex flex-col shadow-2xl overflow-hidden"
+                style={{ borderColor: "var(--border)", maxHeight: '80vh' }}>
+                <div className="p-3.5 border-b flex justify-between items-center bg-gray-50/50" style={{ borderColor: "var(--border)" }}>
+                  <p className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-indigo-600" /> Thông báo
+                  </p>
                   {unreadCount > 0 && (
-                    <button onClick={markAllAsRead} className="text-xs text-indigo-600 font-medium hover:underline flex items-center gap-1">
-                      <Check className="w-3 h-3" /> Đánh dấu đã đọc
+                    <button onClick={markAllAsRead} className="text-xs text-indigo-600 font-bold hover:underline flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5" /> Đánh dấu đã đọc
                     </button>
                   )}
                 </div>

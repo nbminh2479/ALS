@@ -125,9 +125,10 @@ const reviewerNav: NavGroup[] = [
     ],
   },
   {
-    title: "Duyệt bài",
+    title: "Duyệt bài & Phản hồi",
     items: [
-      { label: "Chờ duyệt", href: "/reviews", icon: ClipboardCheck },
+      { label: "Duyệt bài", href: "/reviews", icon: ClipboardCheck },
+      { label: "Khiếu nại", href: "/complaints", icon: AlertTriangle },
     ],
   },
   {

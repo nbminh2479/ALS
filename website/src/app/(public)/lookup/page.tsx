@@ -187,11 +187,21 @@ export default function LookupPage() {
       )}
 
       {hasSession && (
-        <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded-xl mb-6 flex items-center justify-between">
-          <div className="text-sm">
-            <span className="font-semibold">Đã xác thực: </span> {email}
+        <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded-2xl mb-6 flex items-center justify-between shadow-xs">
+          <div className="text-sm font-semibold">
+            <span className="opacity-80 font-normal">Đã xác thực Email: </span> {email}
           </div>
-          <button onClick={() => { setHasSession(false); setApplications(null); setOtpCode(""); }} className="text-xs font-medium bg-white border border-green-300 px-3 py-1.5 rounded-lg hover:bg-green-100">
+          <button 
+            onClick={async () => {
+              try { await fetch("/api/applications/lookup", { method: "DELETE" }); } catch(e) {}
+              setHasSession(false); 
+              setApplications(null); 
+              setOtpCode("");
+              setEmail("");
+              showToast("info", "Đã thoát phiên tra cứu email cũ.");
+            }} 
+            className="text-xs font-bold bg-white border border-green-300 text-green-900 px-3.5 py-1.5 rounded-xl hover:bg-green-100 transition-colors"
+          >
             Tra cứu email khác
           </button>
         </div>
