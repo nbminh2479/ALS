@@ -28,12 +28,12 @@ export default function CreatorComplaintsPage() {
       .order("created_at", { ascending: false });
     setComplaints(data || []);
 
-    // Lấy bài bị từ chối (có rejection_reason)
+    // Lấy chính xác bài học đang ở trạng thái bị từ chối (is_approved = false)
     const { data: rejected } = await supabase
       .from("lessons")
-      .select("id, title, rejection_reason")
+      .select("id, title, rejection_reason, is_approved")
       .eq("creator_id", user!.id)
-      .not("rejection_reason", "is", null);
+      .eq("is_approved", false);
     setRejectedLessons(rejected || []);
     setLoading(false);
   }, []);

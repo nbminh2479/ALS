@@ -13,7 +13,9 @@ import {
   Zap,
   RefreshCw,
   Sliders,
-  AlertCircle
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight
 } from "lucide-react";
 import { formatDateTime, formatStatus } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
@@ -53,6 +55,9 @@ export default function ReportsPage() {
   const [activeTab, setActiveTab] = useState<"comments" | "lessons">("comments");
   const [statusFilter, setStatusFilter] = useState("pending");
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(0);
+  const [total, setTotal] = useState(0);
+  const pageSize = 10;
 
   // System settings for AI Moderation
   const [aiEnabled, setAiEnabled] = useState(true);
@@ -124,18 +129,19 @@ export default function ReportsPage() {
           comment:comments!comment_reports_comment_id_fkey(
             id, content, is_deleted, user_id,
             author:profiles!comments_user_id_fkey(full_name, username, role),
-            lesson:lessons!comments_lesson_id_fkey(title)
+            lesson:comments_lesson_id_fkey(title)
           )
-        `)
+        `, { count: "exact" })
         .order("created_at", { ascending: false });
 
       if (statusFilter) query = query.eq("status", statusFilter);
 
-      const { data, error } = await query;
+      const { data, count, error } = await query.range(page * pageSize, (page + 1) * pageSize - 1);
       if (error) throw error;
 
       const rawReports = (data as any[]) || [];
       setCommentReports(rawReports);
+      setTotal(count || 0);
 
       // Đếm số lượng lượt báo cáo của từng comment_id
       const countsMap: Record<string, number> = {};
@@ -150,7 +156,7 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [supabase, statusFilter]);
+  }, [supabase, statusFilter, page]);
 
   // Fetch Lesson Reports
   const fetchLessonReports = useCallback(async () => {
@@ -158,19 +164,20 @@ export default function ReportsPage() {
     try {
       let query = supabase
         .from("reports")
-        .select("*, profiles!reports_reporter_id_fkey(full_name, username), lessons!reports_lesson_id_fkey(title, creator_id)")
+        .select("*, profiles!reports_reporter_id_fkey(full_name, username), lessons!reports_lesson_id_fkey(title, creator_id)", { count: "exact" })
         .order("created_at", { ascending: false });
 
       if (statusFilter) query = query.eq("status", statusFilter);
-      const { data, error } = await query;
+      const { data, count, error } = await query.range(page * pageSize, (page + 1) * pageSize - 1);
       if (error) throw error;
       setLessonReports(data || []);
+      setTotal(count || 0);
     } catch (e: any) {
       console.error("Lỗi tải báo cáo bài học:", e);
     } finally {
       setLoading(false);
     }
-  }, [supabase, statusFilter]);
+  }, [supabase, statusFilter, page]);
 
   useEffect(() => {
     fetchSettings();
@@ -600,6 +607,33 @@ export default function ReportsPage() {
             ))}
           </div>
         )
+      )}
+
+      {/* Pagination Bar */}
+      {Math.ceil(total / pageSize) > 1 && (
+        <div className="flex items-center justify-between px-4 py-3.5 mt-6 rounded-2xl border bg-white shadow-xs" style={{ borderColor: "var(--border)" }}>
+          <p className="text-xs sm:text-sm font-semibold text-gray-600">
+            Trang {page + 1} / {Math.ceil(total / pageSize)} (Tổng {total} báo cáo)
+          </p>
+          <div className="flex gap-2">
+            <button
+              disabled={page === 0}
+              onClick={() => setPage(page - 1)}
+              className="p-2 rounded-xl border hover:bg-gray-50 disabled:opacity-40 transition-all shadow-xs"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              disabled={page >= Math.ceil(total / pageSize) - 1}
+              onClick={() => setPage(page + 1)}
+              className="p-2 rounded-xl border hover:bg-gray-50 disabled:opacity-40 transition-all shadow-xs"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -83,3 +83,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Đã xảy ra lỗi hệ thống" }, { status: 500 });
   }
 }
+
+export async function DELETE() {
+  try {
+    const cookieStore = await cookies();
+    cookieStore.delete("guest_session");
+    return NextResponse.json({ success: true, message: "Đã xóa phiên làm việc thành công" });
+  } catch (error) {
+    return NextResponse.json({ error: "Lỗi hệ thống khi xóa phiên" }, { status: 500 });
+  }
+}

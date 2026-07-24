@@ -91,9 +91,9 @@ export async function proxy(request: NextRequest) {
     const role = profile?.role || "user";
 
     // Kiểm tra quyền truy cập theo route
-    const adminOnlyRoutes = ["/users", "/analytics", "/complaints", "/topics"];
+    const adminOnlyRoutes = ["/users", "/analytics", "/topics"];
     const creatorRoutes = ["/creator"];
-    const reviewerRoutes = ["/reviews"];
+    const reviewerRoutes = ["/reviews", "/complaints"];
 
     // Admin có quyền truy cập tất cả
     if (role === "admin") {

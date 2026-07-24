@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { BookOpen, Eye, EyeOff, Trash2, Search, Headphones, Star, PlayCircle } from "lucide-react";
+import { BookOpen, Eye, EyeOff, Trash2, Search, Headphones, Star, PlayCircle, ChevronLeft, ChevronRight } from "lucide-react";
 import { formatDateTime } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
 import Link from "next/link";
@@ -19,6 +19,9 @@ export default function MyLessonsPage() {
   const [lessons, setLessons] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [total, setTotal] = useState(0);
+  const pageSize = 10;
   
   const [mainTab, setMainTab] = useState<"audio" | "playlists" | "quizzes" | "comments">("audio");
   const [selectedLesson, setSelectedLesson] = useState<any | null>(null);
@@ -31,15 +34,19 @@ export default function MyLessonsPage() {
     const { data: { user } } = await supabase.auth.getUser();
     let query = supabase
       .from("lessons")
-      .select("*, topics!lessons_topic_id_fkey(name)")
+      .select("*, topics!lessons_topic_id_fkey(name), listening_history(count), comments(count)", { count: "exact" })
       .eq("creator_id", user!.id)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .range(page * pageSize, (page + 1) * pageSize - 1);
     if (search) query = query.ilike("title", `%${search}%`);
-    const { data } = await query;
+    const { data, count } = await query;
     const visibleLessons = (data || []).filter((l: any) => !l.rejection_reason?.startsWith("[BANNED]"));
     setLessons(visibleLessons);
+    setTotal(count || 0);
     setLoading(false);
-  }, [search]);
+  }, [search, page]);
+
+  const totalPages = Math.ceil(total / pageSize);
 
   useEffect(() => { 
     if (mainTab === "audio") fetchLessons(); 
@@ -54,10 +61,33 @@ export default function MyLessonsPage() {
 
   async function deleteLesson(id: string, e?: React.MouseEvent) {
     if (e) e.stopPropagation();
-    if (!confirm("Xóa bài học này? Thao tác không thể hoàn tác.")) return;
-    const { error } = await supabase.from("lessons").delete().eq("id", id);
-    if (error) showToast("error", error.message);
-    else { showToast("success", "Đã xóa bài học"); fetchLessons(); }
+    if (!confirm("Bạn có chắc chắn muốn xóa bài học này? Thao tác không thể hoàn tác.")) return;
+
+    try {
+      // 1. Xóa các câu hỏi trắc nghiệm liên quan
+      await supabase.from("quiz_questions").delete().eq("lesson_id", id);
+
+      // 2. Xóa các bình luận liên quan
+      await supabase.from("comments").delete().eq("lesson_id", id);
+
+      // 3. GIỮ LẠI LỊCH SỬ KHIẾU NẠI (COMPLAINTS AUDIT LOG) CHUẨN YOUTUBE
+      // Không xóa bảng complaints để giữ nguyên nhật ký kiểm duyệt transparency audit log cho Admin/Reviewer
+
+      // 4. Xóa bài học trong bảng lessons
+      const { error } = await supabase.from("lessons").delete().eq("id", id);
+      if (error) throw error;
+
+      // 5. Xóa mốc phân đoạn & ghi chú khỏi localStorage
+      try {
+        localStorage.removeItem(`als_segments_${id}`);
+        localStorage.removeItem(`als_notes_${id}`);
+      } catch (err) {}
+
+      showToast("success", "🎉 Đã xóa bài học! Lịch sử khiếu nại (nếu có) vẫn được lưu giữ trên nhật ký kiểm duyệt.");
+      fetchLessons();
+    } catch (err: any) {
+      showToast("error", "Lỗi khi xóa bài học: " + (err.message || ""));
+    }
   }
 
   if (selectedLesson) {
@@ -170,8 +200,14 @@ export default function MyLessonsPage() {
                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${l.is_hidden ? "bg-gray-100 text-gray-600" : "bg-emerald-50 text-emerald-600"}`}>
                          {l.is_hidden ? "Đã ẩn" : "Công khai"}
                        </span>
-                       <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${l.is_approved ? "bg-blue-50 text-blue-600" : "bg-amber-50 text-amber-600"}`}>
-                         {l.is_approved ? "Đã duyệt" : "Chờ duyệt"}
+                       <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                         l.is_approved 
+                           ? "bg-blue-50 text-blue-600" 
+                           : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn"))
+                           ? "bg-red-50 text-red-600"
+                           : "bg-amber-50 text-amber-600"
+                       }`}>
+                         {l.is_approved ? "Đã duyệt" : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) ? "Không được duyệt" : "Đang chờ duyệt"}
                        </span>
                     </div>
                     <div className="flex items-center gap-4 mt-1 pt-3 border-t border-gray-50">
@@ -266,9 +302,9 @@ export default function MyLessonsPage() {
                                   </div>
                               </div>
                             </div>
-                            {l.rejection_reason && (
+                            {l.rejection_reason && !l.is_approved && !l.rejection_reason.includes("Cảnh báo nghi vấn") && (
                               <div className="mt-3 text-[11px] text-red-600 bg-red-50 p-2 rounded-md border border-red-100">
-                                <span className="font-bold">Từ chối duyệt:</span> {l.rejection_reason}
+                                <span className="font-bold">Chưa được phê duyệt:</span> {l.rejection_reason.replace(/^Bài học không đạt tiêu chuẩn nội dung quy định:\s*/, "")}
                               </div>
                             )}
                           </td>
@@ -280,14 +316,18 @@ export default function MyLessonsPage() {
                                 {l.is_hidden ? "Đã ẩn" : "Công khai"}
                               </span>
                               <span className={`inline-flex w-max items-center px-2 py-0.5 rounded text-[11px] font-bold tracking-wide ${
-                                l.is_approved ? "bg-blue-100 text-blue-700" : "bg-amber-100 text-amber-700"
+                                l.is_approved 
+                                  ? "bg-blue-100 text-blue-700" 
+                                  : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn"))
+                                  ? "bg-red-100 text-red-700"
+                                  : "bg-amber-100 text-amber-700"
                               }`}>
-                                {l.is_approved ? "Đã duyệt" : "Chờ duyệt"}
+                                {l.is_approved ? "Đã duyệt" : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) ? "Không được duyệt" : "Đang chờ duyệt"}
                               </span>
                             </div>
                           </td>
                           <td className="p-4 text-sm text-gray-600 whitespace-nowrap align-top pt-5">
-                             {l.is_approved ? "Không có" : "Chưa đạt yêu cầu"}
+                             {l.is_approved ? "Không có" : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) ? "Vi phạm quy định" : "Cần xem xét"}
                           </td>
                           <td className="p-4 text-sm text-gray-600 whitespace-nowrap align-top pt-5">
                             <div className="flex flex-col">
@@ -296,10 +336,10 @@ export default function MyLessonsPage() {
                             </div>
                           </td>
                           <td className="p-4 text-sm font-medium text-gray-900 text-right align-top pt-5">
-                            {l.listen_count || 0}
+                            {l.listening_history?.[0]?.count ?? l.listen_count ?? 0}
                           </td>
                           <td className="p-4 text-sm text-gray-900 text-right align-top pt-5">
-                            {l.allow_comments ? (Math.floor(Math.random() * 5)) : "Tắt"}
+                            {l.allow_comments ? (l.comments?.[0]?.count ?? 0) : "Tắt"}
                           </td>
                           <td className="p-4 text-sm text-gray-900 text-right align-top pt-5">
                             <div className="flex flex-col items-end gap-1">
@@ -313,6 +353,31 @@ export default function MyLessonsPage() {
                   </tbody>
                 </table>
               </div>
+
+              {/* Pagination Bar */}
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between px-6 py-4 border-t border-gray-200/60 bg-white/40 backdrop-blur-md">
+                  <p className="text-xs sm:text-sm font-semibold text-gray-600">
+                    Trang {page + 1} / {totalPages} (Tổng {total} bài học)
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      disabled={page === 0}
+                      onClick={() => setPage(page - 1)}
+                      className="p-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 transition-all shadow-sm"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      disabled={page >= totalPages - 1}
+                      onClick={() => setPage(page + 1)}
+                      className="p-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 transition-all shadow-sm"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </>

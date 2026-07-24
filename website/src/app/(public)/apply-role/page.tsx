@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { UserCheck, Upload, Loader2, FileText, CheckCircle, Trash2, AlertTriangle, Calendar, Video, Search } from "lucide-react";
+import { UserCheck, Upload, Loader2, FileText, CheckCircle, Trash2, AlertTriangle, Calendar, Video, Search, RefreshCw } from "lucide-react";
 import { formatRoleName, formatDateTime, formatStatus } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
 import Link from "next/link";
@@ -35,6 +35,28 @@ export default function ApplyRolePage() {
   const latestCvUrl = existingList.length > 0 && existingList[0].evidence_urls?.length > 0 
     ? existingList[0].evidence_urls[0] 
     : null;
+
+  // Hủy phiên email cũ để người dùng ứng tuyển bằng Email khác
+  const handleSwitchEmail = async () => {
+    try {
+      await fetch("/api/applications/lookup", { method: "DELETE" });
+    } catch (e) {
+      console.error(e);
+    }
+    setHasGuestSession(false);
+    setIsOtpSent(false);
+    setExistingList([]);
+    setFiles([]);
+    setFormData(prev => ({
+      ...prev,
+      email: "",
+      otpCode: "",
+      reason: "",
+      requestedRole: "",
+      reuseCvUrl: ""
+    }));
+    showToast("info", "Đã xóa phiên email cũ. Bạn có thể nhập Email mới và bấm Gửi mã để ứng tuyển!");
+  };
 
   useEffect(() => {
     (async () => {
@@ -476,7 +498,19 @@ export default function ApplyRolePage() {
                 </div>
                 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Email *</label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-sm font-medium text-gray-700">Email *</label>
+                    {hasGuestSession && (
+                      <button
+                        type="button"
+                        onClick={handleSwitchEmail}
+                        className="text-xs text-indigo-600 font-bold hover:underline flex items-center gap-1"
+                        title="Xóa phiên email cũ để ứng tuyển bằng email mới"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" /> Dùng Email khác
+                      </button>
+                    )}
+                  </div>
                   <div className="flex gap-2">
                     <input type="email" name="email" required value={formData.email} onChange={handleChange} readOnly={isOtpSent || hasGuestSession}
                       className="w-full px-4 py-3 text-sm rounded-xl border bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-70" />
@@ -494,10 +528,12 @@ export default function ApplyRolePage() {
                     </p>
                   )}
                   {hasGuestSession && (
-                    <p className="text-xs text-green-600 mt-1.5 font-medium flex items-center gap-1">
-                      <CheckCircle className="w-3.5 h-3.5" />
-                      Email đã được xác thực
-                    </p>
+                    <div className="flex items-center justify-between mt-1.5">
+                      <p className="text-xs text-green-600 font-medium flex items-center gap-1">
+                        <CheckCircle className="w-3.5 h-3.5" />
+                        Email đã được xác thực (Phiên đã lưu)
+                      </p>
+                    </div>
                   )}
                 </div>
 
