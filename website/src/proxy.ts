@@ -40,7 +40,17 @@ export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
 
   // === Các route KHÔNG cần auth ===
-  const publicRoutes = ["/login", "/register", "/verify-email", "/verify-success", "/forgot-password", "/auth/callback", "/lookup", "/apply-role"];
+  const publicRoutes = [
+    "/login",
+    "/forgot-password",
+    "/auth/callback",
+    "/lookup",
+    "/apply-role",
+    "/api/auth/send-otp",
+    "/api/applications/lookup",
+    "/api/applications/submit",
+    "/api/applications/cancel"
+  ];
   const isPublicRoute = publicRoutes.some((route) => pathname.startsWith(route));
 
   // Nếu chưa đăng nhập và truy cập route cần auth → redirect login
@@ -59,28 +69,31 @@ export async function proxy(request: NextRequest) {
 
   // === Phân quyền theo role (chỉ khi đã đăng nhập và truy cập dashboard) ===
   if (user && !isPublicRoute && pathname !== "/") {
-    // Lấy profile + role
+    // Lấy profile + role + banned_until
     const { data: profile } = await supabase
       .from("profiles")
-      .select("role, is_active")
+      .select("role, is_active, banned_until")
       .eq("id", user.id)
       .single();
 
-    // Tài khoản bị vô hiệu hóa
-    if (profile && !profile.is_active) {
+    const isTempBanned = profile?.banned_until && new Date(profile.banned_until) > new Date();
+
+    // Tài khoản bị vô hiệu hóa hoặc tạm khóa
+    if (profile && (!profile.is_active || isTempBanned)) {
       await supabase.auth.signOut();
       const url = request.nextUrl.clone();
       url.pathname = "/login";
-      url.searchParams.set("error", "account_disabled");
+      url.searchParams.set("error", isTempBanned ? "account_suspended" : "account_disabled");
       return NextResponse.redirect(url);
     }
+
 
     const role = profile?.role || "user";
 
     // Kiểm tra quyền truy cập theo route
-    const adminOnlyRoutes = ["/users", "/analytics", "/complaints", "/topics"];
+    const adminOnlyRoutes = ["/users", "/analytics", "/topics"];
     const creatorRoutes = ["/creator"];
-    const reviewerRoutes = ["/reviews"];
+    const reviewerRoutes = ["/reviews", "/complaints"];
 
     // Admin có quyền truy cập tất cả
     if (role === "admin") {

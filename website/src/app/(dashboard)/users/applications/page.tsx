@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { CheckCircle, XCircle, FileText, Eye, Loader2, Calendar } from "lucide-react";
+import { CheckCircle, XCircle, FileText, Eye, Loader2, Calendar, Sparkles } from "lucide-react";
 import { formatRoleName, formatDateTime } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
 
@@ -16,6 +16,7 @@ export default function ApplicationsPage() {
   const [selectedApp, setSelectedApp] = useState<any>(null);
   const [reviewNote, setReviewNote] = useState("");
   const [processing, setProcessing] = useState(false);
+  const [analyzingId, setAnalyzingId] = useState<string | null>(null);
 
   // States for scheduling interview
   const [schedulingApp, setSchedulingApp] = useState<any>(null);
@@ -41,9 +42,17 @@ export default function ApplicationsPage() {
   useEffect(() => { fetchApps(); }, [fetchApps]);
 
   async function handleViewFile(path: string) {
+    let relativePath = path;
+    if (path.startsWith("http")) {
+      const parts = path.split("/role-applications/");
+      if (parts.length > 1) {
+        relativePath = parts[1];
+      }
+    }
+
     const { data, error } = await supabase.storage
       .from("role-applications")
-      .createSignedUrl(path, 3600);
+      .createSignedUrl(relativePath, 3600);
 
     if (error || !data?.signedUrl) {
       console.error("[APPS] SignedUrl error:", error);
@@ -110,6 +119,28 @@ export default function ApplicationsPage() {
     setProcessing(false);
   }
 
+  async function handleAnalyzeCV(appId: string) {
+    setAnalyzingId(appId);
+    try {
+      const res = await fetch("/api/admin/analyze-cv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ appId }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast("success", `Phân tích hoàn tất! Điểm AI: ${data.ai_score}/100`);
+        // Update the app in local state
+        setApps(prev => prev.map(a => a.id === appId ? { ...a, ai_score: data.ai_score, ai_summary: data.ai_summary } : a));
+      } else {
+        showToast("error", data.error || "Không thể phân tích CV");
+      }
+    } catch (err) {
+      showToast("error", "Lỗi hệ thống khi phân tích CV");
+    }
+    setAnalyzingId(null);
+  }
+
   const statusColors: Record<string, string> = {
     pending: "bg-yellow-100 text-yellow-700",
     approved: "bg-green-100 text-green-700",
@@ -167,13 +198,22 @@ export default function ApplicationsPage() {
                   <p className="text-xs text-gray-400">{app.email || app.profiles?.email} · Xin vai trò: <strong>{formatRoleName(app.requested_role)}</strong></p>
                 </div>
               </div>
-              <div className="flex flex-col items-end gap-1">
+              <div className="flex flex-col items-end gap-2">
                 <div className="flex items-center gap-2">
                   <span className={`text-xs font-semibold px-2 py-1 rounded-full ${statusColors[app.status]}`}>
                     {app.status === "pending" ? "Chờ duyệt" : app.status === "approved" ? "Đã duyệt" : "Từ chối"}
                   </span>
                   <span className="text-xs text-gray-400">{formatDateTime(app.created_at)}</span>
                 </div>
+                {app.ai_score !== undefined && app.ai_score !== null && (
+                  <div className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-xs font-bold shadow-sm ${
+                    app.ai_score >= 80 ? "bg-green-50 text-green-700 border-green-200" :
+                    app.ai_score >= 50 ? "bg-yellow-50 text-yellow-700 border-yellow-200" :
+                    "bg-red-50 text-red-700 border-red-200"
+                  }`}>
+                    ✨ AI Score: {app.ai_score}/100
+                  </div>
+                )}
                 {app.interview_time && (
                   <span className="text-xs font-medium text-blue-600 bg-blue-50 px-2 py-1 rounded">
                     Đã xếp lịch: {new Date(app.interview_time).toLocaleString('vi-VN')}
@@ -184,14 +224,43 @@ export default function ApplicationsPage() {
 
             <p className="mt-3 text-sm text-gray-600 bg-gray-50 p-3 rounded-lg">{app.reason}</p>
 
+            {app.ai_summary && (
+              <div className="mt-3 p-4 bg-indigo-50/50 border border-indigo-100 rounded-xl relative overflow-hidden">
+                <div className="absolute top-0 left-0 w-1 h-full bg-indigo-400"></div>
+                <p className="text-xs font-bold text-indigo-900 mb-1 flex items-center gap-1.5">
+                  ✨ Đánh giá tự động từ Gemini AI:
+                </p>
+                <div className="text-sm text-indigo-800 leading-relaxed whitespace-pre-wrap">
+                  {app.ai_summary.split('**').map((part: string, idx: number) => 
+                    idx % 2 === 1 ? <strong key={idx} className="font-extrabold text-indigo-950">{part}</strong> : part
+                  )}
+                </div>
+              </div>
+            )}
+
             {app.evidence_urls && app.evidence_urls.length > 0 && (
-              <div className="mt-3 flex gap-2 flex-wrap">
+              <div className="mt-3 flex gap-2 flex-wrap items-center">
                 {app.evidence_urls.map((path: string, i: number) => (
                   <button key={i} onClick={() => handleViewFile(path)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 transition-colors">
                     <Eye className="w-3.5 h-3.5" /> Xem file {i + 1}
                   </button>
                 ))}
+                <button
+                  onClick={() => handleAnalyzeCV(app.id)}
+                  disabled={analyzingId === app.id}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+                    app.ai_score !== null && app.ai_score !== undefined
+                      ? "bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200"
+                      : "bg-purple-600 text-white hover:bg-purple-700 shadow-sm"
+                  } disabled:opacity-50`}
+                >
+                  {analyzingId === app.id ? (
+                    <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang phân tích...</>
+                  ) : (
+                    <><Sparkles className="w-3.5 h-3.5" /> {app.ai_score !== null && app.ai_score !== undefined ? "Phân tích lại" : "✨ Phân tích CV bằng AI"}</>
+                  )}
+                </button>
               </div>
             )}
 

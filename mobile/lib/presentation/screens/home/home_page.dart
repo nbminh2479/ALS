@@ -212,7 +212,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
       'settings_tab': 'cài đặt',
       'search_tab': 'tìm kiếm',
       'lesson_tab': 'bài học',
-      'quiz_tab': 'bài kiểm tra',
       'playlist_tab': 'danh sách phát',
     };
     return map[target] ?? target;
@@ -224,7 +223,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
       'notification_tab': AppRoutes.notification,
       'settings_tab': AppRoutes.settings,
       'search_tab': AppRoutes.search,
-      'quiz_tab': AppRoutes.quiz,
       'playlist_tab': AppRoutes.playlist,
     };
 
@@ -498,7 +496,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
           child: Center(
             child: Icon(
               icon,
-              color: isSelected ? const Color(0xFFD97706) : Colors.grey.shade600,
+              color: isSelected ? const Color(0xFFFACC15) : Colors.grey.shade600,
               size: 30,
             ),
           ),

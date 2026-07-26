@@ -21,7 +21,6 @@ import '../../../core/services/voice_command_service.dart';
 import '../../widgets/voice_command_overlay.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/utils/app_navigator.dart';
-import '../quiz/quiz_screen.dart';
 
 class AudioScreenWidget extends StatefulWidget {
   const AudioScreenWidget({
@@ -91,10 +90,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   bool _isLiked = false;
   bool _isFollowingCreator = false;
   bool _isFollowLoading = false;
-  bool _isQuizPromptOpen = false;
-  bool _hasPromptedQuiz = false;
-  List<QuizAttemptGroup> _quizAttempts = [];
-  bool _isLoadingQuizAttempts = false;
+  bool _hasCompletedLesson = false;
 
   int _followerCount = 0;
   int _likeCount = 0;
@@ -140,7 +136,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       _isFavorite = widget.initialIsFavorite!;
     }
 
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 2, vsync: this);
     _tabController.addListener(_handleTabChanged);
 
     _voiceController = VoiceCommandController(
@@ -189,10 +185,9 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         }
       });
 
-      if (isCompleted && !_hasPromptedQuiz) {
-        _hasPromptedQuiz = true;
+      if (isCompleted && !_hasCompletedLesson) {
+        _hasCompletedLesson = true;
         _saveCurrentProgress(completed: true);
-        _checkForQuizAndPrompt();
       }
     });
 
@@ -242,7 +237,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         'settings_tab': AppRoutes.settings,
         'search_tab': AppRoutes.search,
         'lesson_tab': AppRoutes.lesson,
-        'quiz_tab': AppRoutes.quiz,
         'playlist_tab': AppRoutes.playlist,
       };
 
@@ -311,10 +305,8 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     String label;
     if (_currentTabIndex == 0) {
       label = 'Bình luận';
-    } else if (_currentTabIndex == 1) {
-      label = 'Audio liên quan';
     } else {
-      label = 'Lịch sử làm bài trắc nghiệm';
+      label = 'Audio liên quan';
     }
 
     SemanticsService.announce(
@@ -434,7 +426,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         _loadLikeState(),
         _loadComments(),
         _loadRelatedLessons(),
-        _loadQuizAttempts(),
       ]);
     } catch (error) {
       debugPrint('Load auxiliary data error: $error');
@@ -1940,7 +1931,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
   Widget _buildTabs(ThemeData theme) {
     return DefaultTabController(
-      length: 3,
+      length: 2,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1954,8 +1945,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
             unselectedLabelStyle: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w500),
             tabs: const [
               Tab(text: 'Bình luận'),
-              Tab(text: 'Gợi ý'),
-              Tab(text: 'Trắc nghiệm'),
+              Tab(text: 'Audio gợi ý'),
             ],
           ),
           const SizedBox(height: 12),
@@ -1966,7 +1956,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
               children: [
                 _buildCommentsTab(theme),
                 _buildRelatedTab(theme),
-                _buildQuizAttemptsTab(theme),
               ],
             ),
           ),
@@ -2275,305 +2264,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       },
     );
   }
-  Future<void> _loadQuizAttempts() async {
-    final userId = SupabaseService.currentUserId;
-    if (userId == null || _lesson == null) return;
-
-    setState(() {
-      _isLoadingQuizAttempts = true;
-    });
-
-    try {
-      final response = await SupabaseService.client
-          .from('quiz_attempts')
-          .select('created_at, is_correct, question_id')
-          .eq('user_id', userId)
-          .eq('lesson_id', _lesson!.id)
-          .order('created_at', ascending: false);
-
-      final raw = response as List<dynamic>;
-      final grouped = _groupAttempts(raw);
-
-      if (!mounted) return;
-      setState(() {
-        _quizAttempts = grouped;
-      });
-    } catch (e) {
-      debugPrint('Error loading quiz attempts: $e');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isLoadingQuizAttempts = false;
-        });
-      }
-    }
-  }
-
-  List<QuizAttemptGroup> _groupAttempts(List<dynamic> rawAttempts) {
-    if (rawAttempts.isEmpty) return [];
-
-    final groups = <QuizAttemptGroup>[];
-    List<dynamic> currentGroup = [];
-    DateTime? lastTime;
-    final Set<dynamic> currentQuestionIds = {};
-
-    for (final attempt in rawAttempts) {
-      final time = DateTime.parse(attempt['created_at'] as String).toLocal();
-      final questionId = attempt['question_id'];
-      
-      if (lastTime == null) {
-        currentGroup.add(attempt);
-        currentQuestionIds.add(questionId);
-        lastTime = time;
-      } else {
-        final difference = lastTime.difference(time).abs();
-        
-        // Điều kiện tách nhóm: Khoảng cách > 5 phút HOẶC question_id đã có trong nhóm hiện hành (lượt làm bài trước đó)
-        if (difference.inMinutes > 5 || currentQuestionIds.contains(questionId)) {
-          groups.add(_createGroupFromAttempts(currentGroup));
-          currentGroup = [attempt];
-          currentQuestionIds.clear();
-          currentQuestionIds.add(questionId);
-        } else {
-          currentGroup.add(attempt);
-          currentQuestionIds.add(questionId);
-        }
-        lastTime = time;
-      }
-    }
-    if (currentGroup.isNotEmpty) {
-      groups.add(_createGroupFromAttempts(currentGroup));
-    }
-    return groups;
-  }
-
-  QuizAttemptGroup _createGroupFromAttempts(List<dynamic> attempts) {
-    final firstTime = DateTime.parse(attempts.first['created_at'] as String).toLocal();
-    int correct = 0;
-    for (final a in attempts) {
-      if (a['is_correct'] == true) {
-        correct++;
-      }
-    }
-    return QuizAttemptGroup(
-      dateTime: firstTime,
-      correctCount: correct,
-      totalCount: attempts.length,
-    );
-  }
-
-  String _formatDateTime(DateTime dt) {
-    final day = dt.day.toString().padLeft(2, '0');
-    final month = dt.month.toString().padLeft(2, '0');
-    final year = dt.year;
-    final hour = dt.hour.toString().padLeft(2, '0');
-    final minute = dt.minute.toString().padLeft(2, '0');
-    return 'Ngày $day/$month/$year lúc $hour:$minute';
-  }
-
-  Widget _buildQuizAttemptsTab(ThemeData theme) {
-    return Column(
-      children: [
-        Expanded(
-          child: _isLoadingQuizAttempts
-              ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
-              : _quizAttempts.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16.0),
-                    child: Text(
-                      'Bạn chưa thực hiện bài kiểm tra nào cho bài học này.',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: Colors.black54,
-                      ),
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  itemCount: _quizAttempts.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final group = _quizAttempts[index];
-                    final isExcellent = group.correctCount == group.totalCount;
-                    final formattedTime = _formatDateTime(group.dateTime);
-
-                    return Semantics(
-                      container: true,
-                      label: 'Lượt làm bài thứ ${index + 1}. $formattedTime. Kết quả đúng ${group.correctCount} trên ${group.totalCount} câu hỏi.',
-                      child: Card(
-                        color: Colors.white,
-                        elevation: 1,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                        child: ListTile(
-                          leading: Icon(
-                            isExcellent ? Icons.stars_rounded : Icons.check_circle_rounded,
-                            color: isExcellent ? Colors.amber : Colors.teal,
-                            size: 32,
-                          ),
-                          title: Text(
-                            'Đúng ${group.correctCount} / ${group.totalCount} câu',
-                            style: GoogleFonts.openSans(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                              color: isExcellent ? Colors.amber.shade900 : Colors.teal.shade900,
-                            ),
-                          ),
-                          subtitle: Text(
-                            formattedTime,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: Colors.black54,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _checkForQuizAndPrompt() async {
-    try {
-      final response = await SupabaseService.client
-          .from('quiz_questions')
-          .select('id')
-          .eq('lesson_id', _currentLessonId)
-          .limit(1);
-      final list = response as List;
-      if (list.isNotEmpty && mounted) {
-        _showQuizPromptDialog();
-      }
-    } catch (e) {
-      debugPrint('Error checking quiz: $e');
-    }
-  }
-
-  void _showQuizPromptDialog() {
-    if (!mounted) return;
-    setState(() {
-      _isQuizPromptOpen = true;
-    });
-
-    final localTts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
-    final promptText = 'Bài học đã kết thúc. Bạn có muốn thực hiện bài kiểm tra trắc nghiệm không? Chạm một lần vào nửa trên màn hình để đồng ý làm bài, chạm một lần vào nửa dưới màn hình để bỏ qua.';
-    localTts.speak(promptText);
-
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (BuildContext context) {
-        return WillPopScope(
-          onWillPop: () async => false, // không cho bấm back để đóng
-          child: Scaffold(
-            backgroundColor: Colors.black.withOpacity(0.85),
-            body: Column(
-              children: [
-                // Nửa trên: Đồng ý làm bài
-                Expanded(
-                  child: Semantics(
-                    label: 'Đồng ý làm bài kiểm tra. Nhấn một lần để bắt đầu.',
-                    button: true,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        localTts.stop();
-                        setState(() {
-                          _isQuizPromptOpen = false;
-                        });
-                        Navigator.of(context).pop(); // đóng dialog
-                        _voiceController.stopListeningForVolumeButton(); // tạm dừng phím âm lượng
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => QuizScreenWidget(lessonId: _currentLessonId),
-                          ),
-                        ).then((_) {
-                          // Bật lại khi quay về
-                          _voiceController.startListeningForVolumeButton();
-                          _loadQuizAttempts(); // Cập nhật lại lịch sử trắc nghiệm ngay lập tức!
-                        });
-                      },
-                      child: Container(
-                        color: const Color(0xFF1E293B),
-                        width: double.infinity,
-                        child: Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(Icons.check_circle_rounded, size: 80, color: Colors.green),
-                              const SizedBox(height: 16),
-                              Text(
-                                'ĐỒNG Ý LÀM BÀI',
-                                style: GoogleFonts.openSans(
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const Divider(height: 4, color: Colors.white24),
-                // Nửa dưới: Bỏ qua
-                Expanded(
-                  child: Semantics(
-                    label: 'Bỏ qua bài kiểm tra. Nhấn một lần để thoát ra.',
-                    button: true,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        localTts.stop();
-                        setState(() {
-                          _isQuizPromptOpen = false;
-                        });
-                        Navigator.of(context).pop(); // đóng dialog
-                      },
-                      child: Container(
-                        color: const Color(0xFF0F172A),
-                        width: double.infinity,
-                        child: Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(Icons.cancel_rounded, size: 80, color: Colors.red),
-                              const SizedBox(height: 16),
-                              Text(
-                                'BỎ QUA',
-                                style: GoogleFonts.openSans(
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    ).then((_) {
-      if (mounted) {
-        setState(() {
-          _isQuizPromptOpen = false;
-        });
-      }
-    });
-  }
 }
 
 class _CommentThread {
@@ -2584,18 +2274,6 @@ class _CommentThread {
 
   final CommentModel parent;
   final List<CommentModel> replies;
-}
-
-class QuizAttemptGroup {
-  final DateTime dateTime;
-  final int correctCount;
-  final int totalCount;
-
-  QuizAttemptGroup({
-    required this.dateTime,
-    required this.correctCount,
-    required this.totalCount,
-  });
 }
 
 class _AddToPlaylistSheet extends StatefulWidget {

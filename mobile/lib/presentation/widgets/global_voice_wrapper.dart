@@ -124,7 +124,6 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
           'notification_tab': AppRoutes.notification,
           'settings_tab': AppRoutes.settings,
           'search_tab': AppRoutes.search,
-          'quiz_tab': AppRoutes.quiz,
           'playlist_tab': AppRoutes.playlist,
         };
         if (routeMap.containsKey(target)) {
@@ -152,7 +151,6 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
       'settings_tab': 'cài đặt',
       'search_tab': 'tìm kiếm',
       'lesson_tab': 'bài học',
-      'quiz_tab': 'bài kiểm tra',
       'playlist_tab': 'danh sách phát',
     };
     return map[target] ?? target;

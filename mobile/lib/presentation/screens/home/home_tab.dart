@@ -1394,13 +1394,13 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                           ),
                           const SizedBox(height: 6),
 
-                          // 2. Tác giả / Kênh phát
+                          // 2. Tác giả / Kênh phát (Màu xanh chàm)
                           Row(
                             children: [
                               const Icon(
                                 Icons.record_voice_over_rounded,
                                 size: 14,
-                                color: Color(0xFFD97706),
+                                color: Color(0xFF00897B),
                               ),
                               const SizedBox(width: 4),
                               Expanded(
@@ -1411,7 +1411,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                                   style: GoogleFonts.inter(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
-                                    color: const Color(0xFFD97706),
+                                    color: const Color(0xFF00897B),
                                   ),
                                 ),
                               ),
@@ -1419,16 +1419,14 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                           ),
                           const SizedBox(height: 6),
 
-                          // 3. Chỉ số gọn nhẹ: Chỉ Icon + Con số (Tiết kiệm diện tích màn hình)
-                          // Giúp hiển thị được nhiều card audio trên cùng màn hình.
-                          // Nhãn Semantics bên trên vẫn đọc đủ "lượt nghe", "lượt thích" cho người khiếm thị.
+                          // 3. Chỉ số gọn nhẹ: Chỉ Icon + Con số
                           Row(
                             children: [
-                              // Icon & số lượt nghe
+                              // Icon & số lượt nghe (Màu đen)
                               const Icon(
                                 Icons.headphones_rounded,
                                 size: 13,
-                                color: Color(0xFF92400E),
+                                color: Color(0xFF111827),
                               ),
                               const SizedBox(width: 3),
                               Text(
@@ -1436,12 +1434,12 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                                 style: GoogleFonts.inter(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF92400E),
+                                  color: const Color(0xFF111827),
                                 ),
                               ),
                               const SizedBox(width: 12),
 
-                              // Icon & số lượt thích
+                              // Icon & số lượt thích (Màu đỏ)
                               const Icon(
                                 Icons.favorite_rounded,
                                 size: 13,

@@ -25,10 +25,10 @@ export async function POST(request: Request) {
 
     const adminClient = createAdminClient();
 
-    // Lấy thông tin ứng viên
+    // Lấy thông tin ứng viên (Sử dụng liên kết khóa ngoại rõ ràng để tránh lỗi mơ hồ)
     const { data: app, error: appError } = await adminClient
       .from("role_applications")
-      .select("*, profiles(full_name, email)")
+      .select("*, profiles!role_applications_user_id_fkey(full_name)")
       .eq("id", appId)
       .single();
 
@@ -37,8 +37,19 @@ export async function POST(request: Request) {
     }
 
     // Xác định email và tên ứng viên
-    const candidateEmail = app.email || app.profiles?.email;
-    const candidateName = app.full_name || app.profiles?.full_name || "Bạn";
+    let candidateEmail = app.email;
+    let candidateName = app.full_name || app.profiles?.full_name || "Bạn";
+
+    // Fallback cho tài khoản cũ chưa lưu trực tiếp email trên role_applications
+    if (!candidateEmail && app.user_id) {
+      const { data: authUserData, error: authUserError } = await adminClient.auth.admin.getUserById(app.user_id);
+      if (!authUserError && authUserData?.user) {
+        candidateEmail = authUserData.user.email;
+        if (!candidateName || candidateName === "Bạn") {
+          candidateName = authUserData.user.user_metadata?.full_name || "Bạn";
+        }
+      }
+    }
 
     if (!candidateEmail) {
       return NextResponse.json({ error: "Không tìm thấy email của ứng viên" }, { status: 400 });

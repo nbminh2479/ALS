@@ -1,3 +1,5 @@
+/* Hallmark · redesign: ChannelTab · accessibility: high contrast, 56dp touch targets, unified AppTheme colors */
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -26,6 +28,7 @@ class _FollowedChannelItem {
 }
 
 /// Tab Kênh nội dung — Hiển thị danh sách các kênh mà người dùng đã follow.
+/// Thiết kế tối ưu trợ năng cho người khiếm thị & đồng nhất với màu sắc AppTheme.
 class ChannelTab extends StatefulWidget {
   const ChannelTab({super.key});
 
@@ -37,8 +40,14 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
   @override
   bool get wantKeepAlive => true;
 
-  static const Color _primaryBlue = Color(0xFFFACC15);
-  static const Color _dangerRed = Color(0xFFDF1519);
+  // Unified AppTheme Design Tokens (Golden Yellow #FACC15 & Teal #00897B)
+  static const Color _yellowPrimary = Color(0xFFFACC15);
+  static const Color _amberDark = Color(0xFFD97706);
+  static const Color _yellowLight = Color(0xFFFEF9C3);
+  static const Color _tealAccent = Color(0xFF00897B);
+  static const Color _tealLight = Color(0xFFE0F2F1);
+  static const Color _textDark = Color(0xFF111827);
+  static const Color _dangerRed = Color(0xFFDC2626);
 
   bool _isLoading = true;
   String? _error;
@@ -119,7 +128,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
         final fullName = (profile['full_name'] as String?)?.trim();
         final name = (fullName != null && fullName.isNotEmpty)
             ? fullName
-            : 'Kênh ẩn danh';
+            : 'Kênh giảng viên';
 
         // Lấy số người theo dõi của kênh
         final followerRes = await SupabaseService.client
@@ -171,32 +180,74 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
   }
 
   Future<void> _unfollowChannel(_FollowedChannelItem channel) async {
+    HapticFeedback.mediumImpact();
+    SemanticsService.announce('Hộp thoại xác nhận bỏ theo dõi kênh ${channel.name}', TextDirection.ltr);
+
     final userId = SupabaseService.currentUserId;
     if (userId == null) return;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Bỏ theo dõi kênh'),
-        content: Text('Bạn có chắc chắn muốn bỏ theo dõi kênh "${channel.name}"?'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.red.shade50,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.person_remove_rounded, color: _dangerRed, size: 28),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Bỏ theo dõi kênh',
+                style: GoogleFonts.lexend(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 18,
+                  color: _textDark,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Bạn có chắc chắn muốn bỏ theo dõi kênh "${channel.name}"? Bạn sẽ không nhận được thông báo bài giảng mới từ kênh này.',
+          style: GoogleFonts.lexend(fontSize: 15, color: _textDark),
+        ),
         actions: [
           TextButton(
             onPressed: () {
               HapticFeedback.lightImpact();
               Navigator.of(dialogContext).pop(false);
             },
-            child: const Text('Hủy'),
+            child: Text(
+              'Hủy',
+              style: GoogleFonts.lexend(
+                fontWeight: FontWeight.w600,
+                color: Colors.grey.shade700,
+                fontSize: 16,
+              ),
+            ),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: _dangerRed,
               foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              elevation: 2,
             ),
             onPressed: () {
               HapticFeedback.mediumImpact();
               Navigator.of(dialogContext).pop(true);
             },
-            child: const Text('Bỏ theo dõi'),
+            child: Text(
+              'Bỏ theo dõi',
+              style: GoogleFonts.lexend(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
           ),
         ],
       ),
@@ -214,7 +265,10 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
       HapticFeedback.mediumImpact();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Đã bỏ theo dõi kênh ${channel.name}')),
+        SnackBar(
+          content: Text('Đã bỏ theo dõi kênh ${channel.name}'),
+          backgroundColor: _dangerRed,
+        ),
       );
 
       SemanticsService.announce(
@@ -228,7 +282,10 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
       HapticFeedback.vibrate();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Bỏ theo dõi thất bại, vui lòng thử lại.')),
+        const SnackBar(
+          content: Text('Bỏ theo dõi thất bại, vui lòng thử lại.'),
+          backgroundColor: Colors.redAccent,
+        ),
       );
     }
   }
@@ -258,11 +315,11 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
 
     return RefreshIndicator(
       onRefresh: _loadFollowedChannels,
-      color: _primaryBlue,
+      color: _amberDark,
       child: Semantics(
         container: true,
         explicitChildNodes: true,
-        label: 'Trang danh sách các kênh bạn đã theo dõi',
+        label: 'Trang danh sách các kênh nội dung bạn đang theo dõi',
         child: _buildBody(textTheme),
       ),
     );
@@ -273,7 +330,17 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
       return Center(
         child: Semantics(
           label: 'Đang tải danh sách kênh theo dõi',
-          child: const CircularProgressIndicator(color: _primaryBlue),
+          child: const Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CircularProgressIndicator(color: _yellowPrimary, strokeWidth: 3),
+              SizedBox(height: 16),
+              Text(
+                'Đang tải danh sách kênh...',
+                style: TextStyle(color: Colors.grey, fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -285,26 +352,35 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
+              const Icon(Icons.error_outline_rounded, color: Colors.redAccent, size: 56),
+              const SizedBox(height: 16),
               Text(
                 _error!,
                 textAlign: TextAlign.center,
-                style: textTheme.bodyLarge?.copyWith(
-                  fontFamily: GoogleFonts.inter().fontFamily,
+                style: GoogleFonts.lexend(
+                  fontSize: 16,
                   color: Colors.red.shade700,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 20),
               Semantics(
                 button: true,
-                label: 'Thử lại',
-                hint: 'Chạm đúp để tải lại danh sách kênh',
+                label: 'Thử lại tải danh sách kênh',
+                hint: 'Chạm đúp để thử lại',
                 child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _yellowPrimary,
+                    foregroundColor: _textDark,
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
                   onPressed: () {
                     HapticFeedback.lightImpact();
                     _loadFollowedChannels();
                   },
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Thử lại'),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text('Thử lại', style: GoogleFonts.lexend(fontWeight: FontWeight.bold)),
                 ),
               ),
             ],
@@ -313,205 +389,256 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
       );
     }
 
-    if (_channels.isEmpty) {
-      return ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: [
-          SizedBox(
-            height: MediaQuery.of(context).size.height * 0.5,
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const ExcludeSemantics(
-                      child: Icon(
-                        Icons.subscriptions_outlined,
-                        size: 64,
-                        color: Colors.grey,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Chưa theo dõi kênh nào',
-                      style: textTheme.titleLarge?.copyWith(
-                        fontFamily: GoogleFonts.roboto().fontFamily,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Hãy tìm kiếm các kênh học tập yêu thích và bấm "Theo dõi" để không bỏ lỡ bài giảng mới.',
-                      textAlign: TextAlign.center,
-                      style: textTheme.bodyMedium?.copyWith(
-                        fontFamily: GoogleFonts.inter().fontFamily,
-                        color: Colors.grey.shade700,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-
-    return ListView.builder(
+    return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(16),
-      itemCount: _channels.length + 1,
-      itemBuilder: (context, index) {
-        if (index == 0) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Semantics(
-              header: true,
-              label: 'Danh sách ${_channels.length} kênh đã theo dõi',
-              child: ExcludeSemantics(
-                child: Text(
-                  'Các kênh đã theo dõi (${_channels.length}):',
-                  style: textTheme.titleMedium?.copyWith(
-                    fontFamily: GoogleFonts.roboto().fontFamily,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      children: [
+        // Section Title (Đồng nhất với AppTheme)
+        Semantics(
+          header: true,
+          label: 'Các kênh bạn đang theo dõi (${_channels.length} kênh)',
+          child: ExcludeSemantics(
+            child: Row(
+              children: [
+                Container(
+                  width: 4,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: _amberDark,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-              ),
+                const SizedBox(width: 8),
+                Text(
+                  'Kênh đã theo dõi (${_channels.length})',
+                  style: GoogleFonts.lexend(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: _textDark,
+                  ),
+                ),
+              ],
             ),
-          );
-        }
-
-        final channel = _channels[index - 1];
-
-        return Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.04),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
           ),
-          child: Material(
-            color: Colors.transparent,
-            child: MergeSemantics(
-              child: Semantics(
-                container: true,
-                button: true,
-                label:
-                    'Kênh ${channel.name}. ${channel.followerCount} người theo dõi. ${channel.lessonCount} bài học audio. ${channel.bio ?? ""}. Chạm hai lần để xem chi tiết kênh.',
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => _openChannelDetail(channel),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      children: [
-                        // Avatar kênh
-                        ExcludeSemantics(
-                          child: CircleAvatar(
-                            radius: 28,
-                            backgroundColor: _primaryBlue.withOpacity(0.1),
-                            backgroundImage: (channel.avatarUrl != null &&
-                                    channel.avatarUrl!.isNotEmpty)
-                                ? NetworkImage(channel.avatarUrl!)
-                                : null,
-                            child: (channel.avatarUrl == null ||
-                                    channel.avatarUrl!.isEmpty)
-                                ? const Icon(
-                                    Icons.record_voice_over_rounded,
-                                    color: _primaryBlue,
-                                    size: 28,
-                                  )
-                                : null,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
+        ),
+        const SizedBox(height: 14),
 
-                        // Thông tin kênh
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                channel.name,
-                                style: textTheme.titleMedium?.copyWith(
-                                  fontFamily: GoogleFonts.roboto().fontFamily,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 16,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+        // Channels List / Empty State
+        if (_channels.isEmpty)
+          _buildEmptyState()
+        else
+          ..._channels.map((channel) => _buildChannelCard(channel)),
+      ],
+    );
+  }
+
+  /// Visual Card cho từng Kênh giảng viên với màu chuẩn AppTheme
+  Widget _buildChannelCard(_FollowedChannelItem channel) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.shade200),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              // Main Card Clickable Area
+              Expanded(
+                child: MergeSemantics(
+                  child: Semantics(
+                    container: true,
+                    button: true,
+                    label:
+                        'Kênh ${channel.name}. ${channel.followerCount} người theo dõi. ${channel.lessonCount} bài học audio. ${channel.bio ?? ""}. Chạm hai lần để vào nghe kênh.',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _openChannelDetail(channel),
+                      child: Row(
+                        children: [
+                          // Avatar Kênh với vòng viền vàng nhạt / icon micro
+                          ExcludeSemantics(
+                            child: Container(
+                              width: 58,
+                              height: 58,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(color: _amberDark, width: 2),
+                                image: (channel.avatarUrl != null && channel.avatarUrl!.isNotEmpty)
+                                    ? DecorationImage(
+                                        image: NetworkImage(channel.avatarUrl!),
+                                        fit: BoxFit.cover,
+                                      )
+                                    : null,
+                                color: _yellowLight,
                               ),
-                              const SizedBox(height: 4),
-                              Text.rich(
-                                TextSpan(
-                                  children: [
-                                    TextSpan(
-                                      text: '${channel.followerCount} người theo dõi',
-                                      style: textTheme.bodySmall?.copyWith(
-                                        fontFamily: GoogleFonts.inter().fontFamily,
-                                        color: Colors.grey.shade700,
-                                      ),
-                                    ),
-                                    TextSpan(
-                                      text: '  •  ${channel.lessonCount} bài audio',
-                                      style: textTheme.bodySmall?.copyWith(
-                                        fontFamily: GoogleFonts.inter().fontFamily,
-                                        color: const Color(0xFFD97706),
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              if (channel.bio != null && channel.bio!.isNotEmpty) ...[
-                                const SizedBox(height: 4),
+                              child: (channel.avatarUrl == null || channel.avatarUrl!.isEmpty)
+                                  ? const Icon(
+                                      Icons.record_voice_over_rounded,
+                                      color: _amberDark,
+                                      size: 30,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+
+                          // Thông tin kênh
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
                                 Text(
-                                  channel.bio!,
-                                  style: textTheme.bodySmall?.copyWith(
-                                    fontFamily: GoogleFonts.inter().fontFamily,
-                                    color: Colors.grey.shade600,
+                                  channel.name,
+                                  style: GoogleFonts.lexend(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                    color: _textDark,
                                   ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: _yellowLight,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        '${channel.followerCount} người theo dõi',
+                                        style: GoogleFonts.lexend(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: _amberDark,
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: _tealLight,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        '${channel.lessonCount} bài audio',
+                                        style: GoogleFonts.lexend(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: _tealAccent,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (channel.bio != null && channel.bio!.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    channel.bio!,
+                                    style: GoogleFonts.lexend(
+                                      fontSize: 12,
+                                      color: Colors.grey.shade600,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
                               ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-
-                        // Nút bỏ theo dõi
-                        Semantics(
-                          button: true,
-                          label: 'Bỏ theo dõi kênh ${channel.name}',
-                          hint: 'Chạm đúp để bỏ theo dõi kênh này',
-                          child: IconButton(
-                            icon: const Icon(
-                              Icons.notifications_active,
-                              color: Color(0xFFD97706),
                             ),
-                            onPressed: () => _unfollowChannel(channel),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
+
+              const SizedBox(width: 8),
+
+              // Nút Bỏ theo dõi riêng biệt (Không bị gộp Semantics vào Card)
+              Semantics(
+                button: true,
+                label: 'Bỏ theo dõi kênh ${channel.name}',
+                hint: 'Chạm đúp để hủy theo dõi kênh này',
+                child: Material(
+                  color: Colors.red.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _unfollowChannel(channel),
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Icon(
+                        Icons.notifications_active_rounded,
+                        color: _dangerRed,
+                        size: 24,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Empty state sinh động cho Kênh
+  Widget _buildEmptyState() {
+    return Container(
+      padding: const EdgeInsets.all(32),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Column(
+        children: [
+          const ExcludeSemantics(
+            child: Icon(
+              Icons.subscriptions_outlined,
+              size: 64,
+              color: _amberDark,
             ),
           ),
-        );
-      },
+          const SizedBox(height: 16),
+          Text(
+            'Chưa theo dõi kênh nào',
+            style: GoogleFonts.lexend(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: _textDark,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Hãy khám phá và bấm "Theo dõi" các giảng viên yêu thích để nhận bài học mới nhất.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.lexend(
+              fontSize: 14,
+              color: Colors.grey.shade700,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
+

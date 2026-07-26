@@ -6,6 +6,9 @@ import { createClient } from "@/lib/supabase/client";
 import { ArrowLeft, Headphones, ThumbsUp, MessageCircle, Share2, Download, Send, MoreVertical, Trash2, Pin, CornerDownRight, X, Flag, AlertTriangle, RotateCcw, RotateCw, Repeat } from "lucide-react";
 import { formatDateTime } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
+import LessonDetailChart from "@/components/creator/LessonDetailChart";
+import InteractiveLearningSuite from "@/components/learning/InteractiveLearningSuite";
+import AdvancedAudioPlayerControls from "@/components/audio/AdvancedAudioPlayerControls";
 
 export default function AudioDetailUniqueStylePage() {
   const params = useParams();
@@ -17,6 +20,9 @@ export default function AudioDetailUniqueStylePage() {
   const [lesson, setLesson] = useState<any>(null);
   const [comments, setComments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [quizQuestions, setQuizQuestions] = useState<any[]>([]);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
   const [loadingComments, setLoadingComments] = useState(true);
   const [currentUser, setCurrentUser] = useState<any>(null);
   
@@ -65,7 +71,7 @@ export default function AudioDetailUniqueStylePage() {
     setLoading(true);
     const { data, error } = await supabase
       .from("lessons")
-      .select(`*, topics(name), profiles!lessons_creator_id_fkey(full_name, username, avatar_url, role)`)
+      .select(`*, topics(name), profiles!lessons_creator_id_fkey(full_name, username, avatar_url, role), listening_history(count)`)
       .eq("id", id)
       .single();
 
@@ -95,10 +101,24 @@ export default function AudioDetailUniqueStylePage() {
     setLoadingComments(false);
   }, [id]);
 
+  const fetchQuiz = useCallback(async () => {
+    if (!id) return;
+    const { data } = await supabase.from("quiz_questions").select("*").eq("lesson_id", id).order("order_index");
+    setQuizQuestions(data || []);
+  }, [id, supabase]);
+
   useEffect(() => {
     fetchLesson();
     fetchComments();
-  }, [fetchLesson, fetchComments]);
+    fetchQuiz();
+  }, [fetchLesson, fetchComments, fetchQuiz]);
+
+  const handleSeek = (seconds: number) => {
+    if (audioRef.current) {
+      audioRef.current.currentTime = seconds;
+      audioRef.current.play();
+    }
+  };
 
   // Handle Post Comment
   const handlePostComment = async (e: React.FormEvent, parentId: string | null = null) => {
@@ -108,12 +128,21 @@ export default function AudioDetailUniqueStylePage() {
 
     setIsSubmitting(true);
     try {
+      const { data: userProfile } = await supabase.from("profiles").select("is_comment_disabled, comment_banned_until").eq("id", currentUser.id).single();
+      const isCommentBanned = userProfile?.is_comment_disabled || (userProfile?.comment_banned_until && new Date(userProfile.comment_banned_until) > new Date());
+      if (isCommentBanned) {
+        showToast("error", "Tài khoản của bạn đã bị khóa chức năng bình luận do vi phạm Quy tắc ứng xử.");
+        setIsSubmitting(false);
+        return;
+      }
+
       const { error } = await supabase.from("comments").insert({
         lesson_id: id,
         user_id: currentUser.id,
         content: content,
         parent_comment_id: parentId
       });
+
       if (error) throw error;
       
       showToast("success", "Đã đăng bình luận");
@@ -242,13 +271,37 @@ export default function AudioDetailUniqueStylePage() {
     
     setIsReporting(true);
     try {
+      // 0. Kiểm tra xem tài khoản đã từng báo cáo bình luận này chưa
+      const { data: existingReport } = await supabase
+        .from("comment_reports")
+        .select("id")
+        .eq("comment_id", reportCommentId)
+        .eq("reporter_id", currentUser.id)
+        .maybeSingle();
+
+      if (existingReport) {
+        showToast("error", "Bạn đã báo cáo bình luận này trước đó rồi!");
+        setIsReporting(false);
+        return;
+      }
+
       // 1. Lưu báo cáo vào bảng comment_reports
-      const { error: reportError } = await supabase.from("comment_reports").insert({
+      const { data: insertedReports, error: reportError } = await supabase.from("comment_reports").insert({
         comment_id: reportCommentId,
         reporter_id: currentUser.id,
         reason: reportReason.trim()
-      });
+      }).select("id");
       if (reportError) throw reportError;
+
+      const newReportId = insertedReports?.[0]?.id;
+      if (newReportId) {
+        // Tự động kích hoạt kiểm duyệt AI ngầm (nếu đạt đủ số lượt báo cáo threshold)
+        fetch("/api/reports/process-comment-report", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reportId: newReportId }),
+        }).catch((e) => console.error("Lỗi gọi auto process comment report:", e));
+      }
 
       // 2. Lấy thông tin comment bị report
       const reportedComment = comments.find(c => c.id === reportCommentId);
@@ -280,11 +333,16 @@ export default function AudioDetailUniqueStylePage() {
       setReportCommentId(null);
       setReportReason("");
     } catch (err: any) {
-      showToast("error", "Không thể gửi báo cáo: " + err.message);
+      if (err?.code === "23505" || err?.message?.includes("unique constraint") || err?.message?.includes("comment_reports_comment_reporter_unique")) {
+        showToast("error", "Bạn đã báo cáo bình luận này trước đó rồi!");
+      } else {
+        showToast("error", "Không thể gửi báo cáo: " + err.message);
+      }
     } finally {
       setIsReporting(false);
     }
   };
+
 
   if (loading) return <div className="p-10 text-center animate-pulse">Đang tải dữ liệu...</div>;
   if (!lesson) return null;
@@ -425,6 +483,26 @@ export default function AudioDetailUniqueStylePage() {
     );
   };
 
+  const handleAudioPlay = () => {
+    if (!id) return;
+    fetch("/api/lessons/listen", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lesson_id: id }),
+    })
+      .then((res) => res.json())
+      .then((resData) => {
+        if (resData?.listen_count) {
+          setLesson((prev: any) => (prev ? { ...prev, listen_count: resData.listen_count } : prev));
+        }
+      })
+      .catch((err) => console.error("Listen track error:", err));
+  };
+
+  const historyListenCount = lesson?.listening_history?.[0]?.count || 0;
+  const commentCount = comments.length;
+  const displayListenCount = Math.max(lesson?.listen_count || 0, historyListenCount, commentCount);
+
   return (
     <div className="max-w-7xl mx-auto pb-10 animate-fade-in p-2 sm:p-6 relative">
        <button onClick={() => router.back()} className="flex items-center  gap-2 px-4 py-2 rounded-xl text-sm font-bold text-gray-600 bg-white border hover:bg-gray-50 mb-6 shadow-sm w-max">
@@ -447,37 +525,35 @@ export default function AudioDetailUniqueStylePage() {
                    <Headphones className="w-12 h-12 text-white" />
                 </div>
               </div>
-              <div className="z-10 w-full max-w-2xl bg-white/5 backdrop-blur-lg p-4 rounded-2xl border border-white/10 shadow-2xl flex flex-col gap-4">
+              <div className="z-10 w-full max-w-2xl">
                 <audio 
                   ref={audioRef}
                   controls 
                   autoPlay 
                   loop={isLooping}
-                  src={lesson.audio_url || (lesson.file_path ? supabase.storage.from("audio-lessons").getPublicUrl(lesson.file_path).data.publicUrl : "")} 
-                  className="w-full h-12 outline-none custom-audio-player"
+                  onPlay={handleAudioPlay}
+                  onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                  onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+                  src={lesson?.audio_url || (lesson?.file_path ? supabase.storage.from("audio-lessons").getPublicUrl(lesson.file_path).data.publicUrl : "")} 
+                  className="hidden"
                 />
                 
-                {/* Custom Audio Controls */}
-                <div className="flex items-center justify-center gap-6">
-                  <button onClick={() => handleSkip(-10)} className="text-white/70 hover:text-white transition-colors flex items-center gap-1.5 text-xs font-bold" title="Tua lại 10 giây">
-                    <RotateCcw className="w-5 h-5" /> -10s
-                  </button>
-                  <button onClick={toggleLoop} className={`transition-colors flex items-center gap-1.5 text-xs font-bold ${isLooping ? 'text-indigo-400' : 'text-white/70 hover:text-white'}`} title="Phát vòng lặp">
-                    <Repeat className="w-5 h-5" /> Lặp lại
-                  </button>
-                  <button onClick={() => handleSkip(10)} className="text-white/70 hover:text-white transition-colors flex items-center gap-1.5 text-xs font-bold" title="Tua tới 10 giây">
-                    +10s <RotateCw className="w-5 h-5" />
-                  </button>
-                </div>
+                {/* Bộ Tùy Chọn Âm Thanh Chuyên Sâu Advanced Audio Controls */}
+                <AdvancedAudioPlayerControls
+                  audioRef={audioRef}
+                  currentTime={currentTime}
+                  duration={duration}
+                  onSeek={handleSeek}
+                />
               </div>
             </div>
 
             <div className="p-6 sm:p-8 bg-white">
               <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
                 <div className="flex-1 min-w-[200px]">
-                  <div className="inline-block px-3 py-1 bg-indigo-50 text-indigo-600 rounded-lg text-xs font-bold mb-3 border border-indigo-100">{lesson.topics?.name || "Chưa phân loại"}</div>
-                  <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 leading-tight mb-2">{lesson.title}</h1>
-                  <p className="text-gray-500 text-sm font-medium">Đăng vào {formatDateTime(lesson.created_at)} • {lesson.listen_count || 0} lượt nghe</p>
+                  <div className="inline-block px-3 py-1 bg-indigo-50 text-indigo-600 rounded-lg text-xs font-bold mb-3 border border-indigo-100">{lesson?.topics?.name || "Chưa phân loại"}</div>
+                  <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 leading-tight mb-2">{lesson?.title}</h1>
+                  <p className="text-gray-500 text-sm font-medium">Đăng vào {formatDateTime(lesson?.created_at)} • {displayListenCount} lượt nghe</p>
                 </div>
               </div>
 
@@ -503,10 +579,40 @@ export default function AudioDetailUniqueStylePage() {
                     </button>
                   </div>
                 </div>
-                <div className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">{lesson.description || <span className="italic text-gray-400">Audio này không có lời tựa hoặc mô tả.</span>}</div>
+            <div className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">{lesson.description || <span className="italic text-gray-400">Audio này không có lời tựa hoặc mô tả.</span>}</div>
               </div>
             </div>
           </div>
+
+          {/* Nền tảng Học tập Audio Tương tác: Phụ đề, Ghi chú Timestamp, AI Tutor & In-Audio Quiz Checkpoint */}
+          <InteractiveLearningSuite
+            lessonId={id}
+            lessonTitle={lesson?.title || ""}
+            lessonDescription={lesson?.description || ""}
+            currentTime={currentTime}
+            duration={duration}
+            audioRef={audioRef}
+            onSeek={handleSeek}
+            quizQuestions={quizQuestions}
+          />
+
+          {/* Biểu đồ phân tích chi tiết bài học */}
+          <LessonDetailChart
+            data={Array.from({ length: 7 }).map((_, i) => {
+              const d = new Date();
+              d.setDate(d.getDate() - (6 - i));
+              const dayStr = `${d.getDate()}/${d.getMonth() + 1}`;
+              const baseCount = Math.floor(displayListenCount / 7);
+              const bonus = i === 6 ? displayListenCount % 7 : 0;
+              return {
+                date: dayStr,
+                listens: Math.max(0, baseCount + bonus),
+              };
+            })}
+            totalListens={displayListenCount}
+            ratingAvg={lesson?.avg_rating || 5.0}
+            commentsCount={comments.length}
+          />
         </div>
 
         {/* CỘT PHẢI: COMMENTS SECTION */}

@@ -33,15 +33,41 @@ export default function ComplaintsPage() {
 
   useEffect(() => { fetchComplaints(); }, [fetchComplaints]);
 
-  async function handleResolve(id: string, status: string) {
+  async function handleResolve(complaintItem: any, status: string) {
     setProcessing(true);
     const { data: { user } } = await supabase.auth.getUser();
+    
+    // 1. Cập nhật trạng thái khiếu nại
     const { error } = await supabase
       .from("complaints")
-      .update({ status, admin_response: response || null, resolved_by: user?.id, resolved_at: new Date().toISOString() })
-      .eq("id", id);
-    if (error) showToast("error", error.message);
-    else { showToast("success", "Đã xử lý khiếu nại"); setSelected(null); setResponse(""); fetchComplaints(); }
+      .update({
+        status,
+        admin_response: response || null,
+        resolved_by: user?.id,
+        resolved_at: new Date().toISOString()
+      })
+      .eq("id", complaintItem.id);
+
+    if (error) {
+      showToast("error", error.message);
+    } else {
+      // 2. Nếu chấp nhận khiếu nại (resolved), tự động phê duyệt bài học tương ứng
+      if (status === "resolved" && complaintItem.lesson_id) {
+        await supabase
+          .from("lessons")
+          .update({
+            is_approved: true,
+            approved_by: user?.id,
+            rejection_reason: null,
+          })
+          .eq("id", complaintItem.lesson_id);
+      }
+
+      showToast("success", status === "resolved" ? "Đã chấp nhận khiếu nại & duyệt bài học!" : "Đã bác bỏ khiếu nại.");
+      setSelected(null);
+      setResponse("");
+      fetchComplaints();
+    }
     setProcessing(false);
   }
 
@@ -84,7 +110,7 @@ export default function ComplaintsPage() {
               <div>
                 <p className="text-sm font-semibold text-gray-900">{c.subject}</p>
                 <p className="text-xs text-gray-400">
-                  {c.profiles?.full_name || c.profiles?.username} · Bài: {c.lessons?.title || "—"} · {formatDateTime(c.created_at)}
+                  {c.profiles?.full_name || c.profiles?.username} · Bài: {c.lessons?.title || <span className="text-amber-600 font-bold">⚠️ Audio đã bị xóa bởi tác giả</span>} · {formatDateTime(c.created_at)}
                 </p>
               </div>
               <span className={`text-xs font-semibold px-2 py-1 rounded-full self-start ${statusColors[c.status]}`}>
@@ -106,13 +132,13 @@ export default function ComplaintsPage() {
                   className="w-full px-4 py-2.5 text-sm rounded-xl border bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 mb-2"
                   style={{ borderColor: "var(--border)" }} />
                 <div className="flex gap-2">
-                  <button disabled={processing} onClick={() => handleResolve(c.id, "resolved")}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:opacity-50">
-                    {processing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Giải quyết"}
+                  <button disabled={processing} onClick={() => handleResolve(c, "resolved")}
+                    className="px-3.5 py-2 text-xs font-bold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors">
+                    {processing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "🟢 Chấp nhận & Duyệt bài"}
                   </button>
-                  <button disabled={processing} onClick={() => handleResolve(c.id, "dismissed")}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-gray-600 text-white hover:bg-gray-700 disabled:opacity-50">
-                    Bác bỏ
+                  <button disabled={processing} onClick={() => handleResolve(c, "dismissed")}
+                    className="px-3.5 py-2 text-xs font-bold rounded-xl bg-gray-600 text-white hover:bg-gray-700 disabled:opacity-50 transition-colors">
+                    🔴 Bác bỏ khiếu nại
                   </button>
                 </div>
               </div>

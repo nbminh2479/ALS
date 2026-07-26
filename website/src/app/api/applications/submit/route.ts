@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     const requestedRole = formData.get("requestedRole") as string;
     const reason = formData.get("reason") as string;
     const otpCode = formData.get("otpCode") as string;
-    const cvFile = formData.get("cvFile") as File | null;
+    const cvFiles = formData.getAll("cvFile").filter(f => f instanceof File && f.size > 0) as File[];
     
     // For authenticated users who want to reuse their CV
     const reuseCvUrl = formData.get("reuseCvUrl") as string | null;
@@ -29,6 +29,8 @@ export async function POST(request: Request) {
     const adminClient = createAdminClient();
     let cvHash = null;
     let evidenceUrls: string[] = [];
+    
+
     
     let finalEmail = email;
 
@@ -75,47 +77,55 @@ export async function POST(request: Request) {
     }
 
     // 2. Handle CV Upload and deduplication
-    if (cvFile && cvFile.size > 0) {
-      // Calculate hash for deduplication
-      const arrayBuffer = await cvFile.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-      cvHash = crypto.createHash('sha256').update(buffer).digest('hex');
-
-      // Check if hash exists
-      const { data: existingApp } = await adminClient
-        .from("role_applications")
-        .select("id")
-        .eq("cv_hash", cvHash)
-        .limit(1)
-        .single();
-
-      if (existingApp) {
-        return NextResponse.json({ error: "CV này đã được nộp trước đó. Vui lòng sử dụng file khác hoặc rút đơn cũ." }, { status: 400 });
-      }
-
-      // Upload file
-      const fileName = `${Date.now()}_${cvFile.name}`;
-      const folder = user ? user.id : 'guests';
-      const filePath = `${folder}/${fileName}`;
-
-      const { error: uploadError } = await adminClient.storage
-        .from("role-applications")
-        .upload(filePath, buffer, { contentType: cvFile.type });
-
-      if (uploadError) {
-        return NextResponse.json({ error: "Lỗi khi upload CV" }, { status: 500 });
-      }
-
-      const { data: publicUrlData } = adminClient.storage
-        .from("role-applications")
-        .getPublicUrl(filePath);
+    if (cvFiles && cvFiles.length > 0) {
+      for (const file of cvFiles) {
+        const arrayBuffer = await file.arrayBuffer();
+        const buffer = Buffer.from(arrayBuffer);
         
-      evidenceUrls = [publicUrlData.publicUrl];
+        let mimeType = file.type;
+        if (file.name.toLowerCase().endsWith(".pdf")) {
+          mimeType = "application/pdf";
+        }
+        
+
+
+        // Optional: Hash calculation per file can be done here if needed
+        // but for now we just upload them all
+        // Sanitize file name: remove Vietnamese diacritics, spaces, and special chars
+        const fileExt = file.name.split('.').pop()?.toLowerCase() || 'bin';
+        const baseName = file.name
+          .replace(/\.[^/.]+$/, '') // remove extension
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '') // remove diacritics
+          .replace(/đ/g, 'd').replace(/Đ/g, 'D') // handle đ separately
+          .replace(/[^a-zA-Z0-9_-]/g, '_') // replace non-ASCII with underscore
+          .replace(/_+/g, '_') // collapse multiple underscores
+          .substring(0, 80); // limit length
+        const fileName = `${Date.now()}_${baseName}.${fileExt}`;
+        const folder = user ? user.id : 'guests';
+        const filePath = `${folder}/${fileName}`;
+
+        const { error: uploadError } = await adminClient.storage
+          .from("role-applications")
+          .upload(filePath, buffer, { contentType: mimeType || "application/octet-stream" });
+
+        if (uploadError) {
+          console.error("[Submit] Upload error details:", JSON.stringify(uploadError), "filePath:", filePath, "mimeType:", mimeType, "bufferSize:", buffer.length);
+          return NextResponse.json({ error: `Lỗi khi upload hồ sơ: ${uploadError.message}` }, { status: 500 });
+        }
+
+        const { data: publicUrlData } = adminClient.storage
+          .from("role-applications")
+          .getPublicUrl(filePath);
+
+        evidenceUrls.push(publicUrlData.publicUrl);
+      }
     } else if (reuseCvUrl) {
       evidenceUrls = [reuseCvUrl];
     } else {
       return NextResponse.json({ error: "Vui lòng tải lên CV" }, { status: 400 });
     }
+
+
 
     // 3. Save or Update application
     const searchEmail = finalEmail;
@@ -138,7 +148,7 @@ export async function POST(request: Request) {
       reason,
       evidence_urls: evidenceUrls,
       cv_hash: cvHash,
-      status: 'pending'
+      status: 'pending',
     };
 
     if (existingPendingApp) {

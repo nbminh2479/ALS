@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { Search, UserPlus, Shield, Ban, MoreVertical, ChevronLeft, ChevronRight } from "lucide-react";
+import { Search, UserPlus, Shield, Ban, MoreVertical, ChevronLeft, ChevronRight, Key } from "lucide-react";
 import { formatRoleName, formatDateTime } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
 
@@ -22,7 +22,7 @@ export default function UsersPage() {
   const [total, setTotal] = useState(0);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [actionMenu, setActionMenu] = useState<string | null>(null);
-  const pageSize = 20;
+  const pageSize = 10;
 
   // Lấy danh sách users
   const fetchUsers = useCallback(async () => {
@@ -61,6 +61,31 @@ export default function UsersPage() {
       fetchUsers();
     }
     setActionMenu(null);
+  }
+
+  // Cấp lại mật khẩu
+  async function resetPassword(userId: string) {
+    if (!confirm("Bạn có chắc chắn muốn cấp lại mật khẩu cho user này?")) return;
+    
+    setLoading(true);
+    try {
+      const res = await fetch("/api/admin/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId }),
+      });
+      const data = await res.json();
+      if (data.error) {
+        showToast("error", "Lỗi: " + data.error);
+      } else {
+        alert(`Mật khẩu mới của user là:\n\n${data.newPassword}\n\nHãy copy và gửi cho người dùng.`);
+      }
+    } catch (err: any) {
+      showToast("error", "Lỗi hệ thống");
+    } finally {
+      setLoading(false);
+      setActionMenu(null);
+    }
   }
 
   // Vô hiệu hóa / kích hoạt tài khoản
@@ -221,6 +246,10 @@ export default function UsersPage() {
                               className={`flex items-center gap-2 w-full px-3 py-2 text-sm ${u.is_active ? "text-red-600 hover:bg-red-50" : "text-green-600 hover:bg-green-50"}`}>
                               <Ban className="w-3.5 h-3.5" /> {u.is_active ? "Vô hiệu hóa" : "Kích hoạt"}
                             </button>
+                            <button onClick={() => resetPassword(u.id)}
+                              className="flex items-center gap-2 w-full px-3 py-2 text-sm text-yellow-600 hover:bg-yellow-50">
+                              <Key className="w-3.5 h-3.5" /> Cấp lại mật khẩu
+                            </button>
                           </div>
                         </>
                       )}
@@ -233,21 +262,30 @@ export default function UsersPage() {
         </div>
 
         {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between px-4 py-3 border-t" style={{ borderColor: "var(--border)" }}>
-            <p className="text-sm text-gray-500">Trang {page + 1} / {totalPages}</p>
-            <div className="flex gap-2">
-              <button disabled={page === 0} onClick={() => setPage(page - 1)}
-                className="p-2 rounded-lg border hover:bg-gray-50 disabled:opacity-40 transition-all" style={{ borderColor: "var(--border)" }}>
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button disabled={page >= totalPages - 1} onClick={() => setPage(page + 1)}
-                className="p-2 rounded-lg border hover:bg-gray-50 disabled:opacity-40 transition-all" style={{ borderColor: "var(--border)" }}>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
+        <div className="flex items-center justify-between px-6 py-4 border-t border-gray-100 bg-gray-50/50">
+          <p className="text-xs sm:text-sm font-semibold text-gray-600">
+            Trang {page + 1} / {totalPages || 1} (Tổng {total} người dùng)
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              disabled={page === 0}
+              onClick={() => setPage(page - 1)}
+              className="p-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 transition-all shadow-xs"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="text-xs font-bold px-3 py-1 bg-white border border-gray-200 rounded-xl text-indigo-600">
+              {page + 1}
+            </span>
+            <button
+              disabled={page >= totalPages - 1 || totalPages <= 1}
+              onClick={() => setPage(page + 1)}
+              className="p-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 transition-all shadow-xs"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
-        )}
+        </div>
       </div>
 
       {/* Modal tạo tài khoản */}

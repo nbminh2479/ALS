@@ -1,3 +1,5 @@
+/* Hallmark · redesign: FavoriteTab · accessibility: high contrast, 56dp touch targets, semantic grouping, haptic feedback */
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -5,10 +7,10 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../data/models/playlist_model.dart';
 import '../../../core/services/supabase_service.dart';
-import '../../widgets/accessible_action_button.dart';
 import '../playlist/playlist_detail_screen.dart';
 
 /// Tab Yêu thích — Hiển thị các Danh sách phát và tạo danh sách phát mới.
+/// Thiết kế tối ưu trợ năng cho người khiếm thị & người dùng thông thường.
 class FavoriteTab extends StatefulWidget {
   const FavoriteTab({super.key});
 
@@ -20,7 +22,14 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
   @override
   bool get wantKeepAlive => true;
 
-  static const Color _primaryBlue = Color(0xFFFACC15);
+  // Design Tokens (Golden Yellow #FACC15 & Teal #00897B High-Contrast Theme)
+  static const Color _yellowPrimary = Color(0xFFFACC15);
+  static const Color _amberDark = Color(0xFFD97706);
+  static const Color _yellowLight = Color(0xFFFEF9C3);
+  static const Color _yellowBorder = Color(0xFFFEF08A);
+  static const Color _tealAccent = Color(0xFF00897B);
+  static const Color _textDark = Color(0xFF111827);
+  static const Color _favoriteRed = Color(0xFFDC2626);
 
   bool _isLoading = true;
   String? _error;
@@ -94,7 +103,7 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
       });
 
       SemanticsService.announce(
-        'Đã tải ${_playlists.length} danh sách phát.',
+        'Đã tải ${_playlists.length} danh sách phát yêu thích.',
         TextDirection.ltr,
       );
     } catch (e) {
@@ -109,6 +118,9 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
   }
 
   Future<void> _showCreatePlaylistDialog() async {
+    HapticFeedback.mediumImpact();
+    SemanticsService.announce('Mở hộp thoại tạo danh sách phát mới', TextDirection.ltr);
+
     final nameController = TextEditingController();
     final descController = TextEditingController();
     final formKey = GlobalKey<FormState>();
@@ -116,58 +128,130 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
     final created = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Tạo danh sách phát mới'),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Semantics(
-                textField: true,
-                label: 'Tên danh sách phát',
-                hint: 'Nhập tên danh sách phát của bạn',
-                child: TextFormField(
-                  controller: nameController,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Tên danh sách phát (*)',
-                    hintText: 'Ví dụ: Bài học Tiếng Anh, Sách nói...',
-                  ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Vui lòng nhập tên danh sách phát';
-                    }
-                    return null;
-                  },
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: const BoxDecoration(
+                color: _yellowLight,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.playlist_add_rounded, color: _amberDark, size: 32),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                'Tạo danh sách phát mới',
+                style: GoogleFonts.lexend(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 20,
+                  color: _textDark,
                 ),
               ),
-              const SizedBox(height: 12),
-              Semantics(
-                textField: true,
-                label: 'Mô tả ngắn',
-                hint: 'Nhập mô tả cho danh sách phát nếu có',
-                child: TextFormField(
-                  controller: descController,
-                  decoration: const InputDecoration(
-                    labelText: 'Mô tả (không bắt buộc)',
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: MediaQuery.of(dialogContext).size.width,
+          child: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 8),
+                Semantics(
+                  textField: true,
+                  label: 'Tên danh sách phát',
+                  hint: 'Nhập tên cho danh sách phát mới của bạn',
+                  child: TextFormField(
+                    controller: nameController,
+                    autofocus: true,
+                    style: GoogleFonts.lexend(fontSize: 17, color: _textDark, fontWeight: FontWeight.w500),
+                    decoration: InputDecoration(
+                      labelText: 'Tên danh sách phát (*)',
+                      labelStyle: GoogleFonts.lexend(color: _amberDark, fontWeight: FontWeight.bold, fontSize: 15),
+                      hintText: 'Ví dụ: Bài học Kỹ năng sống, Truyện cổ tích...',
+                      hintStyle: GoogleFonts.lexend(fontSize: 14, color: Colors.grey.shade500),
+                      filled: true,
+                      fillColor: Colors.amber.shade50.withValues(alpha: 0.5),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: _yellowBorder, width: 1.5),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: _yellowPrimary, width: 2),
+                      ),
+                    ),
+                    validator: (value) {
+                      if (value == null || value.trim().isEmpty) {
+                        return 'Vui lòng nhập tên danh sách phát';
+                      }
+                      return null;
+                    },
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 20),
+                Semantics(
+                  textField: true,
+                  label: 'Mô tả ngắn',
+                  hint: 'Nhập mô tả thêm cho danh sách phát nếu muốn',
+                  child: TextFormField(
+                    controller: descController,
+                    style: GoogleFonts.lexend(fontSize: 16, color: _textDark),
+                    decoration: InputDecoration(
+                      labelText: 'Mô tả (không bắt buộc)',
+                      labelStyle: GoogleFonts.lexend(color: Colors.grey.shade700, fontSize: 15),
+                      filled: true,
+                      fillColor: Colors.grey.shade50,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide(color: Colors.grey.shade300),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: _yellowPrimary, width: 2),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
           ),
         ),
         actions: [
           TextButton(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+            ),
             onPressed: () {
               HapticFeedback.lightImpact();
               Navigator.of(dialogContext).pop(false);
             },
-            child: const Text('Hủy'),
+            child: Text(
+              'Hủy',
+              style: GoogleFonts.lexend(
+                fontWeight: FontWeight.w600,
+                color: Colors.grey.shade700,
+                fontSize: 17,
+              ),
+            ),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: _primaryBlue,
-              foregroundColor: Colors.white,
+              backgroundColor: _yellowPrimary,
+              foregroundColor: _textDark,
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              elevation: 2,
             ),
             onPressed: () async {
               if (formKey.currentState?.validate() == true) {
@@ -175,7 +259,10 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
                 Navigator.of(dialogContext).pop(true);
               }
             },
-            child: const Text('Tạo mới'),
+            child: Text(
+              'Tạo mới',
+              style: GoogleFonts.lexend(fontWeight: FontWeight.bold, fontSize: 17),
+            ),
           ),
         ],
       ),
@@ -200,7 +287,10 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
       HapticFeedback.mediumImpact();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Đã tạo danh sách phát "$playlistName" thành công!')),
+        SnackBar(
+          content: Text('Đã tạo danh sách phát "$playlistName" thành công!'),
+          backgroundColor: _amberDark,
+        ),
       );
 
       SemanticsService.announce(
@@ -214,7 +304,10 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
       HapticFeedback.vibrate();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Tạo danh sách phát thất bại, vui lòng thử lại.')),
+        const SnackBar(
+          content: Text('Tạo danh sách phát thất bại, vui lòng thử lại.'),
+          backgroundColor: Colors.redAccent,
+        ),
       );
     }
   }
@@ -245,39 +338,41 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
   Widget build(BuildContext context) {
     super.build(context);
     final textTheme = Theme.of(context).textTheme;
-    final colorScheme = Theme.of(context).colorScheme;
 
     return RefreshIndicator(
       onRefresh: _loadPlaylists,
-      color: _primaryBlue,
+      color: _amberDark,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final contentWidth = constraints.maxWidth.clamp(320.0, 720.0).toDouble();
-          final actionButtonSize = (contentWidth * 0.12).clamp(40.0, 52.0).toDouble();
-          final sectionSpacing = (contentWidth * 0.03).clamp(10.0, 18.0).toDouble();
 
           return Semantics(
             container: true,
             explicitChildNodes: true,
             label: 'Trang các danh sách phát yêu thích',
-            child: _buildContent(textTheme, colorScheme, actionButtonSize, sectionSpacing),
+            child: _buildContent(textTheme, contentWidth),
           );
         },
       ),
     );
   }
 
-  Widget _buildContent(
-    TextTheme textTheme,
-    ColorScheme colorScheme,
-    double actionButtonSize,
-    double sectionSpacing,
-  ) {
+  Widget _buildContent(TextTheme textTheme, double contentWidth) {
     if (_isLoading) {
       return Center(
         child: Semantics(
           label: 'Đang tải danh sách phát',
-          child: const CircularProgressIndicator(color: _primaryBlue),
+          child: const Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CircularProgressIndicator(color: _yellowPrimary, strokeWidth: 3),
+              SizedBox(height: 16),
+              Text(
+                'Đang tải danh sách phát...',
+                style: TextStyle(color: Colors.grey, fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -289,22 +384,36 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
+              const Icon(Icons.error_outline_rounded, color: Colors.redAccent, size: 56),
+              const SizedBox(height: 16),
               Text(
                 _error!,
                 textAlign: TextAlign.center,
-                style: textTheme.bodyLarge?.copyWith(
-                  fontFamily: GoogleFonts.inter().fontFamily,
+                style: GoogleFonts.lexend(
+                  fontSize: 16,
                   color: Colors.red.shade700,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-              const SizedBox(height: 16),
-              ElevatedButton.icon(
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                  _loadPlaylists();
-                },
-                icon: const Icon(Icons.refresh),
-                label: const Text('Thử lại'),
+              const SizedBox(height: 20),
+              Semantics(
+                button: true,
+                label: 'Thử lại tải danh sách phát',
+                hint: 'Chạm đúp để thử lại',
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _yellowPrimary,
+                    foregroundColor: _textDark,
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onPressed: () {
+                    HapticFeedback.lightImpact();
+                    _loadPlaylists();
+                  },
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text('Thử lại', style: GoogleFonts.lexend(fontWeight: FontWeight.bold)),
+                ),
               ),
             ],
           ),
@@ -312,175 +421,342 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
       );
     }
 
+    final totalAudioCount = _playlists.fold<int>(
+      0,
+      (sum, item) => sum + (item.itemCount ?? 0),
+    );
+
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.all(sectionSpacing),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       children: [
-        // Nút Tạo danh sách phát mới
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Row(
+        // Hero Header Card (Quick Stats & Primary CTA)
+        _buildHeroHeaderCard(totalAudioCount),
+        const SizedBox(height: 20),
+
+        // Section Title
+        Semantics(
+          header: true,
+          label: 'Các danh sách phát của bạn (${_playlists.length} danh sách)',
+          child: ExcludeSemantics(
+            child: Row(
+              children: [
+                Container(
+                  width: 4,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: _amberDark,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Danh sách của bạn (${_playlists.length})',
+                  style: GoogleFonts.lexend(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: _textDark,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Playlists List / Empty State
+        if (_playlists.isEmpty)
+          _buildEmptyState()
+        else
+          ..._playlists.map((playlist) => _buildPlaylistCard(playlist)),
+      ],
+    );
+  }
+
+  /// Banner Header tổng quan với nút tạo danh sách phát nổi bật
+  Widget _buildHeroHeaderCard(int totalAudioCount) {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [_yellowLight, Color(0xFFFEF08A)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _yellowBorder, width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: _amberDark.withValues(alpha: 0.12),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              AccessibleActionButton(
-                icon: Icons.add,
-                semanticLabel: 'Tạo danh sách phát mới',
-                buttonSize: actionButtonSize,
-                fillColor: _primaryBlue,
-                borderRadius: 8,
-                onPressed: _showCreatePlaylistDialog,
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.folder_special_rounded, color: _amberDark, size: 30),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 14),
               Expanded(
-                child: Semantics(
-                  button: true,
-                  label: 'Tạo danh sách phát mới',
-                  hint: 'Chạm đúp để tạo danh sách phát cá nhân',
-                  child: InkWell(
-                    onTap: _showCreatePlaylistDialog,
-                    child: Text(
-                      'Tạo danh sách phát mới',
-                      style: textTheme.titleMedium?.copyWith(
-                        fontFamily: GoogleFonts.roboto().fontFamily,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Thư viện yêu thích',
+                      style: GoogleFonts.lexend(
+                        fontSize: 20,
                         fontWeight: FontWeight.bold,
-                        color: const Color(0xFFD97706),
+                        color: _textDark,
                       ),
                     ),
-                  ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${_playlists.length} danh sách phát • $totalAudioCount audio',
+                      style: GoogleFonts.lexend(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: _amberDark,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-        ),
-        SizedBox(height: sectionSpacing),
-
-        // Tiêu đề Header
-        Semantics(
-          header: true,
-          label: 'Các danh sách phát yêu thích',
-          child: ExcludeSemantics(
-            child: Text(
-              'Các danh sách phát:',
-              style: textTheme.titleMedium?.copyWith(
-                fontFamily: GoogleFonts.roboto().fontFamily,
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ),
-        SizedBox(height: sectionSpacing),
-
-        // Danh sách Playlist Cards
-        if (_playlists.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 32),
-            child: Text(
-              'Chưa có danh sách phát nào.',
-              textAlign: TextAlign.center,
-              style: textTheme.bodyMedium?.copyWith(
-                fontFamily: GoogleFonts.inter().fontFamily,
-                color: Colors.grey.shade600,
-              ),
-            ),
-          )
-        else
-          ..._playlists.map(
-            (playlist) => Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.04),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: MergeSemantics(
-                  child: Semantics(
-                    container: true,
-                    button: true,
-                    label:
-                        'Danh sách phát ${playlist.name}. ${playlist.isDefaultFavorite ? "Danh sách bài học yêu thích mặc định." : ""} ${playlist.itemCount ?? 0} bài audio. ${playlist.description ?? ""}. Chạm hai lần để mở danh sách bài học.',
-                    child: ListTile(
-                      onTap: () => _openPlaylistDetail(playlist),
-                      leading: CircleAvatar(
-                        backgroundColor: playlist.isDefaultFavorite
-                            ? Colors.red.shade100
-                            : _primaryBlue.withOpacity(0.1),
-                        child: Icon(
-                          playlist.isDefaultFavorite
-                              ? Icons.favorite_rounded
-                              : Icons.playlist_play_rounded,
-                          color: playlist.isDefaultFavorite
-                              ? Colors.red
-                              : const Color(0xFFD97706),
+          const SizedBox(height: 16),
+          Semantics(
+            button: true,
+            label: 'Nút Tạo danh sách phát mới',
+            hint: 'Chạm đúp để mở cửa sổ tạo danh sách phát cá nhân mới',
+            child: Material(
+              color: _yellowPrimary,
+              borderRadius: BorderRadius.circular(14),
+              elevation: 2,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: _showCreatePlaylistDialog,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.add_circle_rounded, color: _textDark, size: 24),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Tạo danh sách phát mới',
+                        style: GoogleFonts.lexend(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: _textDark,
                         ),
                       ),
-                      title: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              playlist.name,
-                              style: textTheme.titleMedium?.copyWith(
-                                fontFamily: GoogleFonts.interTight().fontFamily,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          if (playlist.isDefaultFavorite)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.red.shade50,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                'Mặc định',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.red.shade700,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      subtitle: Text(
-                        '${playlist.itemCount ?? 0} bài audio${playlist.description != null && playlist.description!.isNotEmpty ? " • ${playlist.description}" : ""}',
-                        style: textTheme.bodySmall?.copyWith(
-                          fontFamily: GoogleFonts.inter().fontFamily,
-                          color: Colors.grey.shade700,
-                        ),
-                      ),
-                      trailing: const ExcludeSemantics(
-                        child: Icon(
-                          Icons.arrow_forward_ios_rounded,
-                          color: Color(0xFFD97706),
-                          size: 20,
-                        ),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 8,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
-      ],
+        ],
+      ),
+    );
+  }
+
+  /// Visual Card cho từng Danh sách phát
+  Widget _buildPlaylistCard(PlaylistModel playlist) {
+    final isDefault = playlist.isDefaultFavorite;
+    final badgeColor = isDefault ? _favoriteRed : _amberDark;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDefault ? Colors.red.shade200 : Colors.grey.shade200,
+          width: isDefault ? 1.5 : 1.0,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        child: MergeSemantics(
+          child: Semantics(
+            container: true,
+            button: true,
+            label:
+                'Danh sách phát ${playlist.name}. ${isDefault ? "Mục yêu thích mặc định." : ""} ${playlist.itemCount ?? 0} audio. ${playlist.description ?? ""}. Chạm hai lần để xem chi tiết.',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => _openPlaylistDetail(playlist),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    // Icon Badge lớn trợ năng
+                    Container(
+                      width: 54,
+                      height: 54,
+                      decoration: BoxDecoration(
+                        color: isDefault ? Colors.red.shade50 : _yellowLight,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Icon(
+                        isDefault ? Icons.favorite_rounded : Icons.queue_music_rounded,
+                        color: badgeColor,
+                        size: 28,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+
+                    // Nội dung tiêu đề & thông tin
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            playlist.name,
+                            style: GoogleFonts.lexend(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: _textDark,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: _tealAccent.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '${playlist.itemCount ?? 0} audio',
+                                  style: GoogleFonts.lexend(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: _tealAccent,
+                                  ),
+                                ),
+                              ),
+                              if (playlist.description != null && playlist.description!.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    playlist.description!,
+                                    style: GoogleFonts.lexend(
+                                      fontSize: 12,
+                                      color: Colors.grey.shade600,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(width: 8),
+
+                    // Navigation Chevron Icon
+                    const ExcludeSemantics(
+                      child: Icon(
+                        Icons.chevron_right_rounded,
+                        color: _amberDark,
+                        size: 28,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Empty state sinh động
+  Widget _buildEmptyState() {
+    return Container(
+      padding: const EdgeInsets.all(32),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Column(
+        children: [
+          const ExcludeSemantics(
+            child: Icon(
+              Icons.music_note_outlined,
+              size: 64,
+              color: _amberDark,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Chưa có danh sách phát nào',
+            style: GoogleFonts.lexend(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: _textDark,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Tạo ngay danh sách phát đầu tiên để nhóm các bài học audio yêu thích lại với nhau.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.lexend(
+              fontSize: 14,
+              color: Colors.grey.shade700,
+            ),
+          ),
+          const SizedBox(height: 20),
+          Semantics(
+            button: true,
+            label: 'Tạo danh sách phát đầu tiên',
+            hint: 'Chạm đúp để bắt đầu tạo danh sách phát',
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _yellowPrimary,
+                foregroundColor: _textDark,
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: _showCreatePlaylistDialog,
+              icon: const Icon(Icons.add_rounded),
+              label: Text(
+                'Tạo danh sách phát',
+                style: GoogleFonts.lexend(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
+
