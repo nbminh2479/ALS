@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'config/routes/app_routes.dart';
+import 'core/services/home_data_cache.dart';
 import 'core/services/supabase_service.dart';
 import 'core/utils/app_navigator.dart';
 import 'presentation/screens/favorite/favorite_items.dart';
@@ -20,6 +21,7 @@ Future<void> main() async {
 
   try {
     await SupabaseService.initialize();
+    await HomeDataCache.instance.init();
   } catch (error, stackTrace) {
     debugPrint('[AppInit] LỖI khởi tạo: $error');
     debugPrint('[AppInit] StackTrace: $stackTrace');

@@ -28,12 +28,14 @@ class AudioScreenWidget extends StatefulWidget {
   const AudioScreenWidget({
     super.key,
     required this.lessonId,
+    this.initialLesson,
     this.initialListenCount,
     this.initialLikeCount,
     this.initialIsFavorite,
   });
 
   final String lessonId;
+  final LessonModel? initialLesson;
   final int? initialListenCount;
   final int? initialLikeCount;
   final bool? initialIsFavorite;
@@ -343,8 +345,13 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       _pushToHistory(lessonId);
     }
 
+    // Nếu có truyền initialLesson, nạp sẵn ngay từ Frame 0ms
+    final preloadedLesson = widget.initialLesson?.id == lessonId ? widget.initialLesson : null;
+
     setState(() {
-      _isLoading = true;
+      _lesson = preloadedLesson ?? _lesson;
+      _listenCount = (preloadedLesson?.listenCount ?? 0) + 1;
+      _isLoading = preloadedLesson == null;
       _errorMessage = null;
       _currentLessonId = lessonId;
       _position = Duration.zero;
@@ -352,27 +359,17 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     });
 
     try {
-      final lesson = await _lessonRepository.getLessonById(lessonId);
+      final lesson = preloadedLesson ?? await _lessonRepository.getLessonById(lessonId);
       if (requestId != _activeLoadRequestId) return;
       if (lesson == null) {
         throw Exception('Không tìm thấy audio cần phát.');
       }
 
-      // 1. Cập nhật giao diện bài học NGAY LẬP TỨC (+1 lượt nghe ngay khi click)
-      if (mounted) {
-        setState(() {
-          _lesson = lesson;
-          _listenCount = lesson.listenCount + 1;
-          _isLoading = false;
-        });
-      }
+      _lesson = lesson;
+      _listenCount = lesson.listenCount + 1;
 
-      // 2. Kích hoạt ngay các luồng dữ liệu song song (Yêu thích, Số lượt thích, Tăng lượt nghe DB, Kênh)
-      // KHÔNG CHỜ MẠNG TẢI AUDIO BUFFER XOAY XOAY MỚI LOAD!
+      // Kích hoạt tăng số lượt nghe ngầm trên database
       unawaited(_incrementListenCount(lessonId));
-      unawaited(_loadPlaylistState());
-      unawaited(_loadLikeState());
-      unawaited(_loadFollowSnapshot());
 
       final topicId = int.tryParse(lesson.topicId);
       if (topicId != null) {
@@ -383,15 +380,21 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         }
       }
 
-      // 3. Nạp URL audio và lấy vị trí đã nghe DỒN VÀO SONG SONG (Concurrent execution)
+      // Nạp ĐỒNG THỜI URL Audio, vị trí nghe dở và TOÀN BỘ METADATA (Yêu thích, Lượt thích, Follow, Bình luận, Audio liên quan)
       final posFuture = restoreFromSession
           ? Future.value(_savedPositions[lessonId] ?? Duration.zero)
           : _fetchPersistedPosition(lessonId);
 
       final audioUrl = _resolveAudioUrl(lesson.audioUrl);
+
       final results = await Future.wait<dynamic>([
         _audioPlayer.setUrl(audioUrl),
         posFuture,
+        _loadPlaylistState(),
+        _loadLikeState(),
+        _loadFollowSnapshot(),
+        _loadComments(),
+        _loadRelatedLessons(),
       ]);
 
       if (requestId != _activeLoadRequestId) return;
@@ -409,10 +412,9 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (mounted) {
         setState(() {
           _position = resumePosition;
+          _isLoading = false;
         });
       }
-
-      unawaited(_loadAuxiliaryDataForLesson(requestId));
     } catch (error) {
       if (!mounted) return;
       setState(() {

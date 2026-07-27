@@ -9,8 +9,10 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 
+import '../../../core/services/home_data_cache.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_navigator.dart';
+import '../../../data/models/lesson_model.dart';
 import '../../../data/models/topic_model.dart';
 import '../../widgets/global_voice_wrapper.dart';
 import '../audio/audio_screen.dart';
@@ -76,6 +78,18 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     super.initState();
     widget.searchFieldController?.addListener(_handleSearchChanged);
     AppNavigator.refreshHomeNotifier.addListener(_onRefreshRequested);
+
+    // Tải tức thì từ Bộ nhớ đệm RAM / Local Cache ngay từ Frame 0ms
+    final cache = HomeDataCache.instance;
+    if (cache.hasData) {
+      _topics = cache.topics ?? [];
+      _isTopicsLoading = false;
+      _continueListeningLesson = cache.continueListeningLesson;
+      _baseLessons = cache.personalizedLessons ?? [];
+      _lessons = List.from(_baseLessons);
+      _isLoading = false;
+    }
+
     _loadHomeDataFast();
   }
 
@@ -116,6 +130,13 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
 
     if (!mounted) return;
     setState(() => _isLoading = false);
+
+    // Lưu ngầm vào bộ nhớ đệm sau khi cập nhật dữ liệu mới từ Supabase
+    unawaited(HomeDataCache.instance.update(
+      topics: _topics,
+      continueListeningLesson: _continueListeningLesson,
+      personalizedLessons: _baseLessons,
+    ));
 
     unawaited(_prefetchSearchPool());
   }
@@ -683,6 +704,15 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
       orElse: () => <String, dynamic>{},
     );
 
+    LessonModel? initialLesson;
+    if (item.isNotEmpty) {
+      try {
+        initialLesson = LessonModel.fromJson(item);
+      } catch (e) {
+        debugPrint('[HomeTab] Error parsing initialLesson: $e');
+      }
+    }
+
     final initialListenCount = (item['listen_count'] as num?)?.toInt() ?? 0;
     final initialLikeCount = _likeCounts[lessonId] ?? 0;
 
@@ -690,6 +720,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
       MaterialPageRoute<void>(
         builder: (_) => AudioScreenWidget(
           lessonId: lessonId,
+          initialLesson: initialLesson,
           initialListenCount: initialListenCount,
           initialLikeCount: initialLikeCount,
         ),
