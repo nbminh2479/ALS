@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/services/supabase_service.dart';
+import '../audio/audio_screen.dart';
+import '../playlist/playlist_detail_screen.dart';
 
+/// Màn hình Chi tiết Kênh Tác giả — Redesigned với Hallmark Design & Mobile Accessibility
 class CreatorChannelDetailScreen extends StatefulWidget {
   const CreatorChannelDetailScreen({
     super.key,
@@ -20,12 +26,22 @@ class CreatorChannelDetailScreen extends StatefulWidget {
   State<CreatorChannelDetailScreen> createState() => _CreatorChannelDetailScreenState();
 }
 
-class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen> {
-  static const Color _primaryBlue = Color(0xFFFACC15);
+class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
+    with SingleTickerProviderStateMixin {
+  // Design Tokens (Golden Yellow #FACC15, Teal #00897B, Dark #111827)
+  static const Color _yellowPrimary = Color(0xFFFACC15);
+  static const Color _amberDark = Color(0xFFD97706);
+  static const Color _tealAccent = Color(0xFF00897B);
+  static const Color _textDark = Color(0xFF111827);
+  static const Color _likeRed = Color(0xFFDC2626);
 
   bool _isLoading = true;
   String? _error;
+  bool _isFollowing = false;
+  bool _isFollowLoading = false;
+  int _activeTabIndex = 0; // 0: Audio, 1: Playlists
 
+  late TabController _tabController;
   _CreatorChannelSummary? _channel;
   List<_ChannelLesson> _lessons = <_ChannelLesson>[];
   List<_PublicPlaylist> _playlists = <_PublicPlaylist>[];
@@ -33,7 +49,28 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (_tabController.indexIsChanging) {
+        setState(() {
+          _activeTabIndex = _tabController.index;
+        });
+        HapticFeedback.lightImpact();
+        _announceTabChange();
+      }
+    });
     _loadChannelData();
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  void _announceTabChange() {
+    final tabName = _activeTabIndex == 0 ? 'Audio bài giảng' : 'Danh sách phát';
+    SemanticsService.announce('Đã chuyển sang tab $tabName', TextDirection.ltr);
   }
 
   Future<void> _loadChannelData() async {
@@ -43,17 +80,34 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
     });
 
     try {
+      final currentUserId = SupabaseService.currentUserId;
+
+      // 1. Tải Profile tác giả
       final profileResponse = await SupabaseService.client
           .from('profiles')
           .select('full_name, avatar_url, bio')
           .eq('id', widget.creatorId)
           .maybeSingle();
 
+      // 2. Tải số lượng người theo dõi
       final followerResponse = await SupabaseService.client
           .from('follows')
           .select('id')
           .eq('following_id', widget.creatorId);
 
+      // 3. Kiểm tra trạng thái Theo dõi của người dùng hiện tại
+      bool isFollowing = false;
+      if (currentUserId != null) {
+        final followCheck = await SupabaseService.client
+            .from('follows')
+            .select('id')
+            .eq('follower_id', currentUserId)
+            .eq('following_id', widget.creatorId)
+            .maybeSingle();
+        isFollowing = followCheck != null;
+      }
+
+      // 4. Tải các bài Audio đã đăng công khai
       final lessonsResponse = await SupabaseService.client
           .from('lessons')
           .select('id, title, description, duration_seconds, listen_count, created_at, topics(name)')
@@ -63,6 +117,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
           .order('created_at', ascending: false)
           .limit(100);
 
+      // 5. Tải các Danh sách phát công khai
       final playlistsResponse = await SupabaseService.client
           .from('playlists')
           .select('id, name, description, created_at')
@@ -98,7 +153,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
             ? creatorName
             : (widget.creatorName?.trim().isNotEmpty == true
                 ? widget.creatorName!.trim()
-                : 'Kênh chưa rõ'),
+                : 'Tác giả'),
         avatarUrl: (creatorAvatarUrl != null && creatorAvatarUrl.isNotEmpty)
             ? creatorAvatarUrl
             : widget.creatorAvatarUrl,
@@ -147,19 +202,134 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
         _channel = channel;
         _lessons = lessons;
         _playlists = playlists;
+        _isFollowing = isFollowing;
+        _isLoading = false;
       });
+
+      SemanticsService.announce(
+        'Đã tải xong thông tin kênh tác giả ${channel.name}. Có ${_lessons.length} bài audio và ${_playlists.length} danh sách phát.',
+        TextDirection.ltr,
+      );
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = 'Không thể tải thông tin kênh: $error';
+        _error = 'Không thể tải thông tin kênh tác giả. Vui lòng thử lại sau.';
+        _isLoading = false;
       });
+      HapticFeedback.vibrate();
+    }
+  }
+
+  Future<void> _toggleFollow() async {
+    final currentUserId = SupabaseService.currentUserId;
+    if (currentUserId == null || _channel == null) return;
+
+    setState(() {
+      _isFollowLoading = true;
+    });
+
+    try {
+      if (_isFollowing) {
+        await SupabaseService.client
+            .from('follows')
+            .delete()
+            .eq('follower_id', currentUserId)
+            .eq('following_id', widget.creatorId);
+
+        HapticFeedback.mediumImpact();
+        if (!mounted) return;
+        setState(() {
+          _isFollowing = false;
+          _channel = _CreatorChannelSummary(
+            id: _channel!.id,
+            name: _channel!.name,
+            avatarUrl: _channel!.avatarUrl,
+            bio: _channel!.bio,
+            followerCount: (_channel!.followerCount - 1).clamp(0, 999999),
+          );
+        });
+
+        SemanticsService.announce(
+          'Đã hủy theo dõi kênh ${_channel!.name}',
+          TextDirection.ltr,
+        );
+      } else {
+        await SupabaseService.client.from('follows').insert({
+          'follower_id': currentUserId,
+          'following_id': widget.creatorId,
+        });
+
+        HapticFeedback.mediumImpact();
+        if (!mounted) return;
+        setState(() {
+          _isFollowing = true;
+          _channel = _CreatorChannelSummary(
+            id: _channel!.id,
+            name: _channel!.name,
+            avatarUrl: _channel!.avatarUrl,
+            bio: _channel!.bio,
+            followerCount: _channel!.followerCount + 1,
+          );
+        });
+
+        SemanticsService.announce(
+          'Đã theo dõi thành công kênh ${_channel!.name}',
+          TextDirection.ltr,
+        );
+      }
+    } catch (e) {
+      debugPrint('[CreatorChannelDetailScreen] Lỗi theo dõi kênh: $e');
+      HapticFeedback.vibrate();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Thao tác không thành công, vui lòng thử lại.')),
+      );
     } finally {
       if (mounted) {
         setState(() {
-          _isLoading = false;
+          _isFollowLoading = false;
         });
       }
     }
+  }
+
+  void _onPlayAudio(_ChannelLesson lesson) {
+    HapticFeedback.lightImpact();
+
+    if (lesson.id == widget.currentLessonId) {
+      SemanticsService.announce('Đang phát bài học này.', TextDirection.ltr);
+      Navigator.of(context).pop(lesson.id);
+      return;
+    }
+
+    SemanticsService.announce('Mở phát bài audio ${lesson.title}', TextDirection.ltr);
+
+    if (widget.currentLessonId != null) {
+      Navigator.of(context).pop(lesson.id);
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => AudioScreenWidget(lessonId: lesson.id),
+        ),
+      );
+    }
+  }
+
+  void _openPlaylist(_PublicPlaylist playlist) {
+    HapticFeedback.lightImpact();
+    SemanticsService.announce(
+      'Mở danh sách phát ${playlist.name}',
+      TextDirection.ltr,
+    );
+
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlaylistDetailScreen(
+          playlistId: playlist.id,
+          playlistName: playlist.name,
+        ),
+      ),
+    );
   }
 
   String _formatDate(DateTime time) {
@@ -182,167 +352,752 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final channel = _channel;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF3F1FA),
-      appBar: AppBar(
-        backgroundColor: _primaryBlue,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF111827)),
-          onPressed: () => Navigator.of(context).pop(),
+    return GestureDetector(
+      onHorizontalDragEnd: (details) {
+        if (details.primaryVelocity != null && details.primaryVelocity! > 250) {
+          HapticFeedback.lightImpact();
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF3F1FA),
+        appBar: PreferredSize(
+          preferredSize: const Size.fromHeight(56),
+          child: AppBar(
+            backgroundColor: _yellowPrimary,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back_rounded, color: _textDark, size: 28),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                Navigator.of(context).pop();
+              },
+            ),
+            centerTitle: true,
+            title: Semantics(
+              header: true,
+              label: 'Kênh tác giả ${channel?.name ?? ""}',
+              child: Text(
+                'Kênh tác giả',
+                style: GoogleFonts.inter(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: _textDark,
+                ),
+              ),
+            ),
+          ),
         ),
-        title: const Text('Kênh', style: TextStyle(color: Color(0xFF111827), fontWeight: FontWeight.w800)),
-      ),
-      body: SafeArea(
-        child: _isLoading
-            ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
-            : _error != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(_error!, textAlign: TextAlign.center),
-                    ),
-                  )
-                : channel == null
-                    ? const Center(child: Text('Không tìm thấy thông tin kênh.'))
-                    : RefreshIndicator(
-                        onRefresh: _loadChannelData,
-                        color: _primaryBlue,
-                        child: ListView(
-                          padding: const EdgeInsets.all(12),
-                          children: [
-                            Card(
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Row(
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 28,
-                                      backgroundColor: const Color(0xFFE4E7F3),
-                                      backgroundImage: channel.avatarUrl != null &&
-                                              channel.avatarUrl!.isNotEmpty
-                                          ? NetworkImage(channel.avatarUrl!)
-                                          : null,
-                                      child: channel.avatarUrl != null &&
-                                              channel.avatarUrl!.isNotEmpty
-                                          ? null
-                                          : Text(
-                                              channel.name.characters.first.toUpperCase(),
-                                              style: theme.textTheme.titleMedium?.copyWith(
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
+        body: SafeArea(
+          child: _isLoading
+              ? const Center(
+                  child: CircularProgressIndicator(color: _yellowPrimary),
+                )
+              : _error != null
+                  ? _buildErrorState()
+                  : channel == null
+                      ? const Center(child: Text('Không tìm thấy thông tin kênh tác giả.'))
+                      : RefreshIndicator(
+                          onRefresh: _loadChannelData,
+                          color: _yellowPrimary,
+                          child: CustomScrollView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            slivers: [
+                              // 1. Profile Header Banner
+                              SliverToBoxAdapter(
+                                child: _buildProfileHeader(channel),
+                              ),
+
+                              // 2. Sticky Tab Bar
+                              SliverPersistentHeader(
+                                pinned: true,
+                                delegate: _SliverTabBarDelegate(
+                                  TabBar(
+                                    controller: _tabController,
+                                    indicatorColor: _amberDark,
+                                    indicatorWeight: 3.5,
+                                    labelColor: _amberDark,
+                                    unselectedLabelColor: Colors.grey.shade700,
+                                    labelStyle: GoogleFonts.lexend(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
                                     ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            channel.name,
-                                            style: theme.textTheme.titleLarge?.copyWith(
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text('${channel.followerCount} người theo dõi'),
-                                          if (channel.bio != null && channel.bio!.isNotEmpty) ...[
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              channel.bio!,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ],
-                                        ],
-                                      ),
+                                    unselectedLabelStyle: GoogleFonts.lexend(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                    tabs: const [
+                                      Tab(text: 'Audio bài giảng'),
+                                      Tab(text: 'Danh sách phát'),
+                                    ],
+                                  ),
+                                ),
+                              ),
+
+                              // 3. Tab Body Content
+                              SliverPadding(
+                                padding: const EdgeInsets.all(16),
+                                sliver: _activeTabIndex == 0
+                                    ? _buildLessonsSliverList()
+                                    : _buildPlaylistsSliverList(),
+                              ),
+                            ],
+                          ),
+                        ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.error_outline_rounded, color: Colors.red, size: 54),
+            const SizedBox(height: 16),
+            Text(
+              _error!,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.lexend(fontSize: 16, color: Colors.red.shade700),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _yellowPrimary,
+                foregroundColor: _textDark,
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                _loadChannelData();
+              },
+              icon: const Icon(Icons.refresh),
+              label: Text('Thử lại', style: GoogleFonts.lexend(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Visual Banner Header cho Kênh tác giả
+  Widget _buildProfileHeader(_CreatorChannelSummary channel) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE5E7EB), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // Row Avatar + Tên + Nút theo dõi
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Avatar lớn trợ năng
+              Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.amber.shade100,
+                  border: Border.all(color: _yellowPrimary, width: 2.5),
+                ),
+                child: ClipOval(
+                  child: channel.avatarUrl != null && channel.avatarUrl!.isNotEmpty
+                      ? Image.network(
+                          channel.avatarUrl!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => _buildAvatarFallback(channel.name),
+                        )
+                      : _buildAvatarFallback(channel.name),
+                ),
+              ),
+              const SizedBox(width: 16),
+
+              // Thông tin tác giả
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      channel.name,
+                      style: GoogleFonts.lexend(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: _textDark,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 6),
+
+                    // Badges thông số
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade50,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.amber.shade200),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.people_rounded, size: 14, color: _amberDark),
+                              const SizedBox(width: 4),
+                              Text(
+                                '${channel.followerCount} người theo dõi',
+                                style: GoogleFonts.lexend(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: _amberDark,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 16),
+
+          // Nút Theo dõi / Đang theo dõi (Chịu tác động Accessibility)
+          Semantics(
+            button: true,
+            selected: _isFollowing,
+            label: _isFollowing ? 'Hủy theo dõi kênh ${channel.name}' : 'Theo dõi kênh ${channel.name}',
+            hint: _isFollowing ? 'Chạm đúp để bỏ theo dõi' : 'Chạm đúp để bắt đầu theo dõi kênh này',
+            child: SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: _isFollowing
+                  ? OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: _tealAccent, width: 2),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        backgroundColor: _tealAccent.withValues(alpha: 0.08),
+                      ),
+                      onPressed: _isFollowLoading ? null : _toggleFollow,
+                      icon: _isFollowLoading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: _tealAccent),
+                            )
+                          : const Icon(Icons.check_circle_rounded, color: _tealAccent, size: 22),
+                      label: Text(
+                        'Đang theo dõi',
+                        style: GoogleFonts.lexend(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: _tealAccent,
+                        ),
+                      ),
+                    )
+                  : ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _yellowPrimary,
+                        foregroundColor: _textDark,
+                        elevation: 2,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      onPressed: _isFollowLoading ? null : _toggleFollow,
+                      icon: _isFollowLoading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: _textDark),
+                            )
+                          : const Icon(Icons.person_add_alt_1_rounded, color: _textDark, size: 22),
+                      label: Text(
+                        'Theo dõi kênh',
+                        style: GoogleFonts.lexend(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: _textDark,
+                        ),
+                      ),
+                    ),
+            ),
+          ),
+
+          // Bio của tác giả nếu có
+          if (channel.bio != null && channel.bio!.trim().isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade50,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: Text(
+                channel.bio!,
+                style: GoogleFonts.inter(
+                  fontSize: 13.5,
+                  color: Colors.grey.shade800,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAvatarFallback(String name) {
+    final letter = name.isNotEmpty ? name.characters.first.toUpperCase() : 'T';
+    return Container(
+      color: Colors.amber.shade100,
+      alignment: Alignment.center,
+      child: Text(
+        letter,
+        style: GoogleFonts.lexend(
+          fontSize: 28,
+          fontWeight: FontWeight.bold,
+          color: _amberDark,
+        ),
+      ),
+    );
+  }
+
+  /// Danh sách Audio của tác giả
+  Widget _buildLessonsSliverList() {
+    if (_lessons.isEmpty) {
+      return SliverToBoxAdapter(
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            children: [
+              const Icon(Icons.audiotrack_rounded, size: 48, color: Colors.grey),
+              const SizedBox(height: 12),
+              Text(
+                'Tác giả chưa đăng bài audio công khai nào.',
+                style: GoogleFonts.lexend(fontSize: 15, color: Colors.grey.shade700),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, index) {
+          final lesson = _lessons[index];
+          final isCurrent = lesson.id == widget.currentLessonId;
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: isCurrent ? _yellowPrimary : const Color(0xFFE5E7EB),
+                width: isCurrent ? 2.0 : 1.2,
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x06000000),
+                  blurRadius: 8,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: Material(
+                color: Colors.transparent,
+                child: MergeSemantics(
+                  child: Semantics(
+                    container: true,
+                    button: true,
+                    selected: isCurrent,
+                    label:
+                        'Bài audio ${lesson.title}. ${isCurrent ? "Đang phát bài này." : ""} ${lesson.topicName != null ? "Chủ đề ${lesson.topicName}." : ""} ${lesson.listenCount} lượt nghe. ${lesson.likeCount} lượt thích. Thời lượng ${_formatDuration(lesson.durationSeconds)}. Đăng ngày ${_formatDate(lesson.createdAt)}. Chạm hai lần để nghe.',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _onPlayAudio(lesson),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            // Icon Nút phát Vàng tròn nổi bật
+                            ExcludeSemantics(
+                              child: Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: _yellowPrimary,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: _yellowPrimary.withValues(alpha: 0.35),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 2),
                                     ),
                                   ],
                                 ),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              'Audio đã đăng (${_lessons.length})',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            if (_lessons.isEmpty)
-                              const Card(
-                                child: Padding(
-                                  padding: EdgeInsets.all(12),
-                                  child: Text('Kênh chưa có audio công khai.'),
+                                child: Icon(
+                                  isCurrent ? Icons.volume_up_rounded : Icons.play_arrow_rounded,
+                                  color: _textDark,
+                                  size: 28,
                                 ),
-                              )
-                            else
-                              ..._lessons.map((lesson) {
-                                final isCurrent = lesson.id == widget.currentLessonId;
-                                return Card(
-                                  child: ListTile(
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 6,
-                                    ),
-                                    title: Text(lesson.title),
-                                    subtitle: Text(
-                                      '${lesson.topicName ?? 'Chủ đề chưa rõ'} • ${_formatDuration(lesson.durationSeconds)}\n'
-                                      '${lesson.listenCount} lượt nghe • ${lesson.likeCount} lượt thích • ${_formatDate(lesson.createdAt)}',
-                                    ),
-                                    isThreeLine: true,
-                                    trailing: isCurrent
-                                        ? const Chip(label: Text('Đang nghe'))
-                                        : const Icon(
-                                            Icons.play_circle_fill_rounded,
-                                            color: Color(0xFFD97706),
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+
+                            // Nội dung bài học
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // Tiêu đề + Thẻ đang nghe
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          lesson.title,
+                                          style: GoogleFonts.inter(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w800,
+                                            color: _textDark,
+                                            height: 1.25,
                                           ),
-                                    onTap: () {
-                                      if (isCurrent) return;
-                                      Navigator.of(context).pop(lesson.id);
-                                    },
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      if (isCurrent) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: Colors.amber.shade100,
+                                            borderRadius: BorderRadius.circular(8),
+                                            border: Border.all(color: _amberDark),
+                                          ),
+                                          child: Text(
+                                            'ĐANG NGHE',
+                                            style: GoogleFonts.lexend(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.bold,
+                                              color: _amberDark,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
-                                );
-                              }),
-                            const SizedBox(height: 12),
-                            Text(
-                              'Playlist công khai (${_playlists.length})',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
+                                  const SizedBox(height: 6),
+
+                                  // Chủ đề (Thẻ màu chàm)
+                                  if (lesson.topicName != null && lesson.topicName!.isNotEmpty) ...[
+                                    Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: _tealAccent.withValues(alpha: 0.1),
+                                            borderRadius: BorderRadius.circular(8),
+                                          ),
+                                          child: Text(
+                                            lesson.topicName!,
+                                            style: GoogleFonts.inter(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: _tealAccent,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                  ],
+
+                                  // Các chỉ số lượt nghe, lượt thích, thời lượng
+                                  Row(
+                                    children: [
+                                      // Lượt nghe (Màu đen)
+                                      const Icon(Icons.headphones_rounded, size: 13, color: _textDark),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        '${lesson.listenCount}',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: _textDark,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+
+                                      // Lượt thích (Màu đỏ)
+                                      const Icon(Icons.favorite_rounded, size: 13, color: _likeRed),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        '${lesson.likeCount}',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: _likeRed,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+
+                                      // Thời lượng
+                                      const Icon(Icons.access_time_rounded, size: 13, color: Color(0xFF4B5563)),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        _formatDuration(lesson.durationSeconds),
+                                        style: GoogleFonts.inter(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                          color: const Color(0xFF4B5563),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ),
-                            const SizedBox(height: 8),
-                            if (_playlists.isEmpty)
-                              const Card(
-                                child: Padding(
-                                  padding: EdgeInsets.all(12),
-                                  child: Text('Kênh chưa có playlist công khai.'),
-                                ),
-                              )
-                            else
-                              ..._playlists.map(
-                                (playlist) => Card(
-                                  child: ListTile(
-                                    leading: const Icon(
-                                      Icons.queue_music_rounded,
-                                      color: Color(0xFFD97706),
-                                    ),
-                                    title: Text(playlist.name),
-                                    subtitle: Text(
-                                      '${playlist.itemCount} audio • ${_formatDate(playlist.createdAt)}\n'
-                                      '${playlist.description?.trim().isNotEmpty == true ? playlist.description! : 'Không có mô tả'}',
-                                    ),
-                                    isThreeLine: true,
-                                  ),
-                                ),
-                              ),
                           ],
                         ),
                       ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+        childCount: _lessons.length,
       ),
     );
+  }
+
+  /// Danh sách Playlist công khai
+  Widget _buildPlaylistsSliverList() {
+    if (_playlists.isEmpty) {
+      return SliverToBoxAdapter(
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            children: [
+              const Icon(Icons.queue_music_rounded, size: 48, color: Colors.grey),
+              const SizedBox(height: 12),
+              Text(
+                'Tác giả chưa tạo danh sách phát công khai nào.',
+                style: GoogleFonts.lexend(fontSize: 15, color: Colors.grey.shade700),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, index) {
+          final playlist = _playlists[index];
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.grey.shade200),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(16),
+              child: MergeSemantics(
+                child: Semantics(
+                  container: true,
+                  button: true,
+                  label:
+                      'Danh sách phát ${playlist.name}. Có ${playlist.itemCount} audio. ${playlist.description ?? ""}. Chạm hai lần để xem chi tiết.',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => _openPlaylist(playlist),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        children: [
+                          // Icon Playlist Badge
+                          Container(
+                            width: 52,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              color: _tealAccent.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Icon(
+                              Icons.queue_music_rounded,
+                              color: _tealAccent,
+                              size: 28,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+
+                          // Thông tin Playlist
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  playlist.name,
+                                  style: GoogleFonts.lexend(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                    color: _textDark,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.amber.shade50,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: Colors.amber.shade200),
+                                      ),
+                                      child: Text(
+                                        '${playlist.itemCount} audio',
+                                        style: GoogleFonts.lexend(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: _amberDark,
+                                        ),
+                                      ),
+                                    ),
+                                    if (playlist.description != null &&
+                                        playlist.description!.trim().isNotEmpty) ...[
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          playlist.description!,
+                                          style: GoogleFonts.inter(
+                                            fontSize: 12,
+                                            color: Colors.grey.shade600,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            color: Colors.grey,
+                            size: 24,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+        childCount: _playlists.length,
+      ),
+    );
+  }
+}
+
+/// Helper Sliver Header cho Pinned Tab Bar
+class _SliverTabBarDelegate extends SliverPersistentHeaderDelegate {
+  _SliverTabBarDelegate(this._tabBar);
+
+  final TabBar _tabBar;
+
+  @override
+  double get minExtent => _tabBar.preferredSize.height + 8;
+
+  @override
+  double get maxExtent => _tabBar.preferredSize.height + 8;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    return Container(
+      color: const Color(0xFFF3F1FA),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      alignment: Alignment.centerLeft,
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: _tabBar,
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(_SliverTabBarDelegate oldDelegate) {
+    return false;
   }
 }
 
