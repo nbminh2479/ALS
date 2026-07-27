@@ -87,6 +87,10 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   bool _isLoading = true;
   bool _isSubmittingComment = false;
   bool _isLoadingComments = false;
+  static const int _commentsPageSize = 12;
+  int _commentsLimit = _commentsPageSize;
+  bool _hasMoreComments = false;
+  bool _isLoadingMoreComments = false;
   bool _isLoadingRelated = false;
   bool _isPlaying = false;
   bool _isCompleted = false;
@@ -819,12 +823,20 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     }
   }
 
-  Future<void> _loadComments() async {
+  Future<void> _loadComments({bool isLoadMore = false}) async {
     if (_lesson == null) return;
 
-    setState(() {
-      _isLoadingComments = true;
-    });
+    if (isLoadMore) {
+      if (_isLoadingMoreComments || !_hasMoreComments) return;
+      setState(() {
+        _isLoadingMoreComments = true;
+      });
+    } else {
+      _commentsLimit = _commentsPageSize;
+      setState(() {
+        _isLoadingComments = true;
+      });
+    }
 
     try {
       final response = await SupabaseService.client
@@ -835,14 +847,20 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           )
           .eq('lesson_id', _lesson!.id)
           .eq('is_deleted', false)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .limit(_commentsLimit + 1);
 
-      final parsed = (response as List)
+      final responseList = response as List;
+      final hasMore = responseList.length > _commentsLimit;
+      final itemsToParse = hasMore ? responseList.take(_commentsLimit).toList() : responseList;
+
+      final parsed = itemsToParse
           .map((item) => CommentModel.fromJson(Map<String, dynamic>.from(item)))
           .toList();
 
       if (!mounted) return;
       setState(() {
+        _hasMoreComments = hasMore;
         _commentThreads = _buildCommentThreads(parsed);
       });
     } catch (error) {
@@ -851,9 +869,16 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (mounted) {
         setState(() {
           _isLoadingComments = false;
+          _isLoadingMoreComments = false;
         });
       }
     }
+  }
+
+  void _loadMoreComments() {
+    if (_isLoadingMoreComments || !_hasMoreComments) return;
+    _commentsLimit += _commentsPageSize;
+    _loadComments(isLoadMore: true);
   }
 
   void _startReplyToComment(CommentModel comment) {
@@ -2500,10 +2525,42 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                 )
               : ListView.separated(
                   physics: const BouncingScrollPhysics(),
-                  itemCount: _commentThreads.length + 1,
-                  separatorBuilder: (_, index) => index < _commentThreads.length ? const SizedBox(height: 8) : const SizedBox.shrink(),
+                  itemCount: _commentThreads.length + (_hasMoreComments ? 2 : 1),
+                  separatorBuilder: (_, index) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
-                    if (index == _commentThreads.length) {
+                    if (index == _commentThreads.length && _hasMoreComments) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Center(
+                          child: _isLoadingMoreComments
+                              ? const CircularProgressIndicator(color: _primaryBlue)
+                              : Semantics(
+                                  button: true,
+                                  label: 'Tải thêm 12 bình luận tiếp theo',
+                                  hint: 'Chạm đúp để xem thêm các bình luận trước đó',
+                                  child: OutlinedButton.icon(
+                                    onPressed: _loadMoreComments,
+                                    icon: const Icon(Icons.expand_more_rounded, color: _primaryBlue, size: 20),
+                                    label: Text(
+                                      'Tải thêm bình luận',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold,
+                                        color: _primaryBlue,
+                                      ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      side: const BorderSide(color: Color(0xFF00897B), width: 1.2),
+                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      );
+                    }
+
+                    if (index >= _commentThreads.length) {
                       return const SizedBox(height: 90); // Safe bottom padding cho Mic button
                     }
 

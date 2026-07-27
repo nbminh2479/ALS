@@ -43,6 +43,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
 
   late TabController _tabController;
   _CreatorChannelSummary? _channel;
+  int _lessonsDisplayLimit = 12;
   List<_ChannelLesson> _lessons = <_ChannelLesson>[];
   List<_PublicPlaylist> _playlists = <_PublicPlaylist>[];
 
@@ -713,196 +714,203 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
       );
     }
 
-    return SliverList(
-      delegate: SliverChildBuilderDelegate(
-        (context, index) {
-          final lesson = _lessons[index];
-          final isCurrent = lesson.id == widget.currentLessonId;
+    return SliverPadding(
+      padding: const EdgeInsets.only(bottom: 24),
+      sliver: SliverList(
+        delegate: SliverChildBuilderDelegate(
+          (context, index) {
+            final displayedCount = _lessons.length < _lessonsDisplayLimit
+                ? _lessons.length
+                : _lessonsDisplayLimit;
 
-          return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: isCurrent ? _yellowPrimary : const Color(0xFFE5E7EB),
-                width: isCurrent ? 2.0 : 1.2,
-              ),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x06000000),
-                  blurRadius: 8,
-                  offset: Offset(0, 2),
+            if (index < displayedCount) {
+              final lesson = _lessons[index];
+              final isCurrent = lesson.id == widget.currentLessonId;
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isCurrent ? _yellowPrimary : const Color(0xFFE5E7EB),
+                    width: isCurrent ? 2.0 : 1.2,
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x06000000),
+                      blurRadius: 8,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: Material(
-                color: Colors.transparent,
-                child: MergeSemantics(
-                  child: Semantics(
-                    container: true,
-                    button: true,
-                    selected: isCurrent,
-                    label:
-                        'Bài audio ${lesson.title}. ${isCurrent ? "Đang phát bài này." : ""} ${lesson.topicName != null ? "Chủ đề ${lesson.topicName}." : ""} ${lesson.listenCount} lượt nghe. ${lesson.likeCount} lượt thích. Thời lượng ${_formatDuration(lesson.durationSeconds)}. Đăng ngày ${_formatDate(lesson.createdAt)}. Chạm hai lần để nghe.',
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => _onPlayAudio(lesson),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            // Nội dung bài học (Bên trái)
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  // Tiêu đề + Thẻ đang nghe
-                                  Row(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: MergeSemantics(
+                      child: Semantics(
+                        container: true,
+                        button: true,
+                        selected: isCurrent,
+                        label:
+                            'Bài audio ${lesson.title}. ${isCurrent ? "Đang phát bài này." : ""} ${lesson.topicName != null ? "Chủ đề ${lesson.topicName}." : ""} ${lesson.listenCount} lượt nghe. ${lesson.likeCount} lượt thích. Thời lượng ${_formatDuration(lesson.durationSeconds)}. Đăng ngày ${_formatDate(lesson.createdAt)}. Chạm hai lần để nghe.',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => _onPlayAudio(lesson),
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Row(
+                              children: [
+                                // Nội dung bài học (Bên trái)
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Expanded(
-                                        child: Text(
-                                          lesson.title,
-                                          style: GoogleFonts.inter(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w800,
-                                            color: _textDark,
-                                            height: 1.25,
-                                          ),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
+                                      Text(
+                                        lesson.title,
+                                        style: GoogleFonts.inter(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                          color: _textDark,
+                                          height: 1.3,
                                         ),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
-                                      if (isCurrent) ...[
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: Colors.amber.shade100,
-                                            borderRadius: BorderRadius.circular(8),
-                                            border: Border.all(color: _amberDark),
-                                          ),
-                                          child: Text(
-                                            'ĐANG NGHE',
-                                            style: GoogleFonts.lexend(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.bold,
-                                              color: _amberDark,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 6),
-
-                                  // Chủ đề (Thẻ màu chàm)
-                                  if (lesson.topicName != null && lesson.topicName!.isNotEmpty) ...[
-                                    Row(
-                                      children: [
+                                      if (lesson.topicName != null && lesson.topicName!.isNotEmpty) ...[
+                                        const SizedBox(height: 5),
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                           decoration: BoxDecoration(
-                                            color: _tealAccent.withValues(alpha: 0.1),
-                                            borderRadius: BorderRadius.circular(8),
+                                            color: const Color(0xFFFEF3C7),
+                                            borderRadius: BorderRadius.circular(6),
                                           ),
                                           child: Text(
                                             lesson.topicName!,
                                             style: GoogleFonts.inter(
-                                              fontSize: 12,
+                                              fontSize: 11.5,
                                               fontWeight: FontWeight.w600,
-                                              color: _tealAccent,
+                                              color: const Color(0xFFD97706),
                                             ),
                                           ),
                                         ),
                                       ],
-                                    ),
-                                    const SizedBox(height: 6),
-                                  ],
+                                      const SizedBox(height: 8),
 
-                                  // Các chỉ số lượt nghe, lượt thích, thời lượng
-                                  Row(
-                                    children: [
-                                      // Lượt nghe (Màu đen)
-                                      const Icon(Icons.headphones_rounded, size: 13, color: _textDark),
-                                      const SizedBox(width: 3),
-                                      Text(
-                                        '${lesson.listenCount}',
-                                        style: GoogleFonts.inter(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: _textDark,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-
-                                      // Lượt thích (Màu đỏ)
-                                      const Icon(Icons.favorite_rounded, size: 13, color: _likeRed),
-                                      const SizedBox(width: 3),
-                                      Text(
-                                        '${lesson.likeCount}',
-                                        style: GoogleFonts.inter(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: _likeRed,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-
-                                      // Thời lượng
-                                      const Icon(Icons.access_time_rounded, size: 13, color: Color(0xFF4B5563)),
-                                      const SizedBox(width: 3),
-                                      Text(
-                                        _formatDuration(lesson.durationSeconds),
-                                        style: GoogleFonts.inter(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w500,
-                                          color: const Color(0xFF4B5563),
-                                        ),
+                                      // Lượt nghe, Lượt thích & Thời lượng
+                                      Row(
+                                        children: [
+                                          const Icon(Icons.headphones_rounded, size: 13, color: Color(0xFF4B5563)),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            '${lesson.listenCount}',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w500,
+                                              color: const Color(0xFF4B5563),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          const Icon(Icons.favorite_rounded, size: 13, color: Colors.red),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            '${lesson.likeCount}',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.red,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          const Icon(Icons.access_time_rounded, size: 13, color: Color(0xFF4B5563)),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            _formatDuration(lesson.durationSeconds),
+                                            style: GoogleFonts.inter(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w500,
+                                              color: const Color(0xFF4B5563),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ],
                                   ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
+                                ),
+                                const SizedBox(width: 12),
 
-                            // Icon Nút phát Vàng tròn nổi bật (Bên phải)
-                            ExcludeSemantics(
-                              child: Container(
-                                width: 44,
-                                height: 44,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: _yellowPrimary,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: _yellowPrimary.withValues(alpha: 0.35),
-                                      blurRadius: 8,
-                                      offset: const Offset(0, 2),
+                                // Icon Nút phát Vàng tròn nổi bật (Bên phải)
+                                ExcludeSemantics(
+                                  child: Container(
+                                    width: 44,
+                                    height: 44,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: _yellowPrimary,
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: _yellowPrimary.withValues(alpha: 0.35),
+                                          blurRadius: 8,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
                                     ),
-                                  ],
+                                    child: Icon(
+                                      isCurrent ? Icons.volume_up_rounded : Icons.play_arrow_rounded,
+                                      color: _textDark,
+                                      size: 28,
+                                    ),
+                                  ),
                                 ),
-                                child: Icon(
-                                  isCurrent ? Icons.volume_up_rounded : Icons.play_arrow_rounded,
-                                  color: _textDark,
-                                  size: 28,
-                                ),
-                              ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
+              );
+            }
+
+            // Nút Tải thêm bài giảng của kênh
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Semantics(
+                button: true,
+                label: 'Tải thêm 12 bài giảng audio tiếp theo',
+                hint: 'Chạm đúp để xem thêm bài giảng audio của tác giả',
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    HapticFeedback.lightImpact();
+                    setState(() {
+                      _lessonsDisplayLimit += 12;
+                    });
+                  },
+                  icon: const Icon(Icons.expand_more_rounded, color: _textDark, size: 20),
+                  label: Text(
+                    'Tải thêm bài giảng (${_lessons.length - displayedCount} bài còn lại)',
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: _textDark,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: Color(0xFFE5E7EB), width: 1.2),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
               ),
-            ),
-          );
-        },
-        childCount: _lessons.length,
+            );
+          },
+          childCount: _lessons.length > _lessonsDisplayLimit
+              ? _lessonsDisplayLimit + 1
+              : _lessons.length,
+        ),
       ),
     );
   }

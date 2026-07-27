@@ -16,6 +16,7 @@ import '../../../data/models/lesson_model.dart';
 import '../../../data/models/topic_model.dart';
 import '../../widgets/global_voice_wrapper.dart';
 import '../audio/audio_screen.dart';
+import '../channel/channel_detail_screen.dart';
 
 /// Hallmark Anti-AI-slop & Accessibility Compliant HomeTab Component
 class HomeTab extends StatefulWidget {
@@ -72,6 +73,11 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
   bool _isTopicsLoading = true;
   String? _selectedTopicId; // null = tất cả (gợi ý)
   String _searchQuery = '';
+
+  bool _isSearchSubmitted = false;
+  int _searchLessonDisplayLimit = 12;
+  List<_MatchedChannel> _searchCreatorResults = <_MatchedChannel>[];
+  List<Map<String, dynamic>> _searchLessonResults = <Map<String, dynamic>>[];
 
   @override
   void initState() {
@@ -359,7 +365,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
                     .select(
                       'id, title, description, duration_seconds, created_at, '
                       'listen_count, avg_rating, rating_count, topic_id, creator_id, '
-                      'profiles!lessons_creator_id_fkey(full_name)',
+                      'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
                     )
                     .filter('topic_id', 'in', '(${topicIds.join(',')})')
                     .eq('is_hidden', false)
@@ -390,7 +396,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
             .select(
               'id, title, description, duration_seconds, created_at, '
               'listen_count, avg_rating, rating_count, topic_id, creator_id, '
-              'profiles!lessons_creator_id_fkey(full_name)',
+              'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
             )
             .eq('is_hidden', false)
             .eq('is_approved', true);
@@ -472,7 +478,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
           .select(
             'id, title, description, duration_seconds, created_at, '
             'listen_count, avg_rating, rating_count, topic_id, creator_id, '
-            'profiles!lessons_creator_id_fkey(full_name)',
+            'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
           )
           .eq('is_hidden', false)
           .eq('is_approved', true)
@@ -493,8 +499,8 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
           .from('lessons')
           .select(
             'id, title, description, duration_seconds, created_at, '
-            'listen_count, avg_rating, rating_count, '
-            'profiles!lessons_creator_id_fkey(full_name)',
+            'listen_count, avg_rating, rating_count, topic_id, creator_id, '
+            'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
           )
           .eq('is_hidden', false)
           .eq('is_approved', true)
@@ -508,18 +514,11 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
       });
 
       if (_searchQuery.trim().isNotEmpty) {
-        _applySearch(_searchQuery);
+        _performSearch(_searchQuery);
       }
     } catch (error) {
       debugPrint('[HomeTab] Error prefetching search pool: $error');
     }
-  }
-
-  void _handleSearchChanged() {
-    final query = widget.searchFieldController?.text ?? '';
-    if (query == _searchQuery) return;
-    _searchQuery = query;
-    _applySearch(query);
   }
 
   Map<String, int> _likeCounts = {};
@@ -570,41 +569,122 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     unawaited(_fetchLikeCountsForLessons(lessons));
   }
 
-  void _applySearch(String query) {
-    final normalized = _normalizeText(query).trim();
-    if (normalized.isEmpty) {
-      if (!mounted) return;
-      setState(() {
-        _lessons = _baseLessons;
-      });
-      SemanticsService.announce('Đã khôi phục danh sách bài học', TextDirection.ltr);
+  void _handleSearchChanged() {
+    // Chỉ gọi setState để cập nhật nút 'X' (xóa từ khóa) trên thanh tìm kiếm
+    // KHÔNG tự động lọc kết quả khi đang gõ từng ký tự!
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _clearSearchAndReturnHome() {
+    HapticFeedback.lightImpact();
+    widget.searchFieldController?.clear();
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _searchQuery = '';
+      _isSearchSubmitted = false;
+      _searchCreatorResults = [];
+      _searchLessonResults = [];
+      _lessons = _baseLessons;
+    });
+    SemanticsService.announce('Đã đóng kết quả tìm kiếm, trở về trang chủ', TextDirection.ltr);
+  }
+
+  Future<void> _performSearch([String? customQuery]) async {
+    final query = (customQuery ?? widget.searchFieldController?.text ?? '').trim();
+    FocusScope.of(context).unfocus();
+
+    if (query.isEmpty) {
+      _clearSearchAndReturnHome();
       return;
     }
+
+    HapticFeedback.mediumImpact();
+    final normalized = _normalizeText(query).trim();
 
     final source = _searchPool.isNotEmpty
         ? _searchPool
         : _baseLessons.map(_toSearchEntry).toList();
-    final scored = <_ScoredSearchEntry>[];
+
+    // 1. Lọc Kênh Tác giả phù hợp từ danh sách bài giảng
+    final creatorMap = <String, _MatchedChannel>{};
+    for (final entry in source) {
+      final raw = entry.raw;
+      final profile = raw['profiles'];
+      String creatorId = (raw['creator_id'] ?? (profile is Map ? profile['id'] : null) ?? '').toString();
+      String creatorName = _channelName(raw);
+      String? avatarUrl = profile is Map ? profile['avatar_url']?.toString() : null;
+
+      if (creatorName.isNotEmpty && creatorName != 'Kênh chưa rõ') {
+        final normalizedCreator = _normalizeText(creatorName);
+        final isMatch = normalizedCreator.contains(normalized) ||
+            normalized.contains(normalizedCreator) ||
+            _fuzzyScore(normalized, normalizedCreator) > 0;
+
+        if (isMatch) {
+          final key = creatorId.isNotEmpty ? creatorId : creatorName;
+          final existing = creatorMap[key];
+          creatorMap[key] = _MatchedChannel(
+            id: creatorId.isNotEmpty ? creatorId : key,
+            name: creatorName,
+            avatarUrl: avatarUrl ?? existing?.avatarUrl,
+            lessonCount: (existing?.lessonCount ?? 0) + 1,
+          );
+        }
+      }
+    }
+
+    // Nếu lọc từ pool mà chưa thấy kênh tác giả, truy vấn trực tiếp từ bảng profiles của Supabase
+    if (creatorMap.isEmpty) {
+      try {
+        final creatorProfiles = await SupabaseService.client
+            .from('profiles')
+            .select('id, full_name, avatar_url')
+            .ilike('full_name', '%$query%')
+            .limit(10);
+
+        for (final p in creatorProfiles as List) {
+          final pId = (p['id'] ?? '').toString();
+          final pName = (p['full_name'] ?? '').toString();
+          if (pId.isNotEmpty && pName.isNotEmpty) {
+            creatorMap[pId] = _MatchedChannel(
+              id: pId,
+              name: pName,
+              avatarUrl: p['avatar_url']?.toString(),
+              lessonCount: 0,
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint('[HomeTab] Error fetching creator profiles fallback: $e');
+      }
+    }
+
+    // 2. Lọc Audio bài giảng phù hợp
+    final scoredLessons = <_ScoredSearchEntry>[];
     for (final entry in source) {
       final score = _fuzzyScore(normalized, entry.searchBlob);
       if (score > 0) {
-        scored.add(_ScoredSearchEntry(entry: entry, score: score));
+        scoredLessons.add(_ScoredSearchEntry(entry: entry, score: score));
       }
     }
-    scored.sort((a, b) => b.score.compareTo(a.score));
-
-    final result = scored
-        .take(_homePageSize)
-        .map((item) => item.entry.raw)
-        .toList(growable: false);
+    scoredLessons.sort((a, b) => b.score.compareTo(a.score));
+    final matchedLessons = scoredLessons.map((e) => e.entry.raw).toList();
 
     if (!mounted) return;
     setState(() {
-      _lessons = result;
+      _searchQuery = query;
+      _isSearchSubmitted = true;
+      _searchLessonDisplayLimit = 12;
+      _searchCreatorResults = creatorMap.values.toList();
+      _searchLessonResults = matchedLessons;
     });
 
+    final channelCount = _searchCreatorResults.length;
+    final lessonCount = _searchLessonResults.length;
     SemanticsService.announce(
-      'Đã tìm thấy ${result.length} kết quả phù hợp cho từ khóa: $query',
+      'Đã tìm thấy $channelCount kênh tác giả và $lessonCount bài giảng audio cho từ khóa $query',
       TextDirection.ltr,
     );
   }
@@ -747,6 +827,15 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     super.build(context);
     final textTheme = Theme.of(context).textTheme;
 
+    // Trạng thái Hiển thị Trang Kết quả Tìm kiếm (Đã submit từ khóa)
+    if (_isSearchSubmitted && _searchQuery.trim().isNotEmpty) {
+      return Container(
+        color: _surfaceBg,
+        child: _buildSearchResultsBody(),
+      );
+    }
+
+    // Trạng thái Trang chủ mặc định
     return Container(
       color: _surfaceBg,
       child: RefreshIndicator(
@@ -755,7 +844,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            // 1. Thanh tìm kiếm nằm trên cùng của vùng cuộn (khi cuộn xuống sẽ bị khuất theo yêu cầu)
+            // 1. Thanh tìm kiếm
             SliverToBoxAdapter(
               child: _buildSearchBar(),
             ),
@@ -821,8 +910,396 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
 
   // ─── Sub-widgets ───────────────────────────────────────────────────────────
 
-  /// Thanh tìm kiếm kép (Text input + Nút Mic thu âm kết nối Voice Controller toàn cục)
+  /// Giao diện Trang Kết Quả Tìm Kiếm (Phân biệt rõ Kênh tác giả & Audio bài giảng)
+  Widget _buildSearchResultsBody() {
+    final hasCreators = _searchCreatorResults.isNotEmpty;
+    final hasLessons = _searchLessonResults.isNotEmpty;
+
+    if (!hasCreators && !hasLessons) {
+      return _buildEmptySearchState();
+    }
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragEnd: (details) {
+        // Thao tác vuốt ngang từ trái sang phải (primaryVelocity > 200) để trở về Trang chủ
+        if (details.primaryVelocity != null && details.primaryVelocity! > 200) {
+          _clearSearchAndReturnHome();
+        }
+      },
+      child: RefreshIndicator(
+        color: _primaryInk,
+        onRefresh: () async => _performSearch(_searchQuery),
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            // 1. Thanh tìm kiếm nằm trên cùng của vùng kết quả
+            SliverToBoxAdapter(
+              child: _buildSearchBar(),
+            ),
+
+            // Spacer ngắn giữa thanh tìm kiếm và nội dung kết quả
+            const SliverToBoxAdapter(
+              child: SizedBox(height: 8),
+            ),
+
+            // 3. Phân phần 1: KÊNH TÁC GIẢ (Nếu có nội dung trùng khớp)
+            if (hasCreators) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFCCFBF1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(
+                          Icons.account_circle_rounded,
+                          size: 20,
+                          color: Color(0xFF00897B),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Kênh tác giả',
+                        style: GoogleFonts.inter(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: _textDark,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF00897B),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${_searchCreatorResults.length}',
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    return _buildCreatorChannelCard(_searchCreatorResults[index]);
+                  },
+                  childCount: _searchCreatorResults.length,
+                ),
+              ),
+            ],
+
+            // 4. Phân phần 2: AUDIO BÀI GIẢNG (Nếu có nội dung trùng khớp)
+            if (hasLessons) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(
+                          Icons.headphones_rounded,
+                          size: 20,
+                          color: _amberAccent,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Audio bài giảng',
+                        style: GoogleFonts.inter(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: _textDark,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: _amberAccent,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${_searchLessonResults.length}',
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.only(bottom: 24),
+                sliver: SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      final displayedCount = _searchLessonResults.length < _searchLessonDisplayLimit
+                          ? _searchLessonResults.length
+                          : _searchLessonDisplayLimit;
+
+                      if (index < displayedCount) {
+                        return _buildLessonCard(_searchLessonResults[index]);
+                      }
+
+                      // Nút Tải thêm bài giảng audio
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        child: Semantics(
+                          button: true,
+                          label: 'Tải thêm 12 bài giảng audio tiếp theo',
+                          hint: 'Chạm đúp để xem thêm các bài giảng audio khác',
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              HapticFeedback.lightImpact();
+                              setState(() {
+                                _searchLessonDisplayLimit += 12;
+                              });
+                            },
+                            icon: const Icon(Icons.expand_more_rounded, color: _textDark, size: 20),
+                            label: Text(
+                              'Tải thêm bài giảng audio (${_searchLessonResults.length - displayedCount} còn lại)',
+                              style: GoogleFonts.inter(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: _textDark,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              side: const BorderSide(color: Color(0xFFE5E3ED), width: 1.2),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                    childCount: _searchLessonResults.length > _searchLessonDisplayLimit
+                        ? _searchLessonDisplayLimit + 1
+                        : _searchLessonResults.length,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Thẻ Kênh Tác giả trong Kết quả Tìm kiếm
+  Widget _buildCreatorChannelCard(_MatchedChannel channel) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5E3ED), width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Semantics(
+        button: true,
+        label: 'Kênh tác giả: ${channel.name}. Chạm hai lần để xem danh sách bài giảng của kênh này.',
+        hint: 'Mở trang chi tiết kênh tác giả',
+        child: InkWell(
+          onTap: () {
+            HapticFeedback.lightImpact();
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => CreatorChannelDetailScreen(
+                  creatorId: channel.id,
+                  creatorName: channel.name,
+                  creatorAvatarUrl: channel.avatarUrl,
+                ),
+              ),
+            );
+          },
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 24,
+                  backgroundColor: const Color(0xFF00897B).withValues(alpha: 0.15),
+                  backgroundImage: channel.avatarUrl != null && channel.avatarUrl!.isNotEmpty
+                      ? NetworkImage(channel.avatarUrl!)
+                      : null,
+                  child: channel.avatarUrl == null || channel.avatarUrl!.isEmpty
+                      ? Text(
+                          channel.name.isNotEmpty ? channel.name[0].toUpperCase() : 'K',
+                          style: GoogleFonts.inter(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: const Color(0xFF00897B),
+                          ),
+                        )
+                      : null,
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        channel.name,
+                        style: GoogleFonts.inter(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.bold,
+                          color: _textDark,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          const Icon(Icons.mic_rounded, size: 14, color: Color(0xFF00897B)),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Kênh tác giả',
+                            style: GoogleFonts.inter(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF00897B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF3F3F8),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFE5E3ED)),
+                  ),
+                  child: Row(
+                    children: [
+                      Text(
+                        'Vào kênh',
+                        style: GoogleFonts.inter(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: _textDark,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: _textDark),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Trạng thái Không tìm thấy Kết quả
+  Widget _buildEmptySearchState() {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragEnd: (details) {
+        if (details.primaryVelocity != null && details.primaryVelocity! > 200) {
+          _clearSearchAndReturnHome();
+        }
+      },
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFEF3C7),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.search_off_rounded,
+                  size: 48,
+                  color: _amberAccent,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Không tìm thấy kết quả',
+                style: GoogleFonts.inter(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: _textDark,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Không có kênh tác giả hoặc bài giảng audio nào khớp với từ khóa "$_searchQuery".',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(
+                  fontSize: 14,
+                  color: const Color(0xFF6B7280),
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton.icon(
+                onPressed: _clearSearchAndReturnHome,
+                icon: const Icon(Icons.home_rounded, size: 20),
+                label: Text(
+                  'Trở về Trang chủ',
+                  style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _primaryInk,
+                  foregroundColor: _textDark,
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Thanh tìm kiếm kép (Text input + Nút Mic thu âm kết nối Voice Controller toàn cục + Nút 'X' xóa từ khóa)
   Widget _buildSearchBar() {
+    final hasText = widget.searchFieldController?.text.isNotEmpty == true || _isSearchSubmitted;
+
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       decoration: const BoxDecoration(
@@ -848,22 +1325,42 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
               ),
               child: Semantics(
                 textField: true,
-                label: 'Tìm kiếm bài học audio',
-                hint: 'Nhập tên bài học, tên kênh hoặc chủ đề cần tìm kiếm',
+                label: 'Tìm kiếm bài học audio hoặc kênh tác giả',
+                hint: 'Nhập từ khóa và ấn nút tìm kiếm trên bàn phím',
                 child: TextFormField(
                   controller: widget.searchFieldController,
                   focusNode: widget.searchFieldFocusNode,
+                  textInputAction: TextInputAction.search,
+                  onFieldSubmitted: (val) => _performSearch(val),
                   decoration: InputDecoration(
-                    hintText: 'Tìm bài học, chủ đề...',
+                    hintText: 'Tìm bài học, kênh tác giả...',
                     hintStyle: GoogleFonts.inter(
                       fontSize: 15,
                       color: const Color(0xFF9CA3AF),
                     ),
-                    prefixIcon: const Icon(
-                      Icons.search_rounded,
-                      color: Color(0xFF6B7280),
-                      size: 24,
+                    prefixIcon: IconButton(
+                      icon: const Icon(
+                        Icons.search_rounded,
+                        color: Color(0xFF6B7280),
+                        size: 24,
+                      ),
+                      onPressed: () => _performSearch(),
                     ),
+                    suffixIcon: hasText
+                        ? Semantics(
+                            button: true,
+                            label: 'Xóa từ khóa tìm kiếm và trở về trang chủ',
+                            hint: 'Chạm đúp để xóa từ khóa tìm kiếm và trở về trang chủ',
+                            child: IconButton(
+                              icon: const Icon(
+                                Icons.cancel_rounded,
+                                color: Color(0xFF6B7280),
+                                size: 22,
+                              ),
+                              onPressed: _clearSearchAndReturnHome,
+                            ),
+                          )
+                        : null,
                     border: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(vertical: 14),
                   ),
@@ -1622,4 +2119,18 @@ class _ScoredSearchEntry {
 
   final _SearchEntry entry;
   final int score;
+}
+
+class _MatchedChannel {
+  const _MatchedChannel({
+    required this.id,
+    required this.name,
+    this.avatarUrl,
+    this.lessonCount = 0,
+  });
+
+  final String id;
+  final String name;
+  final String? avatarUrl;
+  final int lessonCount;
 }
