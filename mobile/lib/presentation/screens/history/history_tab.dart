@@ -1,8 +1,60 @@
+/* Hallmark · genre: utilitarian · theme: warm-amber */
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/services/supabase_service.dart';
 import '../audio/audio_screen.dart';
+
+/// Màn hình Lịch sử Nghe độc lập với Top Bar Vàng thương hiệu & cử chỉ vuốt ngang đóng màn hình
+class HistoryTabScreen extends StatelessWidget {
+  const HistoryTabScreen({super.key});
+
+  static const Color _amberAccent = Color(0xFFFACC15);
+  static const Color _textDark = Color(0xFF111827);
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onHorizontalDragEnd: (details) {
+        if (details.primaryVelocity != null && details.primaryVelocity! > 250) {
+          HapticFeedback.lightImpact();
+          Navigator.of(context).maybePop();
+        }
+      },
+      child: Scaffold(
+        appBar: PreferredSize(
+          preferredSize: const Size.fromHeight(56),
+          child: AppBar(
+            backgroundColor: _amberAccent,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back_rounded, color: _textDark, size: 28),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                Navigator.of(context).maybePop();
+              },
+            ),
+            centerTitle: true,
+            title: Semantics(
+              header: true,
+              label: 'Màn hình Lịch sử nghe',
+              child: Text(
+                'Lịch sử nghe',
+                style: GoogleFonts.inter(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: _textDark,
+                ),
+              ),
+            ),
+          ),
+        ),
+        body: const HistoryTab(),
+      ),
+    );
+  }
+}
 
 class HistoryTab extends StatefulWidget {
   const HistoryTab({super.key});
@@ -11,11 +63,18 @@ class HistoryTab extends StatefulWidget {
   State<HistoryTab> createState() => _HistoryTabState();
 }
 
-class _HistoryTabState extends State<HistoryTab> with AutomaticKeepAliveClientMixin {
+class _HistoryTabState extends State<HistoryTab>
+    with AutomaticKeepAliveClientMixin {
   @override
   bool get wantKeepAlive => true;
 
-  static const Color _primaryBlue = Color(0xFFFACC15);
+  static const Color _amberAccent = Color(0xFFFACC15);
+  static const Color _amberDark = Color(0xFFD97706);
+  static const Color _surfaceBg = Color(0xFFF6F5FA);
+  static const Color _cardBorder = Color(0xFFE5E3ED);
+  static const Color _textDark = Color(0xFF111827);
+  static const Color _authorIndigo = Color(0xFF00897B); // Màu xanh chàm (Teal Blue) hiển thị tên tác giả ở trang chủ
+
   static const int _historyPageSize = 80;
 
   List<_HistoryItem> _items = <_HistoryItem>[];
@@ -106,12 +165,44 @@ class _HistoryTabState extends State<HistoryTab> with AutomaticKeepAliveClientMi
     }
   }
 
-  String _formatAgo(DateTime at) {
-    final diff = DateTime.now().difference(at);
-    if (diff.inDays > 0) return '${diff.inDays} ngày trước';
-    if (diff.inHours > 0) return '${diff.inHours} giờ trước';
-    if (diff.inMinutes > 0) return '${diff.inMinutes} phút trước';
-    return 'Vừa xong';
+  /// Phân chia các bài học nghe theo ngày (Hôm nay, Hôm qua, Ngày dd/MM/yyyy)
+  Map<String, List<_HistoryItem>> _groupItemsByDate(List<_HistoryItem> items) {
+    final Map<String, List<_HistoryItem>> grouped = {};
+    final now = DateTime.now();
+
+    for (final item in items) {
+      final date = item.listenedAt.toLocal();
+      final isToday =
+          date.year == now.year && date.month == now.month && date.day == now.day;
+
+      final yesterday = now.subtract(const Duration(days: 1));
+      final isYesterday = date.year == yesterday.year &&
+          date.month == yesterday.month &&
+          date.day == yesterday.day;
+
+      String dateLabel;
+      if (isToday) {
+        dateLabel = 'Hôm nay';
+      } else if (isYesterday) {
+        dateLabel = 'Hôm qua';
+      } else {
+        final dayStr = date.day.toString().padLeft(2, '0');
+        final monthStr = date.month.toString().padLeft(2, '0');
+        dateLabel = 'Ngày $dayStr/$monthStr/${date.year}';
+      }
+
+      grouped.putIfAbsent(dateLabel, () => <_HistoryItem>[]).add(item);
+    }
+
+    return grouped;
+  }
+
+  /// Định dạng giờ cụ thể (HH:mm)
+  String _formatExactTime(DateTime at) {
+    final local = at.toLocal();
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$hour:$minute';
   }
 
   String _formatPosition(int seconds) {
@@ -125,14 +216,16 @@ class _HistoryTabState extends State<HistoryTab> with AutomaticKeepAliveClientMi
     super.build(context);
     final textTheme = Theme.of(context).textTheme;
 
+    final groupedItems = _groupItemsByDate(_items);
+
     return Semantics(
       container: true,
-      label: 'Trang lịch sử nghe',
+      label: 'Trang lịch sử nghe audio',
       child: RefreshIndicator(
         onRefresh: _loadHistory,
-        color: _primaryBlue,
+        color: _amberDark,
         child: _isLoading
-            ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
+            ? const Center(child: CircularProgressIndicator(color: _amberDark))
             : _error != null
                 ? ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
@@ -150,151 +243,245 @@ class _HistoryTabState extends State<HistoryTab> with AutomaticKeepAliveClientMi
                 : _items.isEmpty
                     ? _buildEmptyState(textTheme)
                     : Container(
-                        color: const Color(0xFFF6F6FA), // Nền xám nhạt hiện đại đồng bộ
-                        child: ListView.separated(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          itemCount: _items.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 4),
+                        color: _surfaceBg,
+                        child: ListView.builder(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          itemCount: _calculateTotalListLength(groupedItems) + 1, // +1 cho padding đáy 110px
                           itemBuilder: (context, index) {
-                            final item = _items[index];
-                            return Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: const Color(0xFFEAEAEA),
-                                  width: 1,
-                                ),
-                              ),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(12),
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: Semantics(
-                                    container: true,
-                                    button: true,
-                                    label: 'Bài học: ${item.title}. Kênh phát: ${item.channelName}. Nghe gần nhất: ${_formatAgo(item.listenedAt)}. Phát tiếp từ ${_formatPosition(item.lastPositionSeconds)}. Nhấn hai lần để phát tiếp.',
-                                    child: InkWell(
-                                      onTap: () {
-                                        Navigator.of(context).push(
-                                          MaterialPageRoute<void>(
-                                            builder: (_) => AudioScreenWidget(lessonId: item.lessonId),
-                                          ),
-                                        );
-                                      },
-                                      borderRadius: BorderRadius.circular(12),
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(16),
-                                        child: Row(
-                                          children: [
-                                            // Nội dung
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    item.title,
-                                                    style: GoogleFonts.roboto(
-                                                      fontSize: 16,
-                                                      fontWeight: FontWeight.w700,
-                                                      color: const Color(0xFF1E1E2C),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(height: 6),
-                                                  Row(
-                                                    children: [
-                                                       const Icon(
-                                                         Icons.record_voice_over_rounded,
-                                                         size: 13,
-                                                         color: Color(0xFFD97706),
-                                                       ),
-                                                       const SizedBox(width: 4),
-                                                       Text(
-                                                         item.channelName,
-                                                         style: GoogleFonts.inter(
-                                                           fontSize: 12,
-                                                           fontWeight: FontWeight.w600,
-                                                           color: const Color(0xFFD97706),
-                                                         ),
-                                                       ),
-                                                    ],
-                                                  ),
-                                                  if (item.description.isNotEmpty) ...[
-                                                    const SizedBox(height: 8),
-                                                    Text(
-                                                      item.description,
-                                                      maxLines: 2,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: GoogleFonts.inter(
-                                                        fontSize: 12,
-                                                        color: const Color(0xFF8E8E9E),
-                                                        height: 1.3,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                  const SizedBox(height: 10),
-                                                  Row(
-                                                    children: [
-                                                      Icon(
-                                                        Icons.access_time_rounded,
-                                                        size: 13,
-                                                        color: Colors.grey[500],
-                                                      ),
-                                                      const SizedBox(width: 4),
-                                                      Text(
-                                                        'Nghe lúc: ${_formatAgo(item.listenedAt)}',
-                                                        style: GoogleFonts.inter(
-                                                          fontSize: 12,
-                                                          color: const Color(0xFF8E8E9E),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                            const SizedBox(width: 12),
+                            if (index == _calculateTotalListLength(groupedItems)) {
+                              // Đệm khoảng trống đáy 110px để không bị nút AI Voice che khuất
+                              return const SizedBox(height: 110);
+                            }
 
-                                            // Bảng play và thời gian nghe gần nhất tối giản
-                                            Column(
-                                              mainAxisAlignment: MainAxisAlignment.center,
-                                              children: [
-                                                Container(
-                                                  width: 42,
-                                                  height: 42,
-                                                  decoration: const BoxDecoration(
-                                                    shape: BoxShape.circle,
-                                                    color: Color(0xFF00796B),
-                                                  ),
-                                                  child: const Icon(
-                                                    Icons.play_arrow_rounded,
-                                                    size: 24,
-                                                    color: Colors.white,
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 6),
-                                                Text(
-                                                  _formatPosition(item.lastPositionSeconds),
-                                                  style: GoogleFonts.inter(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: const Color(0xFF00897B),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
+                            return _buildGroupedRow(groupedItems, index);
                           },
                         ),
                       ),
+      ),
+    );
+  }
+
+  int _calculateTotalListLength(Map<String, List<_HistoryItem>> grouped) {
+    int count = 0;
+    for (final entry in grouped.entries) {
+      count += 1; // Section header
+      count += entry.value.length; // Items in section
+    }
+    return count;
+  }
+
+  Widget _buildGroupedRow(Map<String, List<_HistoryItem>> grouped, int index) {
+    int currentIndex = 0;
+
+    for (final entry in grouped.entries) {
+      final dateLabel = entry.key;
+      final items = entry.value;
+
+      // Render Section Header
+      if (currentIndex == index) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(
+                  Icons.calendar_today_rounded,
+                  size: 16,
+                  color: _amberDark,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                dateLabel,
+                style: GoogleFonts.inter(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.bold,
+                  color: _textDark,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Divider(
+                  color: _cardBorder,
+                  thickness: 1.2,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+      currentIndex++;
+
+      // Render Items in Section
+      for (final item in items) {
+        if (currentIndex == index) {
+          return _buildHistoryCard(item);
+        }
+        currentIndex++;
+      }
+    }
+
+    return const SizedBox.shrink();
+  }
+
+  Widget _buildHistoryCard(_HistoryItem item) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _cardBorder, width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 8,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Material(
+          color: Colors.transparent,
+          child: Semantics(
+            container: true,
+            button: true,
+            label:
+                'Bài học: ${item.title}. Kênh phát: ${item.channelName}. Nghe lúc: ${_formatExactTime(item.listenedAt)}. Vị trí nghe: ${_formatPosition(item.lastPositionSeconds)}. Chạm đúp để phát tiếp.',
+            child: InkWell(
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => AudioScreenWidget(lessonId: item.lessonId),
+                  ),
+                );
+              },
+              borderRadius: BorderRadius.circular(16),
+              child: Padding(
+                padding: const EdgeInsets.all(15),
+                child: Row(
+                  children: [
+                    // Nội dung Bài học
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.inter(
+                              fontSize: 17,
+                              fontWeight: FontWeight.bold,
+                              color: _textDark,
+                              height: 1.25,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.record_voice_over_rounded,
+                                size: 15,
+                                color: _authorIndigo,
+                              ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  item.channelName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: _authorIndigo,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (item.description.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              item.description,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                fontSize: 13,
+                                color: Colors.grey.shade600,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.access_time_rounded,
+                                size: 13,
+                                color: Colors.grey.shade500,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Nghe lúc: ${_formatExactTime(item.listenedAt)}',
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: Colors.grey.shade700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+
+                    // Nút Play Hallmark màu Vàng & Thời gian nghe
+                    Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: _amberAccent,
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x25FACC15),
+                                blurRadius: 8,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.play_arrow_rounded,
+                            size: 30,
+                            color: _textDark,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _formatPosition(item.lastPositionSeconds),
+                          style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: _amberDark,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -311,30 +498,30 @@ class _HistoryTabState extends State<HistoryTab> with AutomaticKeepAliveClientMi
               height: 80,
               decoration: const BoxDecoration(
                 shape: BoxShape.circle,
-                color: Color(0xFFE0F2F1),
+                color: Color(0xFFFEF3C7),
               ),
               child: const Icon(
                 Icons.history_toggle_off_rounded,
                 size: 40,
-                color: Colors.teal,
+                color: _amberDark,
               ),
             ),
             const SizedBox(height: 20),
             Text(
               'Lịch sử nghe trống',
-              style: GoogleFonts.roboto(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF1E1E2C),
+              style: GoogleFonts.inter(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: _textDark,
               ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Các bài giảng hoặc audio bạn đã nghe sẽ hiển thị ở đây để bạn tiện phát tiếp.',
+              'Các bài giảng hoặc audio bạn đã nghe sẽ hiển thị ở đây theo ngày để bạn tiện phát tiếp.',
               textAlign: TextAlign.center,
               style: GoogleFonts.inter(
-                fontSize: 14,
-                color: const Color(0xFF8E8E9E),
+                fontSize: 13,
+                color: Colors.grey.shade600,
                 height: 1.4,
               ),
             ),

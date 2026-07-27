@@ -6,6 +6,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/voice_command_service.dart';
 import '../../../core/utils/app_navigator.dart';
+import '../settings/settings_tab.dart';
 import '../channel/channel_tab.dart';
 import '../favorite/favorite_tab.dart';
 import '../history/history_tab.dart';
@@ -37,7 +38,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
     'Trang chủ',
     'Yêu thích',
     'Kênh nội dung',
-    'Lịch sử',
+    'Cài đặt',
   ];
 
   /// Map target name → tab index cho điều hướng bằng giọng nói.
@@ -378,25 +379,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
                             color: const Color(0xFF111827),
                           ),
                         ),
-                        Row(
-                          children: [
-                            Semantics(
-                              button: true,
-                              label: 'Thông tin tài khoản cá nhân',
-                              hint: 'Chạm đúp để mở hồ sơ tài khoản',
-                              child: IconButton(
-                                icon: const Icon(Icons.person_rounded, color: Color(0xFF111827)),
-                                onPressed: () {
-                                  HapticFeedback.lightImpact();
-                                  AppNavigator.goToNextPageNamed(
-                                    context,
-                                    AppRoutes.profile,
-                                  );
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
                       ],
                     ),
                   ),
@@ -421,7 +403,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
                   ),
                   const FavoriteTab(),
                   const ChannelTab(),
-                  const HistoryTab(),
+                  const SettingsTab(),
                 ],
               ),
             ),
@@ -459,7 +441,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
                         _buildNavItem(2, Icons.radio_rounded, 'Kênh follow'),
-                        _buildNavItem(3, Icons.history_rounded, 'Lịch sử'),
+                        _buildNavItem(3, Icons.settings_rounded, 'Cài đặt'),
                       ],
                     ),
                   ),

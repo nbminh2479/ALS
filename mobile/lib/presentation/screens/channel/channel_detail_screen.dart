@@ -754,32 +754,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                         padding: const EdgeInsets.all(14),
                         child: Row(
                           children: [
-                            // Icon Nút phát Vàng tròn nổi bật
-                            ExcludeSemantics(
-                              child: Container(
-                                width: 44,
-                                height: 44,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: _yellowPrimary,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: _yellowPrimary.withValues(alpha: 0.35),
-                                      blurRadius: 8,
-                                      offset: const Offset(0, 2),
-                                    ),
-                                  ],
-                                ),
-                                child: Icon(
-                                  isCurrent ? Icons.volume_up_rounded : Icons.play_arrow_rounded,
-                                  color: _textDark,
-                                  size: 28,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-
-                            // Nội dung bài học
+                            // Nội dung bài học (Bên trái)
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -890,6 +865,31 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                                     ],
                                   ),
                                 ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+
+                            // Icon Nút phát Vàng tròn nổi bật (Bên phải)
+                            ExcludeSemantics(
+                              child: Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: _yellowPrimary,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: _yellowPrimary.withValues(alpha: 0.35),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Icon(
+                                  isCurrent ? Icons.volume_up_rounded : Icons.play_arrow_rounded,
+                                  color: _textDark,
+                                  size: 28,
+                                ),
                               ),
                             ),
                           ],
