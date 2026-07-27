@@ -21,6 +21,8 @@ import '../../../core/services/voice_command_service.dart';
 import '../../widgets/voice_command_overlay.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/utils/app_navigator.dart';
+import '../../../core/utils/profanity_filter.dart';
+import '../../widgets/app_notification.dart';
 
 class AudioScreenWidget extends StatefulWidget {
   const AudioScreenWidget({
@@ -85,6 +87,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   bool _isLoadingComments = false;
   bool _isLoadingRelated = false;
   bool _isPlaying = false;
+  bool _isCompleted = false;
   bool _wasPlayingBeforeVoiceCommand = false;
   bool _isFavorite = false;
   bool _isLiked = false;
@@ -179,7 +182,8 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           _duration > Duration.zero;
 
       setState(() {
-        _isPlaying = state.playing;
+        _isCompleted = isCompleted;
+        _isPlaying = state.playing && !isCompleted;
         if (isCompleted) {
           _position = _duration;
         }
@@ -873,7 +877,34 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     );
   }
 
+  Future<bool> _checkCommentBanned(String userId) async {
+    try {
+      final res = await SupabaseService.client
+          .from('profiles')
+          .select('is_comment_disabled, comment_banned_until')
+          .eq('id', userId)
+          .maybeSingle();
+
+      if (res != null) {
+        final isDisabled = res['is_comment_disabled'] as bool? ?? false;
+        final bannedUntilStr = res['comment_banned_until'] as String?;
+        final isTimeBanned = bannedUntilStr != null &&
+            (DateTime.tryParse(bannedUntilStr)?.isAfter(DateTime.now()) ?? false);
+
+        if (isDisabled || isTimeBanned) {
+          return true;
+        }
+      }
+    } catch (e) {
+      debugPrint('Check comment banned error: $e');
+    }
+    return false;
+  }
+
   Future<void> _submitComment() async {
+    _commentFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+
     final userId = SupabaseService.currentUserId;
     final text = _commentController.text.trim();
 
@@ -886,6 +917,29 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     });
 
     try {
+      final isBanned = await _checkCommentBanned(userId);
+      if (isBanned) {
+        if (!mounted) return;
+        AppNotification.showError(
+          context,
+          title: 'Tài khoản bị khóa',
+          message: 'Tài khoản của bạn đã bị khóa chức năng bình luận do vi phạm Quy tắc ứng xử.',
+        );
+        return;
+      }
+
+      final bannedWord = ProfanityFilter.findBannedWord(text);
+      if (bannedWord != null) {
+        _commentFocusNode.unfocus();
+        if (!mounted) return;
+        AppNotification.showWarning(
+          context,
+          title: 'Từ ngữ không phù hợp',
+          message: 'Bình luận chứa từ ngữ không phù hợp ("$bannedWord"). Vui lòng chỉnh sửa lại.',
+        );
+        return;
+      }
+
       final parentId = _replyingToComment != null
           ? (_replyingToComment!.parentCommentId ?? _replyingToComment!.id)
           : null;
@@ -915,6 +969,324 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           _isSubmittingComment = false;
         });
       }
+    }
+  }
+
+  Future<void> _confirmDeleteOwnComment(String commentId) async {
+    // Nếu bàn phím đang bật (người dùng đang gõ dở bình luận), chủ động đóng bàn phím trước
+    _commentFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    HapticFeedback.lightImpact();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(
+            'Xác nhận xóa bình luận',
+            style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold, color: const Color(0xFF111827)),
+          ),
+          content: Text(
+            'Bạn có chắc chắn muốn xóa bình luận này không?',
+            style: GoogleFonts.inter(fontSize: 14, color: const Color(0xFF374151)),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(
+                'Hủy',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: Colors.grey.shade700),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(
+                'Xóa',
+                style: GoogleFonts.inter(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true) {
+      await _deleteOwnComment(commentId);
+    }
+  }
+
+  Future<void> _deleteOwnComment(String commentId) async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return;
+
+    try {
+      bool success = false;
+
+      // 1. Thử gọi RPC delete_own_comment (Bỏ qua vướng mắc RLS PostgREST)
+      try {
+        await SupabaseService.client.rpc('delete_own_comment', params: {
+          'p_comment_id': commentId,
+        });
+        success = true;
+      } catch (rpcErr1) {
+        debugPrint('RPC delete_own_comment fallback: $rpcErr1');
+        try {
+          await SupabaseService.client.rpc('delete_comment', params: {
+            'p_comment_id': commentId,
+          });
+          success = true;
+        } catch (rpcErr2) {
+          debugPrint('RPC delete_comment fallback: $rpcErr2');
+        }
+      }
+
+      // 2. Nếu RPC chưa có trên Supabase, thực hiện lệnh UPDATE trực tiếp
+      if (!success) {
+        await SupabaseService.client
+            .from('comments')
+            .update({'is_deleted': true})
+            .eq('id', commentId)
+            .eq('user_id', userId);
+      }
+
+      if (!mounted) return;
+      AppNotification.showSuccess(
+        context,
+        title: 'Xóa bình luận',
+        message: 'Đã xóa bình luận của bạn thành công.',
+      );
+
+      await _loadComments();
+    } catch (error) {
+      if (!mounted) return;
+      AppNotification.showError(
+        context,
+        title: 'Lỗi xóa bình luận',
+        message: 'Không thể xóa bình luận: $error',
+      );
+    }
+  }
+
+  Future<void> _showReportCommentModal(CommentModel comment) async {
+    // Nếu bàn phím đang bật (người dùng đang gõ dở bình luận), chủ động đóng bàn phím trước
+    _commentFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) {
+      AppNotification.showInfo(
+        context,
+        title: 'Yêu cầu đăng nhập',
+        message: 'Vui lòng đăng nhập để báo cáo vi phạm.',
+      );
+      return;
+    }
+
+    HapticFeedback.lightImpact();
+
+    final reasons = [
+      'Xúc phạm người khiếm thị / mỉa mai khuyết tật',
+      'Ngôn từ thù hằn / đồi trụy / khiêu dâm',
+      'Spam / Quảng cáo cờ bạc / Lừa đảo',
+      'Xúc phạm danh dự / quấy rối cá nhân',
+      'Nội dung không phù hợp khác',
+    ];
+
+    String selectedReason = reasons.first;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (modalContext) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade300,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Semantics(
+                    header: true,
+                    label: 'Báo cáo bình luận vi phạm',
+                    child: Text(
+                      'Báo cáo bình luận vi phạm',
+                      style: GoogleFonts.inter(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF111827),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Bình luận: "${comment.content}"',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(fontSize: 13, color: Colors.grey.shade600),
+                  ),
+                  const Divider(height: 24),
+                  Text(
+                    'Chọn lý do báo cáo:',
+                    style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: const Color(0xFF111827)),
+                  ),
+                  const SizedBox(height: 8),
+                  Column(
+                    children: reasons.map((reason) {
+                      final isSelected = selectedReason == reason;
+                      return RadioListTile<String>(
+                        value: reason,
+                        groupValue: selectedReason,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          reason,
+                          style: GoogleFonts.inter(
+                            fontSize: 13.5,
+                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                            color: const Color(0xFF111827),
+                          ),
+                        ),
+                        activeColor: const Color(0xFFD97706),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setModalState(() {
+                              selectedReason = val;
+                            });
+                          }
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.of(modalContext).pop(),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          child: Text('Hủy', style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFFACC15),
+                            foregroundColor: const Color(0xFF111827),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          onPressed: () async {
+                            Navigator.of(modalContext).pop();
+                            await _submitCommentReport(comment.id, selectedReason);
+                          },
+                          child: Text('Gửi báo cáo', style: GoogleFonts.inter(fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  // Đệm dưới 110px để không bị nút AI Voice che khuất
+                  const SizedBox(height: 110),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _submitCommentReport(String commentId, String reason) async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return;
+
+    try {
+      final inserted = await SupabaseService.client
+          .from('comment_reports')
+          .insert({
+            'comment_id': commentId,
+            'reporter_id': userId,
+            'reason': reason,
+          })
+          .select('id')
+          .single();
+
+      final reportId = inserted['id'] as String?;
+
+      if (!mounted) return;
+      AppNotification.showSuccess(
+        context,
+        title: 'Báo cáo vi phạm',
+        message: 'Đã gửi báo cáo vi phạm thành công. Cảm ơn bạn đã phản hồi!',
+      );
+
+      if (reportId != null) {
+        unawaited(_triggerAutoModeration(reportId));
+      }
+    } catch (e) {
+      final errStr = e.toString();
+      if (errStr.contains('23505') || errStr.contains('unique constraint') || errStr.contains('comment_reports_comment_reporter_unique')) {
+        if (!mounted) return;
+        AppNotification.showInfo(
+          context,
+          title: 'Thông báo',
+          message: 'Bạn đã báo cáo bình luận này trước đó.',
+        );
+      } else {
+        if (!mounted) return;
+        AppNotification.showError(
+          context,
+          title: 'Gửi báo cáo thất bại',
+          message: '$e',
+        );
+      }
+    }
+  }
+
+  Future<void> _triggerAutoModeration(String reportId) async {
+    try {
+      final uris = [
+        Uri.parse('http://10.0.2.2:3000/api/reports/process-comment-report'),
+        Uri.parse('http://127.0.0.1:3000/api/reports/process-comment-report'),
+      ];
+
+      for (final uri in uris) {
+        try {
+          final res = await http.post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'reportId': reportId}),
+          ).timeout(const Duration(seconds: 2));
+          if (res.statusCode == 200) break;
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('Trigger auto moderation error: $e');
     }
   }
 
@@ -1158,6 +1530,23 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   }
 
   Future<void> _togglePlayPause() async {
+    final isEnded = _isCompleted ||
+        _audioPlayer.processingState == ProcessingState.completed ||
+        (_duration > Duration.zero && _position >= _duration);
+
+    if (isEnded) {
+      await _audioPlayer.seek(Duration.zero);
+      if (mounted) {
+        setState(() {
+          _isCompleted = false;
+          _position = Duration.zero;
+        });
+      }
+      unawaited(_audioPlayer.play());
+      SemanticsService.announce('Đang phát lại audio từ đầu.', TextDirection.ltr);
+      return;
+    }
+
     if (_audioPlayer.playing) {
       await _audioPlayer.pause();
       await _saveCurrentProgress();
@@ -1788,13 +2177,24 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                     iconSize: 24,
                     onPressed: () => _seekBySeconds(-10),
                   ),
-                  _buildControlButton(
-                    icon: _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    semanticLabel: _isPlaying ? 'Tạm dừng phát audio' : 'Bắt đầu phát audio',
-                    buttonSize: 64,
-                    iconSize: 38,
-                    fillColor: const Color(0xFFFACC15),
-                    onPressed: _togglePlayPause,
+                  Builder(
+                    builder: (context) {
+                      final isEnded = _isCompleted ||
+                          _audioPlayer.processingState == ProcessingState.completed ||
+                          (_duration > Duration.zero && _position >= _duration);
+                      return _buildControlButton(
+                        icon: isEnded
+                            ? Icons.replay_rounded
+                            : (_isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                        semanticLabel: isEnded
+                            ? 'Phát lại audio từ đầu'
+                            : (_isPlaying ? 'Tạm dừng phát audio' : 'Bắt đầu phát audio'),
+                        buttonSize: 64,
+                        iconSize: 38,
+                        fillColor: const Color(0xFFFACC15),
+                        onPressed: _togglePlayPause,
+                      );
+                    },
                   ),
                   _buildControlButton(
                     icon: Icons.forward_10_rounded,
@@ -2290,12 +2690,15 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                             const SizedBox(height: 8),
                             Row(
                               children: [
-                                Text(
-                                  'Trả lời',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: const Color(0xFFD97706),
+                                InkWell(
+                                  onTap: () => _startReplyToComment(comment),
+                                  child: Text(
+                                    'Trả lời',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFFD97706),
+                                    ),
                                   ),
                                 ),
                                 if (repliesCount > 0 && onToggleExpand != null) ...[
@@ -2332,6 +2735,63 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                                     ),
                                   ),
                                 ],
+                                const Spacer(),
+                                if (isCurrentUser)
+                                  Semantics(
+                                    button: true,
+                                    label: 'Xóa bình luận của bạn',
+                                    hint: 'Chạm đúp để xóa bình luận này',
+                                    child: InkWell(
+                                      onTap: () => _confirmDeleteOwnComment(comment.id),
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.delete_outline_rounded, size: 15, color: Color(0xFFDC2626)),
+                                            const SizedBox(width: 3),
+                                            Text(
+                                              'Xóa',
+                                              style: GoogleFonts.inter(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: const Color(0xFFDC2626),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Semantics(
+                                    button: true,
+                                    label: 'Báo cáo bình luận vi phạm',
+                                    hint: 'Chạm đúp để gửi báo cáo vi phạm bình luận này',
+                                    child: InkWell(
+                                      onTap: () => _showReportCommentModal(comment),
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.flag_outlined, size: 14, color: Color(0xFF6B7280)),
+                                            const SizedBox(width: 3),
+                                            Text(
+                                              'Báo cáo',
+                                              style: GoogleFonts.inter(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: const Color(0xFF6B7280),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                               ],
                             ),
                           ],
