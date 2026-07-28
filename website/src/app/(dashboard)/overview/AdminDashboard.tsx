@@ -73,7 +73,7 @@ export default async function AdminDashboard() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl lg:text-3xl font-extrabold text-gray-900 drop-shadow-sm">
-            Trang Quản trị Hệ thống (Admin Management Dashboard)
+            Trang Quản trị Hệ thống
           </h1>
           <p className="text-sm text-gray-500 mt-1">
             Tổng quan chỉ số hoạt động, quản lý người dùng & tiến độ kiểm duyệt toàn hệ thống ALS

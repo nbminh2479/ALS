@@ -260,6 +260,9 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
         return await _fetchLatestLessonsFallback();
       }
 
+      // Tải nhanh bài học mới nhất toàn cục trước để hiển thị ngay tức thì (Fast Render)
+      await _fetchLatestLessonsFallback();
+
       final List<Map<String, dynamic>> finalLessons = [];
       final Set<dynamic> existingIds = {};
 

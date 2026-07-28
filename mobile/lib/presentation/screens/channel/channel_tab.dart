@@ -32,6 +32,11 @@ class _FollowedChannelItem {
 class ChannelTab extends StatefulWidget {
   const ChannelTab({super.key});
 
+  static bool isDirty = false;
+  static void markDirty() {
+    isDirty = true;
+  }
+
   @override
   State<ChannelTab> createState() => _ChannelTabState();
 }
@@ -49,9 +54,11 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
   static const Color _textDark = Color(0xFF111827);
   static const Color _dangerRed = Color(0xFFDC2626);
 
-  bool _isLoading = true;
+  static List<_FollowedChannelItem>? _cachedChannels;
+
+  bool _isLoading = _cachedChannels == null;
   String? _error;
-  List<_FollowedChannelItem> _channels = <_FollowedChannelItem>[];
+  List<_FollowedChannelItem> _channels = _cachedChannels ?? <_FollowedChannelItem>[];
 
   @override
   void initState() {
@@ -66,6 +73,17 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
         _isLoading = false;
         _error = 'Vui lòng đăng nhập để xem các kênh đã theo dõi.';
       });
+      return;
+    }
+
+    // Nếu đã có dữ liệu trong cache và không có thay đổi (isDirty == false) -> Không cần load lại từ Supabase
+    if (_cachedChannels != null && !ChannelTab.isDirty) {
+      if (mounted) {
+        setState(() {
+          _channels = List.from(_cachedChannels!);
+          _isLoading = false;
+        });
+      }
       return;
     }
 
@@ -159,6 +177,8 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
       }
 
       if (!mounted) return;
+      _cachedChannels = items;
+      ChannelTab.isDirty = false;
       setState(() {
         _channels = items;
         _isLoading = false;

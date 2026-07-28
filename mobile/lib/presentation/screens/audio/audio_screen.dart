@@ -384,7 +384,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         }
       }
 
-      // Nạp ĐỒNG THỜI URL Audio, vị trí nghe dở và TOÀN BỘ METADATA (Yêu thích, Lượt thích, Follow, Bình luận, Audio liên quan)
+      // Nạp tức thì URL Audio và vị trí nghe dở để mở màn hình & phát nhạc ngay lập tức (Ultra Fast Playback)
       final posFuture = restoreFromSession
           ? Future.value(_savedPositions[lessonId] ?? Duration.zero)
           : _fetchPersistedPosition(lessonId);
@@ -394,11 +394,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       final results = await Future.wait<dynamic>([
         _audioPlayer.setUrl(audioUrl),
         posFuture,
-        _loadPlaylistState(),
-        _loadLikeState(),
-        _loadFollowSnapshot(),
-        _loadComments(),
-        _loadRelatedLessons(),
       ]);
 
       if (requestId != _activeLoadRequestId) return;
@@ -419,6 +414,9 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           _isLoading = false;
         });
       }
+
+      // Tải ngầm bất đồng bộ toàn bộ dữ liệu phụ trợ (Yêu thích, Lượt thích, Follow, Bình luận, Audio liên quan)
+      unawaited(_loadAuxiliaryDataForLesson(requestId));
     } catch (error) {
       if (!mounted) return;
       setState(() {

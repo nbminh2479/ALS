@@ -14,6 +14,11 @@ import '../playlist/playlist_detail_screen.dart';
 class FavoriteTab extends StatefulWidget {
   const FavoriteTab({super.key});
 
+  static bool isDirty = false;
+  static void markDirty() {
+    isDirty = true;
+  }
+
   @override
   State<FavoriteTab> createState() => _FavoriteTabState();
 }
@@ -31,9 +36,11 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
   static const Color _textDark = Color(0xFF111827);
   static const Color _favoriteRed = Color(0xFFDC2626);
 
-  bool _isLoading = true;
+  static List<PlaylistModel>? _cachedPlaylists;
+
+  bool _isLoading = _cachedPlaylists == null;
   String? _error;
-  List<PlaylistModel> _playlists = <PlaylistModel>[];
+  List<PlaylistModel> _playlists = _cachedPlaylists ?? <PlaylistModel>[];
 
   @override
   void initState() {
@@ -48,6 +55,17 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
         _isLoading = false;
         _error = 'Vui lòng đăng nhập để xem danh sách phát.';
       });
+      return;
+    }
+
+    // Nếu đã có dữ liệu trong cache và không có thay đổi (isDirty == false) -> Không cần load lại từ Supabase
+    if (_cachedPlaylists != null && !FavoriteTab.isDirty) {
+      if (mounted) {
+        setState(() {
+          _playlists = List.from(_cachedPlaylists!);
+          _isLoading = false;
+        });
+      }
       return;
     }
 
@@ -97,6 +115,8 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
       }
 
       if (!mounted) return;
+      _cachedPlaylists = items;
+      FavoriteTab.isDirty = false;
       setState(() {
         _playlists = items;
         _isLoading = false;
@@ -283,6 +303,9 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
         'description': playlistDesc.isNotEmpty ? playlistDesc : null,
         'is_public': false,
       });
+
+      FavoriteTab.markDirty();
+      await _loadPlaylists();
 
       HapticFeedback.mediumImpact();
       if (!mounted) return;

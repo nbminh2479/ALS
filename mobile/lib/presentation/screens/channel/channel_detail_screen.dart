@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../core/services/supabase_service.dart';
 import '../audio/audio_screen.dart';
 import '../playlist/playlist_detail_screen.dart';
+import 'channel_tab.dart';
 
 /// Màn hình Chi tiết Kênh Tác giả — Redesigned với Hallmark Design & Mobile Accessibility
 class CreatorChannelDetailScreen extends StatefulWidget {
@@ -278,6 +279,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
           TextDirection.ltr,
         );
       }
+      ChannelTab.markDirty();
     } catch (e) {
       debugPrint('[CreatorChannelDetailScreen] Lỗi theo dõi kênh: $e');
       HapticFeedback.vibrate();

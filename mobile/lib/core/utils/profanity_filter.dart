@@ -49,6 +49,7 @@ class ProfanityFilter {
 
   // 3. Nhóm từ quảng cáo cờ bạc, lừa đảo, spam
   static const List<String> _spamWords = [
+    'nhà cái',
     'kubet',
     'thienhabet',
     '88bet',
@@ -91,7 +92,12 @@ class ProfanityFilter {
   static String _normalizeText(String input) {
     return input
         .toLowerCase()
-        .replaceAll(RegExp(r'[^\w\sàáảãạăắằẳẵặânấầnẩẫậnèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵđ]'), ' ')
+        .replaceAll(
+          RegExp(
+            r'[^\w\sàáảãạăắằẳẵặânấầnẩẫậnèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵđ]',
+          ),
+          ' ',
+        )
         .replaceAll(RegExp(r'\s+'), ' ');
   }
 

@@ -37,10 +37,14 @@ class _SettingsTabState extends State<SettingsTab>
 
   final FlutterTts _tts = FlutterTts();
 
-  String _fullName = 'Người dùng';
-  String _email = '';
-  String? _avatarUrl;
-  bool _isProfileLoading = true;
+  static String? _cachedFullName;
+  static String? _cachedEmail;
+  static String? _cachedAvatarUrl;
+
+  String _fullName = _cachedFullName ?? 'Người dùng';
+  String _email = _cachedEmail ?? '';
+  String? _avatarUrl = _cachedAvatarUrl;
+  bool _isProfileLoading = _cachedFullName == null;
 
   bool _isAiVoiceEnabled = true;
   double _speechRate = 1.0; // 0.75, 1.0, 1.25, 1.5, 2.0
@@ -50,6 +54,10 @@ class _SettingsTabState extends State<SettingsTab>
   @override
   void initState() {
     super.initState();
+    final user = SupabaseService.currentUser;
+    if (_cachedEmail == null && user?.email != null) {
+      _email = user!.email!;
+    }
     _initTts();
     _loadSettings();
     _loadUserProfile();
@@ -157,6 +165,9 @@ class _SettingsTabState extends State<SettingsTab>
         } else {
           _fullName = user?.userMetadata?['full_name'] as String? ?? 'Người dùng';
         }
+        _cachedFullName = _fullName;
+        _cachedEmail = _email;
+        _cachedAvatarUrl = _avatarUrl;
         _isProfileLoading = false;
       });
     } catch (e) {
