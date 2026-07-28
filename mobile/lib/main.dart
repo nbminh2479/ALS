@@ -5,11 +5,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'config/routes/app_routes.dart';
 import 'core/services/home_data_cache.dart';
+import 'core/services/onboarding_service.dart';
 import 'core/services/supabase_service.dart';
 import 'core/utils/app_navigator.dart';
 import 'presentation/screens/auth/login_screen.dart';
 import 'presentation/screens/favorite/favorite_items.dart';
 import 'presentation/screens/home/home_page.dart';
+import 'presentation/screens/onboarding/interactive_onboarding_screen.dart';
 import 'presentation/screens/profile/profile_page.dart';
 import 'presentation/widgets/global_voice_wrapper.dart';
 
@@ -19,22 +21,32 @@ const String _kRunCommand =
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Object? startupError;
+  bool hasCompletedOnboarding = false;
 
   try {
     await SupabaseService.initialize();
     await HomeDataCache.instance.init();
+    hasCompletedOnboarding = await OnboardingService.hasCompletedOnboarding();
   } catch (error, stackTrace) {
     debugPrint('Supabase initialize error: $error\n$stackTrace');
     startupError = error;
   }
 
-  runApp(MyApp(startupError: startupError));
+  runApp(MyApp(
+    startupError: startupError,
+    hasCompletedOnboarding: hasCompletedOnboarding,
+  ));
 }
 
 class MyApp extends StatelessWidget {
   final Object? startupError;
+  final bool hasCompletedOnboarding;
 
-  const MyApp({super.key, this.startupError});
+  const MyApp({
+    super.key,
+    this.startupError,
+    this.hasCompletedOnboarding = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +55,13 @@ class MyApp extends StatelessWidget {
         : null;
 
     final hasActiveSession = SupabaseService.currentUser != null;
+
+    String getInitialRoute() {
+      if (!hasCompletedOnboarding) {
+        return AppRoutes.onboarding;
+      }
+      return hasActiveSession ? AppRoutes.home : AppRoutes.login;
+    }
 
     return MaterialApp(
       navigatorKey: AppNavigator.navigatorKey,
@@ -60,15 +79,14 @@ class MyApp extends StatelessWidget {
       },
       // Định nghĩa routes dùng để chuyển đổi giữa các màn hình trong ứng dụng
       routes: {
+        AppRoutes.onboarding: (_) => const InteractiveOnboardingScreen(),
         AppRoutes.login: (_) => const LoginScreen(),
         AppRoutes.home: (_) => const HomePageWidget(),
         AppRoutes.favorites: (_) => const FavorieItemsWidget(),
         AppRoutes.profile: (_) => const ProfilePageWidget(),
       },
       home: startupHome,
-      initialRoute: startupHome == null
-          ? (hasActiveSession ? AppRoutes.home : AppRoutes.login)
-          : null,
+      initialRoute: startupHome == null ? getInitialRoute() : null,
     );
   }
 }
