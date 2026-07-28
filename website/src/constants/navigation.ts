@@ -88,7 +88,7 @@ const creatorNav: NavGroup[] = [
   {
     title: "Nội dung",
     items: [
-      { label: "Bài học của tôi", href: "/creator/my-lessons", icon: BookOpen },
+      { label: "Audio của tôi", href: "/creator/my-lessons", icon: BookOpen },
       { label: "Đăng bài mới", href: "/creator/upload", icon: Upload },
       { label: "Quản lý Quiz", href: "/creator/quizzes", icon: FileText },
     ],

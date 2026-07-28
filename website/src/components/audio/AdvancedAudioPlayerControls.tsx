@@ -10,7 +10,6 @@ import {
   VolumeX,
   Gauge,
   Clock,
-  Sparkles,
 } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 
@@ -43,53 +42,7 @@ export default function AdvancedAudioPlayerControls({
     showToast("info", `Tốc độ phát: ${speed}x`);
   };
 
-  // --- 2. STATE LỌC ÂM THANH / LÀM RÕ GIỌNG ĐỌC (WEB AUDIO API VOICE BOOST) ---
-  const [isVoiceBoosted, setIsVoiceBoosted] = useState<boolean>(false);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const filterNodeRef = useRef<BiquadFilterNode | null>(null);
-  const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
-
-  const toggleVoiceBoost = () => {
-    if (!audioRef.current) return;
-
-    try {
-      if (!isVoiceBoosted) {
-        // Kích hoạt Web Audio API Voice Clarity Filter
-        if (!audioContextRef.current) {
-          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-          audioContextRef.current = new AudioCtx();
-          sourceNodeRef.current = audioContextRef.current.createMediaElementSource(audioRef.current);
-          filterNodeRef.current = audioContextRef.current.createBiquadFilter();
-
-          // Cấu hình lọc dải tần số giọng nói (300Hz - 3400Hz peak boost)
-          filterNodeRef.current.type = "peaking";
-          filterNodeRef.current.frequency.value = 1800;
-          filterNodeRef.current.Q.value = 1.0;
-          filterNodeRef.current.gain.value = 6;
-
-          sourceNodeRef.current.connect(filterNodeRef.current);
-          filterNodeRef.current.connect(audioContextRef.current.destination);
-        }
-
-        if (audioContextRef.current.state === "suspended") {
-          audioContextRef.current.resume();
-        }
-
-        setIsVoiceBoosted(true);
-        showToast("success", "✨ Đã bật Chế độ Làm rõ Giọng đọc!");
-      } else {
-        if (filterNodeRef.current) {
-          filterNodeRef.current.gain.value = 0;
-        }
-        setIsVoiceBoosted(false);
-        showToast("info", "Đã tắt Chế độ Làm rõ Giọng");
-      }
-    } catch (e) {
-      showToast("error", "Thiết bị không hỗ trợ bộ lọc Web Audio API.");
-    }
-  };
-
-  // --- 3. STATE HẸN GIỜ TẮT (SLEEP TIMER) ---
+  // --- 2. STATE HẸN GIỜ TẮT (SLEEP TIMER) ---
   const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null);
   const [remainingTimerSec, setRemainingTimerSec] = useState<number | null>(null);
   const [showTimerMenu, setShowTimerMenu] = useState(false);
@@ -242,7 +195,7 @@ export default function AdvancedAudioPlayerControls({
       </div>
 
       {/* 3. Thanh Công Cụ Audio Chuyên Sâu (Deep Audio Controls Row) */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-white/10">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-white/10">
         {/* Tùy chọn 1: Tốc độ phát (Playback Speed) */}
         <div className="relative">
           <button
@@ -277,21 +230,7 @@ export default function AdvancedAudioPlayerControls({
           )}
         </div>
 
-        {/* Tùy chọn 2: Chế độ Làm rõ Giọng đọc (Voice Clarity Booster) */}
-        <button
-          onClick={toggleVoiceBoost}
-          className={`w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-            isVoiceBoosted
-              ? "bg-emerald-500 text-white shadow-md"
-              : "bg-white/10 hover:bg-white/20 text-white/90"
-          }`}
-          title="Lọc trong âm thanh & Làm rõ giọng đọc"
-        >
-          <Sparkles className="w-4 h-4 text-emerald-300" />
-          {isVoiceBoosted ? "Đang bật Lọc Giọng" : "Làm rõ Giọng"}
-        </button>
-
-        {/* Tùy chọn 3: Hẹn giờ tắt (Sleep / Study Timer) */}
+        {/* Tùy chọn 2: Hẹn giờ tắt (Sleep / Study Timer) */}
         <div className="relative">
           <button
             onClick={() => setShowTimerMenu(!showTimerMenu)}

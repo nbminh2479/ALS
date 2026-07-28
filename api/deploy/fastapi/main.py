@@ -145,6 +145,28 @@ def predict(request: PredictRequest, http_request: Request):
                     f"Supported source_topic_id: {min(all_topics)}..{max(all_topics)}"
                 )
         
+        # Enrich behavior override with real-time server context if not provided by mobile
+        from datetime import datetime
+        effective_behavior_override = dict(request.behavior_override) if request.behavior_override else {}
+        
+        now = datetime.now()
+        hour = now.hour
+        if 5 <= hour < 11:
+            session_time = 0
+        elif 11 <= hour < 14:
+            session_time = 1
+        elif 14 <= hour < 18:
+            session_time = 2
+        else:
+            session_time = 3
+        
+        day_of_week = now.weekday()
+
+        if 'session_time_dominant' not in effective_behavior_override:
+            effective_behavior_override['session_time_dominant'] = float(session_time)
+        if 'day_of_week_dominant' not in effective_behavior_override:
+            effective_behavior_override['day_of_week_dominant'] = float(day_of_week)
+
         # Execute recommendation ranking
         topk_df = recommend_related(
             source_id=resolved_source_id,
@@ -158,7 +180,7 @@ def predict(request: PredictRequest, http_request: Request):
             behavior_map=artifacts['behavior_map'],
             transition_parent_prefs=artifacts['transition_parent_prefs'],
             top_k=request.top_k,
-            behavior_override=request.behavior_override,
+            behavior_override=effective_behavior_override,
             exclude_ids=request.exclude_ids,
             diversity_method=request.diversity_method,
             temperature=request.temperature
