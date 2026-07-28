@@ -451,14 +451,20 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     try {
       final List<dynamic> response = await SupabaseService.client
           .from('listening_history')
-          .select('last_position_seconds')
+          .select('last_position_seconds, completed')
           .eq('user_id', userId)
           .eq('lesson_id', lessonId)
           .order('listened_at', ascending: false)
           .limit(1);
 
       if (response.isNotEmpty) {
+        final isCompleted = response.first['completed'] == true;
         final seconds = (response.first['last_position_seconds'] as num?)?.toInt() ?? 0;
+
+        // Nếu bài học đã phát hết lần trước (completed = true) -> Phát lại từ đầu!
+        if (isCompleted || seconds <= 0) {
+          return Duration.zero;
+        }
         return Duration(seconds: math.max(0, seconds));
       }
     } catch (error) {
@@ -1532,21 +1538,27 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   Future<void> _saveCurrentProgress({bool completed = false}) async {
     if (_lesson == null) return;
 
-    _savedPositions[_currentLessonId] = _position;
-
     final userId = SupabaseService.currentUserId;
     if (userId == null) return;
 
     final lastPosition = _position.inSeconds;
     final durationSeconds = _duration.inSeconds;
 
+    final bool isCompleted = completed ||
+        _isCompleted ||
+        (durationSeconds > 0 && lastPosition >= durationSeconds - 2);
+
+    // Nếu bài học đã nghe hết -> reset vị trí lưu trong RAM về 0 để mở lại sẽ phát từ đầu
+    final savedSecs = isCompleted ? 0 : math.max(lastPosition, 0);
+    _savedPositions[_currentLessonId] = Duration(seconds: savedSecs);
+
     try {
       await SupabaseService.client.from('listening_history').insert({
         'user_id': userId,
         'lesson_id': _lesson!.id,
         'listened_duration_seconds': math.max(lastPosition, 0),
-        'last_position_seconds': math.max(lastPosition, 0),
-        'completed': completed || (durationSeconds > 0 && lastPosition >= durationSeconds),
+        'last_position_seconds': savedSecs,
+        'completed': isCompleted,
         'listened_at': DateTime.now().toUtc().toIso8601String(),
       });
     } catch (error) {

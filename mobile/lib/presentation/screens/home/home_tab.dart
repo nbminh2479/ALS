@@ -420,12 +420,14 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
         }
       }
 
-      // 5. Cơ chế Khắc phục Dữ liệu ít / Cold-Start (Graceful Fallback):
-      // Nếu số lượng bài học quá ít và người dùng đã xem hết 100% dữ liệu,
-      // nới lỏng bộ lọc loại trừ để hiển thị lại bài học mới nhất toàn sàn,
-      // đảm bảo Trang chủ KHÔNG BAO GIỜ BỊ TRỐNG.
-      if (finalLessons.isEmpty) {
-        final allApprovedLessons = await SupabaseService.client
+      // 5. Cơ chế Bù Bài Học Đủ Chỉ Tiêu (Smart Multi-Tier Backfill & Ranking Strategy):
+      // Nếu số lượng bài học chưa nghe ít hơn _homePageSize (ví dụ: chỉ có 1 bài mới đăng hoặc người dùng đã xem gần hết kho dữ liệu),
+      // tiến hành lấy thêm các bài học phổ biến / đánh giá cao nhất toàn hệ thống để BÙ ĐỦ CHỈ TIÊU (đủ 10 bài).
+      // THỨ TỰ ƯU TIÊN: Các bài mới chưa nghe luôn đứng ĐẦU (Top Priority), các bài gợi ý bổ sung đứng ở CUỐI danh sách.
+      if (finalLessons.length < _homePageSize) {
+        final Set<dynamic> alreadyAddedIds = finalLessons.map((e) => e['id']).toSet();
+
+        final backfillLessons = await SupabaseService.client
             .from('lessons')
             .select(
               'id, title, description, duration_seconds, created_at, '
@@ -434,10 +436,17 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
             )
             .eq('is_hidden', false)
             .eq('is_approved', true)
+            .order('listen_count', ascending: false)
             .order('created_at', ascending: false)
-            .limit(_homePageSize);
+            .limit(_homePageSize * 2);
 
-        finalLessons.addAll(List<Map<String, dynamic>>.from(allApprovedLessons));
+        for (final item in backfillLessons) {
+          if (finalLessons.length >= _homePageSize) break;
+          if (!alreadyAddedIds.contains(item['id'])) {
+            alreadyAddedIds.add(item['id']);
+            finalLessons.add(item);
+          }
+        }
       }
 
       if (mounted) {
