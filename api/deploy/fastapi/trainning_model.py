@@ -324,7 +324,7 @@ print("=" * 60)
 print("  BUOC 1: DOC DATA VA TAO SCORING DATASET")
 print("=" * 60)
 
-df = pd.read_csv(r'D:\ALS\api\ml\datasets\recommendation_pairs_v2_fixed.csv')
+df = pd.read_csv('recommendation_pairs_v2_fixed.csv')
 
 scoring_df, topic_info, all_topics, topic_parents, behavior_agg = build_scoring_dataset(df)
 topic_names = topic_info.set_index('topic_id')['topic_name'].to_dict()
@@ -642,7 +642,7 @@ artifacts = {
     'transition_parent_prefs': transition_parent_prefs,
 }
 
-os.makedirs(r'D:\ALS\api\ml\models', exist_ok=True)
-joblib.dump(model, r'D:\ALS\api\ml\models\recommendation_ranking_model_v2.pkl')
-joblib.dump(artifacts, r'D:\ALS\api\ml\models\recommendation_ranking_artifacts_v2.pkl')
+os.makedirs('ml', exist_ok=True)
+joblib.dump(model, 'recommendation_ranking_model_v2.pkl')
+joblib.dump(artifacts, 'recommendation_ranking_artifacts_v2.pkl')
 

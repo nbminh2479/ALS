@@ -105,29 +105,64 @@ def recommend_related(
     if diversity_method == 'baseline':
         return combined.head(top_k)
 
-    elif diversity_method == 'softmax':
-        # Select a slightly larger candidate pool (up to 3 * top_k) to sample from
-        pool_size = min(len(combined), top_k * 3)
+    elif diversity_method == 'softmax' or diversity_method == 'gumbel':
+        # Candidate pool for sampling (up to 3.5 * top_k candidates)
+        pool_size = min(len(combined), max(top_k * 3, 15))
         pool = combined.head(pool_size).copy()
 
-        scores = pool['score'].values
-        # Numerical-stable Softmax with temperature scaling
-        max_score = np.max(scores)
-        exp_scores = np.exp((scores - max_score) / temperature)
-        probs = exp_scores / np.sum(exp_scores)
+        scores = pool['score'].values.astype(float)
+        
+        # Adaptive temperature scaling: if mobile sends very low temperature (e.g. 0.08),
+        # scale it adaptively so probabilities are not 99.9% concentrated on top 1.
+        eff_temp = max(temperature, 0.25) if diversity_method == 'softmax' else max(temperature, 0.15)
+        
+        # Add Gumbel noise to perturbed scores: S_perturbed = S_i + temp * Gumbel_i
+        # Gumbel(0,1) noise = -log(-log(Uniform(0,1)))
+        u = np.random.uniform(low=1e-10, high=1.0 - 1e-10, size=len(scores))
+        gumbel_noise = -np.log(-np.log(u))
+        
+        # Calculate perturbed ranking score
+        perturbed_scores = scores + (eff_temp * gumbel_noise)
+        pool['perturbed_score'] = perturbed_scores
+        
+        # Rank by perturbed score to get sampled items without replacement
+        sampled_df = pool.sort_values('perturbed_score', ascending=False).head(top_k)
+        return sampled_df.drop(columns=['perturbed_score'])
 
-        # Sample K items without replacement based on Softmax probabilities
-        sampled_indices = np.random.choice(
-            len(pool),
-            size=min(top_k, len(pool)),
-            replace=False,
-            p=probs
-        )
-
-        sampled_df = pool.iloc[sampled_indices].copy()
-        # Sort by original index to keep more relevant/same parent items higher in the display
-        return sampled_df.sort_index()
+    elif diversity_method == 'mmr':
+        # Maximal Marginal Relevance (MMR) to balance relevance & parent group diversity
+        pool_size = min(len(combined), max(top_k * 4, 20))
+        pool = combined.head(pool_size).copy()
+        
+        selected_rows = []
+        selected_parents = []
+        remaining = pool.to_dict('records')
+        
+        lambda_param = 0.7  # 0.7 relevance weight, 0.3 diversity weight
+        
+        while len(selected_rows) < top_k and remaining:
+            best_idx = 0
+            best_mmr_score = -float('inf')
+            
+            for idx, cand in enumerate(remaining):
+                rel_score = cand['score']
+                cand_parent = cand['candidate_parent']
+                # Diversity penalty if parent already represented in selected
+                redundancy = selected_parents.count(cand_parent) * 0.25
+                div_score = 1.0 - min(redundancy, 1.0)
+                
+                mmr_score = lambda_param * rel_score + (1 - lambda_param) * div_score
+                if mmr_score > best_mmr_score:
+                    best_mmr_score = mmr_score
+                    best_idx = idx
+            
+            chosen = remaining.pop(best_idx)
+            selected_rows.append(chosen)
+            selected_parents.append(chosen['candidate_parent'])
+            
+        return pd.DataFrame(selected_rows)
 
     else:
         # Fallback to standard baseline
         return combined.head(top_k)
+

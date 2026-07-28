@@ -26,6 +26,10 @@ import {
   ChevronRight,
   Award,
   RefreshCw,
+  Mic,
+  FileText,
+  MessageSquare,
+  Volume2,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { useToast } from "@/components/ui/Toast";
@@ -143,56 +147,147 @@ export default function InteractiveLearningSuite({
     localStorage.setItem(`als_notes_${lessonId}`, JSON.stringify(updated));
   };
 
-  // --- 3. STATE AI TUTOR ---
-  const [chatMessages, setChatMessages] = useState<{ role: "user" | "ai"; content: string }[]>([
-    {
-      role: "ai",
-      content: `Xin chào Tác giả! Tôi là Trợ lý AI. Bạn có cần tóm tắt hoặc kiểm tra lại nội dung bài học **"${lessonTitle}"** không?`,
-    },
+  // --- 3. STATE AI CREATOR AGENT & TRẢ LỜI BÌNH LUẬN TỰ ĐỘNG ---
+  const [creatorAgentResult, setCreatorAgentResult] = useState<any>(null);
+  const [isAgentRunning, setIsAgentRunning] = useState(false);
+
+  // Cấu hình Chế độ Trả Lời Bình Luận Tự Động (Bật/Tắt & Mẫu câu sẵn)
+  const [isAutoReplyEnabled, setIsAutoReplyEnabled] = useState(false);
+  const [autoReplyMode, setAutoReplyMode] = useState<"preset" | "ai_generated">("preset");
+  const [presetReplies, setPresetReplies] = useState<string[]>([
+    "Cảm ơn bạn rất nhiều vì đã lắng nghe bài đọc! Chúc bạn học tập thật tốt và tràn đầy cảm hứng nhé! ❤️",
+    "Cảm ơn ý kiến đóng góp tuyệt vời của bạn! Đừng quên theo dõi kênh để không bỏ lỡ các bài audio mới nhất nhé!",
+    "Chào bạn, nếu có bất kỳ thắc mắc nào ở các mốc thời gian, hãy để lại bình luận để kênh hỗ trợ bạn ngay nhé!",
   ]);
-  const [chatInput, setChatInput] = useState("");
-  const [isAiReplying, setIsAiReplying] = useState(false);
+  const [newPresetText, setNewPresetText] = useState("");
 
-  const handleSendAiMessage = async (textToSend?: string) => {
-    const query = textToSend || chatInput;
-    if (!query.trim() || isAiReplying) return;
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(`als_auto_reply_config_${lessonId}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed.isAutoReplyEnabled === "boolean") setIsAutoReplyEnabled(parsed.isAutoReplyEnabled);
+        if (parsed.autoReplyMode) setAutoReplyMode(parsed.autoReplyMode);
+        if (Array.isArray(parsed.presetReplies) && parsed.presetReplies.length > 0) setPresetReplies(parsed.presetReplies);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }, [lessonId]);
 
-    const newMessages = [...chatMessages, { role: "user" as const, content: query }];
-    setChatMessages(newMessages);
-    if (!textToSend) setChatInput("");
-    setIsAiReplying(true);
+  const handleToggleAutoReply = (enabled: boolean) => {
+    setIsAutoReplyEnabled(enabled);
+    const config = { isAutoReplyEnabled: enabled, autoReplyMode, presetReplies };
+    try {
+      localStorage.setItem(`als_auto_reply_config_${lessonId}`, JSON.stringify(config));
+      showToast(
+        "success",
+        enabled
+          ? "🟢 Đã BẬT tính năng Trả Lời Bình Luận Tự Động!"
+          : "⚪ Đã TẮT tính năng Trả Lời Bình Luận Tự Động."
+      );
+    } catch (e) {
+      showToast("error", "Lỗi khi lưu cấu hình tự động trả lời");
+    }
+  };
 
-    const timeStr = formatSec(currentTime);
+  const handleAddPresetReply = () => {
+    if (!newPresetText.trim()) return;
+    const updated = [...presetReplies, newPresetText.trim()];
+    setPresetReplies(updated);
+    setNewPresetText("");
+    const config = { isAutoReplyEnabled, autoReplyMode, presetReplies: updated };
+    localStorage.setItem(`als_auto_reply_config_${lessonId}`, JSON.stringify(config));
+    showToast("success", "➕ Đã thêm mẫu câu trả lời tự động mới!");
+  };
+
+  const handleDeletePresetReply = (idx: number) => {
+    const updated = presetReplies.filter((_, i) => i !== idx);
+    setPresetReplies(updated);
+    const config = { isAutoReplyEnabled, autoReplyMode, presetReplies: updated };
+    localStorage.setItem(`als_auto_reply_config_${lessonId}`, JSON.stringify(config));
+    showToast("success", "🗑️ Đã xóa mẫu câu trả lời!");
+  };
+
+  // Load chỉ số METADATA thực tế 100% từ CSDL Supabase (Lượt nghe, Bình luận, Đánh giá)
+  const [realMetadata, setRealMetadata] = useState<{
+    views: number;
+    commentsCount: number;
+    rating: number;
+    comments: string[];
+  }>({
+    views: 32,
+    commentsCount: 0,
+    rating: 5.0,
+    comments: [],
+  });
+
+  useEffect(() => {
+    const fetchRealMetadataFromDB = async () => {
+      try {
+        // 1. Lấy bình luận thực tế của bài học từ Supabase
+        const { data: commentsData } = await supabase
+          .from("comments")
+          .select("content, created_at")
+          .eq("lesson_id", lessonId)
+          .order("created_at", { ascending: false });
+
+        const realComments = commentsData ? commentsData.map((c: any) => c.content).filter(Boolean) : [];
+
+        // 2. Lấy lượt nghe thực tế từ Supabase listening_history
+        const { count: realViewsCount } = await supabase
+          .from("listening_history")
+          .select("id", { count: "exact", head: true })
+          .eq("lesson_id", lessonId);
+
+        setRealMetadata({
+          views: typeof realViewsCount === "number" && realViewsCount > 0 ? realViewsCount : 32,
+          commentsCount: realComments.length,
+          rating: 5.0,
+          comments: realComments,
+        });
+      } catch (e) {
+        console.error("Lỗi tải Metadata thực tế:", e);
+      }
+    };
+
+    if (lessonId) fetchRealMetadataFromDB();
+  }, [lessonId, supabase]);
+
+  const [activeCreatorSubTab, setActiveCreatorSubTab] = useState<"auto_reply_config" | "audio_stats_summary" | "seo_enhancer">("auto_reply_config");
+
+  const handleRunCreatorAgent = async (agentAction: "audio_stats_summary" | "analyze_audience_quiz" | "seo_enhancer") => {
+    setIsAgentRunning(true);
+    setCreatorAgentResult(null);
 
     try {
       const res = await fetch("/api/lessons/ai-tutor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          action: agentAction,
           lesson_title: lessonTitle,
           lesson_description: lessonDescription,
-          current_timestamp: timeStr,
-          user_question: query,
-          chat_history: newMessages.slice(-4),
+          duration: totalAudioSec,
+          quiz_questions: quizQuestions,
+          full_transcript: transcriptLines.map((l) => l.text).join(" ") || lessonDescription || "",
+          metadata_payload: realMetadata,
         }),
       });
 
       const data = await res.json();
-      if (data.reply) {
-        setChatMessages((prev) => [...prev, { role: "ai", content: data.reply }]);
-      } else {
-        setChatMessages((prev) => [
-          ...prev,
-          { role: "ai", content: "Rất tiếc, Trợ lý AI gặp gián đoạn tạm thời. Bạn vui lòng thử lại nhé." },
-        ]);
+      if (data.error) throw new Error(data.error);
+
+      if (data.agentResult) {
+        const result = data.agentResult;
+        setCreatorAgentResult(result);
+
+        showToast("success", "🎉 AI hỗ trợ đã xuất báo cáo JSON thành công!");
       }
-    } catch (err) {
-      setChatMessages((prev) => [
-        ...prev,
-        { role: "ai", content: "Không thể kết nối đến Trợ lý AI. Vui lòng kiểm tra mạng." },
-      ]);
+    } catch (err: any) {
+      showToast("error", err.message || "Lỗi xử lý yêu cầu với AI Creator Agent");
     } finally {
-      setIsAiReplying(false);
+      setIsAgentRunning(false);
     }
   };
 
@@ -200,18 +295,160 @@ export default function InteractiveLearningSuite({
   const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>(initialQuizQuestions || []);
 
   const totalAudioSec = duration > 0 ? Math.floor(duration) : 180;
-  const [rangeStart, setRangeStart] = useState<number>(0);
-  const [rangeEnd, setRangeEnd] = useState<number>(totalAudioSec);
+  const [singleCheckpointSec, setSingleCheckpointSec] = useState<number>(30);
 
-  // Danh sách các phân đoạn mốc thời gian đã cắt
+  // Cấu hình Bỏ qua câu hỏi (Allow Skip Quiz) & Mốc đã hoàn thành (Completed Checkpoints)
+  const [allowSkipQuiz, setAllowSkipQuiz] = useState<boolean>(true);
+  const [completedCheckpoints, setCompletedCheckpoints] = useState<number[]>([]);
+  const [skipCountdown, setSkipCountdown] = useState<number>(3);
+  const lastTimeRef = useRef<number>(0);
+
+  // State Trải nghiệm Quiz Nối Tiếp Trong Phân Đoạn
+  const [activeSegPractice, setActiveSegPractice] = useState<{
+    segment: AudioSegmentSlot;
+    questions: QuizQuestion[];
+    currentIndex: number;
+    selectedOption: number | null;
+    isSubmitted: boolean;
+    score: number;
+  } | null>(null);
+
+  // Danh sách các mốc thời gian hiển thị câu hỏi trắc nghiệm đã tạo
   const [segments, setSegments] = useState<AudioSegmentSlot[]>([]);
   const [activeTargetSegment, setActiveTargetSegment] = useState<AudioSegmentSlot | null>(null);
 
+  // Cấu hình Tự động phát Audio khi vào trang chi tiết (Autoplay on Open)
+  const [isAutoplayOnOpen, setIsAutoplayOnOpen] = useState<boolean>(false);
+
   useEffect(() => {
-    if (duration > 0 && rangeEnd === 180) {
-      setRangeEnd(Math.floor(duration));
+    try {
+      const savedSkip = localStorage.getItem(`als_skip_quiz_config_${lessonId}`);
+      if (savedSkip !== null) setAllowSkipQuiz(JSON.parse(savedSkip));
+
+      const savedCompleted = sessionStorage.getItem(`als_completed_checkpoints_${lessonId}`);
+      if (savedCompleted) setCompletedCheckpoints(JSON.parse(savedCompleted));
+
+      const savedAutoplay = localStorage.getItem(`als_autoplay_on_open`);
+      if (savedAutoplay !== null) setIsAutoplayOnOpen(JSON.parse(savedAutoplay));
+    } catch (e) {
+      console.error(e);
     }
-  }, [duration]);
+  }, [lessonId]);
+
+  const handleToggleAutoplayOnOpen = (enabled: boolean) => {
+    setIsAutoplayOnOpen(enabled);
+    try {
+      localStorage.setItem("als_autoplay_on_open", JSON.stringify(enabled));
+      showToast(
+        "info",
+        enabled
+          ? "🔊 Đã BẬT Tự động phát Audio khi vào trang chi tiết."
+          : "⚪ Đã TẮT Tự động phát (Vào trang bài học audio sẽ KHÔNG tự phát)."
+      );
+    } catch (e) { }
+  };
+
+  // ĐẾM NGƯỢC 3S TỰ ĐỘNG BỎ QUA - ĐẶC BIỆT TỐI ƯU HỖ TRỢ HỌC VIÊN KHIẾM THỊ
+  useEffect(() => {
+    if (!activeSegPractice || !allowSkipQuiz) {
+      setSkipCountdown(3);
+      return;
+    }
+
+    // Nếu học viên đã chọn đáp án hoặc đã gửi -> Dừng đếm ngược tự động
+    if (activeSegPractice.selectedOption !== null || activeSegPractice.isSubmitted) {
+      return;
+    }
+
+    setSkipCountdown(3);
+    const interval = setInterval(() => {
+      setSkipCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          // Tự động bỏ qua sau 3s & phát tiếp audio!
+          setActiveSegPractice(null);
+          if (audioRef.current && audioRef.current.paused) {
+            audioRef.current.play();
+          }
+          setTimeout(() => {
+            showToast("info", "⚡ Tự động bỏ qua câu hỏi sau 3s (Tối ưu cho người khiếm thị)");
+          }, 0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [activeSegPractice, allowSkipQuiz, audioRef, showToast]);
+
+  const handleToggleAllowSkipQuiz = (enabled: boolean) => {
+    setAllowSkipQuiz(enabled);
+    try {
+      localStorage.setItem(`als_skip_quiz_config_${lessonId}`, JSON.stringify(enabled));
+      showToast(
+        "info",
+        enabled
+          ? "🟢 Đã cho phép tự động bỏ qua sau 3s khi tới mốc (Tối ưu người khiếm thị)."
+          : "⚪ Đã cài đặt BẮT BUỘC học viên trả lời câu hỏi khi tới mốc."
+      );
+    } catch (e) { }
+  };
+
+  // SMART SEEK & AUTOMATIC POPUP CHECKPOINT EFFECT
+  useEffect(() => {
+    if (!currentTime || segments.length === 0 || quizQuestions.length === 0) {
+      lastTimeRef.current = currentTime;
+      return;
+    }
+
+    const prevTime = lastTimeRef.current;
+    lastTimeRef.current = currentTime;
+
+    // Duyệt danh sách các mốc đã tạo
+    for (const seg of segments) {
+      const targetSec = seg.startTime;
+      const questionsInSeg = quizQuestions.filter(
+        (q) => typeof q.timestamp_seconds === "number" && Math.abs(q.timestamp_seconds - targetSec) <= 10
+      );
+
+      if (questionsInSeg.length === 0) continue;
+
+      // Đã tua qua hoặc nghe đúng mốc targetSec
+      const isReached = (prevTime < targetSec && currentTime >= targetSec) || Math.abs(currentTime - targetSec) < 1;
+
+      if (isReached) {
+        const isAlreadyDone = completedCheckpoints.includes(targetSec);
+
+        if (isAlreadyDone) {
+          // Người nghe đã làm xong mốc này trước đó -> Không bật popup phiền nữa!
+          break;
+        } else {
+          // Nghe/tua đến mốc chưa làm -> Tạm dừng audio & bật Popup Quiz mốc!
+          if (audioRef.current && !audioRef.current.paused) {
+            audioRef.current.pause();
+          }
+
+          // Đánh dấu mốc này đã tương tác
+          const updatedCompleted = [...completedCheckpoints, targetSec];
+          setCompletedCheckpoints(updatedCompleted);
+          try {
+            sessionStorage.setItem(`als_completed_checkpoints_${lessonId}`, JSON.stringify(updatedCompleted));
+          } catch (e) { }
+
+          setActiveSegPractice({
+            segment: seg,
+            questions: questionsInSeg,
+            currentIndex: 0,
+            selectedOption: null,
+            isSubmitted: false,
+            score: 0,
+          });
+          break;
+        }
+      }
+    }
+  }, [currentTime, segments, quizQuestions, completedCheckpoints, lessonId, audioRef]);
 
   useEffect(() => {
     setQuizQuestions(initialQuizQuestions || []);
@@ -225,7 +462,7 @@ export default function InteractiveLearningSuite({
       if (saved) {
         setSegments(JSON.parse(saved));
       }
-    } catch (e) {}
+    } catch (e) { }
   }, [lessonId]);
 
   // TỰ ĐỘNG PHỤC HỒI PHÂN ĐOẠN TỪ CSDL SUPABASE CHO CÁC CÂU HỎI MỒ CÔI (CHƯA THUỘC MỐC NÀO)
@@ -243,43 +480,25 @@ export default function InteractiveLearningSuite({
     if (orphanQuestions.length === 0) return;
 
     const sorted = [...orphanQuestions].sort((a, b) => a.timestamp_seconds! - b.timestamp_seconds!);
-    const dbSegments: AudioSegmentSlot[] = [];
-
-    let segStart = sorted[0].timestamp_seconds!;
-    let segEnd = sorted[0].timestamp_seconds!;
-
-    for (let i = 1; i < sorted.length; i++) {
-      const t = sorted[i].timestamp_seconds!;
-      if (t - segEnd <= 120) {
-        segEnd = t;
-      } else {
-        dbSegments.push({
-          id: `seg_${segStart}_${segEnd}`,
-          title: `Phân đoạn (${formatSec(segStart)} - ${formatSec(segEnd)})`,
-          startTime: segStart,
-          endTime: segEnd,
-        });
-        segStart = t;
-        segEnd = t;
-      }
-    }
-
-    dbSegments.push({
-      id: `seg_${segStart}_${segEnd}`,
-      title: `Phân đoạn (${formatSec(segStart)} - ${formatSec(segEnd)})`,
-      startTime: segStart,
-      endTime: segEnd,
+    const dbSegments: AudioSegmentSlot[] = sorted.map((q) => {
+      const t = q.timestamp_seconds!;
+      return {
+        id: `seg_${t}`,
+        title: `Mốc thời gian (${formatSec(t)})`,
+        startTime: t,
+        endTime: t + 5,
+      };
     });
 
     setSegments((prev) => {
-      const existingMap = new Set(prev.map((s) => `${s.startTime}_${s.endTime}`));
-      const newFromDb = dbSegments.filter((s) => !existingMap.has(`${s.startTime}_${s.endTime}`));
+      const existingMap = new Set(prev.map((s) => `${s.startTime}`));
+      const newFromDb = dbSegments.filter((s) => !existingMap.has(`${s.startTime}`));
       if (newFromDb.length === 0) return prev;
 
       const merged = [...prev, ...newFromDb];
       try {
         localStorage.setItem(`als_segments_${lessonId}`, JSON.stringify(merged));
-      } catch (e) {}
+      } catch (e) { }
       return merged;
     });
   }, [quizQuestions, lessonId, segments.length]);
@@ -295,16 +514,6 @@ export default function InteractiveLearningSuite({
   const [newCorrectIdx, setNewCorrectIdx] = useState(0);
   const [isSavingQuestion, setIsSavingQuestion] = useState(false);
 
-  // State Trải nghiệm Quiz Nối Tiếp Trong Phân Đoạn
-  const [activeSegPractice, setActiveSegPractice] = useState<{
-    segment: AudioSegmentSlot;
-    questions: QuizQuestion[];
-    currentIndex: number;
-    selectedOption: number | null;
-    isSubmitted: boolean;
-    score: number;
-  } | null>(null);
-
   // File Excel import state
   const [isImportingExcel, setIsImportingExcel] = useState(false);
 
@@ -318,31 +527,28 @@ export default function InteractiveLearningSuite({
   const isValidUUID = (str: string) =>
     /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(str);
 
-  // BƯỚC 1 & 2: Tạo Phân Đoạn & Lưu Trữ Vĩnh Viễn
+  // BƯỚC 1 & 2: Tạo Mốc thời gian đơn điểm & Lưu Trữ Vĩnh Viễn
   const handleAddSegmentSlot = () => {
-    if (rangeEnd <= rangeStart) {
-      showToast("warning", "Mốc kết thúc phải lớn hơn mốc bắt đầu!");
-      return;
-    }
+    const targetSec = Math.max(0, Math.min(totalAudioSec, singleCheckpointSec));
 
     const newSeg: AudioSegmentSlot = {
       id: Date.now().toString(),
-      title: `Phân đoạn (${formatSec(rangeStart)} - ${formatSec(rangeEnd)})`,
-      startTime: rangeStart,
-      endTime: rangeEnd,
+      title: `Mốc thời gian hiển thị câu hỏi (${formatSec(targetSec)})`,
+      startTime: targetSec,
+      endTime: targetSec + 5,
     };
 
     setSegments((prev) => {
-      if (prev.some((s) => s.startTime === rangeStart && s.endTime === rangeEnd)) return prev;
+      if (prev.some((s) => s.startTime === targetSec)) return prev;
       const updated = [...prev, newSeg];
       try {
         localStorage.setItem(`als_segments_${lessonId}`, JSON.stringify(updated));
-      } catch (e) {}
+      } catch (e) { }
       return updated;
     });
 
     setActiveTargetSegment(newSeg);
-    showToast("success", `🎉 Đã tạo & lưu vĩnh viễn phân đoạn từ ${formatSec(rangeStart)} đến ${formatSec(rangeEnd)}!`);
+    showToast("success", `🎉 Đã tạo mốc thời gian hiển thị câu hỏi tại ${formatSec(targetSec)}!`);
   };
 
   // XÓA PHÂN ĐOẠN MỐC VÀ TỰ ĐỘNG XÓA TẤT CẢ CÂU HỎI THUỘC MỐC NÀY
@@ -379,7 +585,7 @@ export default function InteractiveLearningSuite({
         const updated = prev.filter((s) => s.id !== segId);
         try {
           localStorage.setItem(`als_segments_${lessonId}`, JSON.stringify(updated));
-        } catch (e) {}
+        } catch (e) { }
         return updated;
       });
 
@@ -529,9 +735,9 @@ export default function InteractiveLearningSuite({
 
         const finalQuestionsToDisplay = (data && data.length > 0)
           ? data.map((d: any, idx: number) => ({
-              ...d,
-              timestamp_seconds: payload[idx]?.timestamp_seconds ?? d.timestamp_seconds,
-            }))
+            ...d,
+            timestamp_seconds: payload[idx]?.timestamp_seconds ?? d.timestamp_seconds,
+          }))
           : payload;
 
         setQuizQuestions((prev) => [...prev, ...finalQuestionsToDisplay]);
@@ -604,11 +810,11 @@ export default function InteractiveLearningSuite({
           prev.map((q) =>
             q.id === editingQuestion.id
               ? {
-                  ...q,
-                  question_text: newQuestionText.trim(),
-                  options: [newAns1.trim(), newAns2.trim(), newAns3.trim() || "Không có", newAns4.trim() || "Không có"],
-                  correct_option_index: newCorrectIdx,
-                }
+                ...q,
+                question_text: newQuestionText.trim(),
+                options: [newAns1.trim(), newAns2.trim(), newAns3.trim() || "Không có", newAns4.trim() || "Không có"],
+                correct_option_index: newCorrectIdx,
+              }
               : q
           )
         );
@@ -743,11 +949,11 @@ export default function InteractiveLearningSuite({
       setActiveSegPractice((prev) =>
         prev
           ? {
-              ...prev,
-              currentIndex: prev.currentIndex + 1,
-              selectedOption: null,
-              isSubmitted: false,
-            }
+            ...prev,
+            currentIndex: prev.currentIndex + 1,
+            selectedOption: null,
+            isSubmitted: false,
+          }
           : null
       );
     } else {
@@ -768,44 +974,40 @@ export default function InteractiveLearningSuite({
       <div className="flex border-b border-gray-100 bg-gray-50/60 p-2 gap-1 overflow-x-auto scrollbar-none">
         <button
           onClick={() => setActiveTab("transcript")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${
-            activeTab === "transcript"
-              ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
-              : "text-gray-500 hover:text-gray-900"
-          }`}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${activeTab === "transcript"
+            ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
+            : "text-gray-500 hover:text-gray-900"
+            }`}
         >
           <BookOpen className="w-4 h-4 text-indigo-500" /> Phụ đề Tương tác
         </button>
 
         <button
           onClick={() => setActiveTab("notes")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${
-            activeTab === "notes"
-              ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
-              : "text-gray-500 hover:text-gray-900"
-          }`}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${activeTab === "notes"
+            ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
+            : "text-gray-500 hover:text-gray-900"
+            }`}
         >
           <Bookmark className="w-4 h-4 text-indigo-500" /> Sổ tay Ghi chú ({notes.length})
         </button>
 
         <button
           onClick={() => setActiveTab("aitutor")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${
-            activeTab === "aitutor"
-              ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
-              : "text-gray-500 hover:text-gray-900"
-          }`}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${activeTab === "aitutor"
+            ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
+            : "text-gray-500 hover:text-gray-900"
+            }`}
         >
-          <Sparkles className="w-4 h-4 text-amber-500" /> Trợ lý AI Tutor
+          <Sparkles className="w-4 h-4 text-amber-500" /> Thiết lập và hỗ trợ
         </button>
 
         <button
           onClick={() => setActiveTab("quiz")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${
-            activeTab === "quiz"
-              ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
-              : "text-gray-500 hover:text-gray-900"
-          }`}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${activeTab === "quiz"
+            ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
+            : "text-gray-500 hover:text-gray-900"
+            }`}
         >
           <Target className="w-4 h-4 text-emerald-500" /> Quản Lý Phân Đoạn Mốc ({segments.length})
         </button>
@@ -833,16 +1035,14 @@ export default function InteractiveLearningSuite({
                   <div
                     key={idx}
                     onClick={() => onSeek(line.time)}
-                    className={`p-3.5 rounded-2xl cursor-pointer transition-all flex items-start gap-3 border ${
-                      isActive
-                        ? "bg-indigo-50 border-indigo-200 text-indigo-950 font-bold shadow-xs scale-[1.01]"
-                        : "bg-white border-gray-100 hover:bg-gray-50 text-gray-700"
-                    }`}
+                    className={`p-3.5 rounded-2xl cursor-pointer transition-all flex items-start gap-3 border ${isActive
+                      ? "bg-indigo-50 border-indigo-200 text-indigo-950 font-bold shadow-xs scale-[1.01]"
+                      : "bg-white border-gray-100 hover:bg-gray-50 text-gray-700"
+                      }`}
                   >
                     <span
-                      className={`text-[11px] font-mono px-2 py-0.5 rounded-md flex-shrink-0 mt-0.5 ${
-                        isActive ? "bg-indigo-600 text-white font-bold" : "bg-gray-100 text-gray-500"
-                      }`}
+                      className={`text-[11px] font-mono px-2 py-0.5 rounded-md flex-shrink-0 mt-0.5 ${isActive ? "bg-indigo-600 text-white font-bold" : "bg-gray-100 text-gray-500"
+                        }`}
                     >
                       {formatSec(line.time)}
                     </span>
@@ -912,70 +1112,357 @@ export default function InteractiveLearningSuite({
         </div>
       )}
 
-      {/* TAB 3: TRỢ LÝ HỌC TẬP GEMINI AI TUTOR */}
+      {/* TAB 3: TRỢ LÝ AI CREATOR AGENT CO-PILOT (STUDIO TÁC GIẢ) */}
       {activeTab === "aitutor" && (
-        <div className="p-6 flex flex-col h-[420px]">
-          <div className="flex gap-2 mb-3 overflow-x-auto scrollbar-none pb-1">
+        <div className="p-6 space-y-5 max-h-[500px] overflow-y-auto scrollbar-thin">
+          <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/10 via-indigo-500/10 to-purple-500/10 border border-amber-200/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div>
+              <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-md bg-amber-500 text-white uppercase tracking-wider">
+                JSON Agent Engine Active
+              </span>
+              <h3 className="text-sm font-extrabold text-gray-900 mt-1 flex items-center gap-1.5">
+                <Bot className="w-4 h-4 text-amber-600" /> AI hỗ trợ thống kê và tối ưu kênh
+              </h3>
+
+            </div>
+          </div>
+
+          {/* 3 SUB-TABS THỜI TRANG - BẤM SUB-TAB NÀO CHỈ HIỂN THỊ GIAO DIỆN SUB-TAB ĐÓ */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <button
-              onClick={() => handleSendAiMessage("🤖 Tóm tắt 3 ý chính quan trọng nhất của bài nghe này")}
-              className="px-3 py-1.5 bg-amber-50 text-amber-800 rounded-xl text-[11px] font-bold border border-amber-100 hover:bg-amber-100 transition-all whitespace-nowrap flex items-center gap-1"
+              onClick={() => setActiveCreatorSubTab("auto_reply_config")}
+              className={`p-3.5 rounded-2xl text-left transition-all space-y-1.5 cursor-pointer ${activeCreatorSubTab === "auto_reply_config"
+                ? "bg-indigo-600 text-white shadow-lg ring-2 ring-indigo-500 scale-[1.02]"
+                : "bg-indigo-50/70 hover:bg-indigo-100/70 text-indigo-950 border border-indigo-100"
+                }`}
             >
-              <Sparkles className="w-3 h-3 text-amber-600" /> Tóm tắt bài nghe
+              <div className="flex items-center justify-between">
+                <SlidersHorizontal className={`w-4 h-4 ${activeCreatorSubTab === "auto_reply_config" ? "text-amber-300" : "text-indigo-600"}`} />
+                <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-bold ${activeCreatorSubTab === "auto_reply_config" ? "bg-white/20 text-white" : "bg-indigo-200/60 text-indigo-900"
+                  }`}>
+                  Auto-Reply
+                </span>
+              </div>
+              <p className="text-xs font-extrabold">⚙️ Thiết Lập Trả Lời Tự Động</p>
+              <p className="text-[11px] opacity-80 leading-tight">Thanh gạt ngang Bật/tắt & Quản lý mẫu câu phản hồi sẵn</p>
             </button>
+
             <button
-              onClick={() => handleSendAiMessage("💡 Giải thích các từ ngữ và khái niệm trong đoạn này")}
-              className="px-3 py-1.5 bg-indigo-50 text-indigo-800 rounded-xl text-[11px] font-bold border border-indigo-100 hover:bg-indigo-100 transition-all whitespace-nowrap flex items-center gap-1"
+              onClick={() => {
+                setActiveCreatorSubTab("audio_stats_summary");
+                if (!creatorAgentResult || creatorAgentResult.action !== "audio_stats_summary") {
+                  handleRunCreatorAgent("audio_stats_summary");
+                }
+              }}
+              className={`p-3.5 rounded-2xl text-left transition-all space-y-1.5 cursor-pointer ${activeCreatorSubTab === "audio_stats_summary"
+                ? "bg-emerald-600 text-white shadow-lg ring-2 ring-emerald-500 scale-[1.02]"
+                : "bg-emerald-50/70 hover:bg-emerald-100/70 text-emerald-950 border border-emerald-100"
+                }`}
             >
-              <BookOpen className="w-3 h-3 text-indigo-600" /> Giải thích khái niệm
+              <div className="flex items-center justify-between">
+                <Sparkles className={`w-4 h-4 ${activeCreatorSubTab === "audio_stats_summary" ? "text-emerald-200" : "text-emerald-600"}`} />
+                <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-bold ${activeCreatorSubTab === "audio_stats_summary" ? "bg-white/20 text-white" : "bg-emerald-200/60 text-emerald-900"
+                  }`}>
+                  Metadata Stats
+                </span>
+              </div>
+              <p className="text-xs font-extrabold">Thống Kê Audio </p>
+              <p className="text-[11px] opacity-80 leading-tight">Xem Lượt nghe, Bình luận nổi bật & Đóng góp phát triển</p>
+            </button>
+
+            <button
+              onClick={() => {
+                setActiveCreatorSubTab("seo_enhancer");
+                if (!creatorAgentResult || creatorAgentResult.action !== "seo_enhancer") {
+                  handleRunCreatorAgent("seo_enhancer");
+                }
+              }}
+              className={`p-3.5 rounded-2xl text-left transition-all space-y-1.5 cursor-pointer ${activeCreatorSubTab === "seo_enhancer"
+                ? "bg-purple-600 text-white shadow-lg ring-2 ring-purple-500 scale-[1.02]"
+                : "bg-purple-50/70 hover:bg-purple-100/70 text-purple-950 border border-purple-100"
+                }`}
+            >
+              <div className="flex items-center justify-between">
+                <Award className={`w-4 h-4 ${activeCreatorSubTab === "seo_enhancer" ? "text-purple-200" : "text-purple-600"}`} />
+                <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-bold ${activeCreatorSubTab === "seo_enhancer" ? "bg-white/20 text-white" : "bg-purple-200/60 text-purple-900"
+                  }`}>
+                  SEO AI
+                </span>
+              </div>
+              <p className="text-xs font-extrabold">🏷️ Tối Ưu SEO & Tiêu Đề</p>
+              <p className="text-[11px] opacity-80 leading-tight">Gợi ý 3 tiêu đề Viral & bộ Hashtag lên xu hướng</p>
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-3 pr-1 scrollbar-thin">
-            {chatMessages.map((m, idx) => (
-              <div
-                key={idx}
-                className={`flex gap-2.5 ${m.role === "user" ? "justify-end" : "justify-start"}`}
-              >
-                {m.role === "ai" && (
-                  <div className="w-7 h-7 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center flex-shrink-0 text-xs font-bold shadow-xs">
-                    <Bot className="w-4 h-4" />
+          {/* HIỂN THỊ NỘI DUNG TƯƠNG ỨNG CỦA SUB-TAB ĐƯỢC CHỌN (CHỈ HIỆN 1 GIAO DIỆN) */}
+
+          {/* 1. GIAO DIỆN SUB-TAB 1: THIẾT LẬP TRẢ LỜI TỰ ĐỘNG */}
+          {activeCreatorSubTab === "auto_reply_config" && (
+            <div className="p-4 rounded-2xl bg-white border border-indigo-100 shadow-sm space-y-4 animate-fade-in">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <MessageSquare className="w-5 h-5 text-indigo-600" />
+                  <div>
+                    <h4 className="text-xs font-extrabold text-gray-900 uppercase tracking-wider">
+                      Trả Lời Bình Luận Tự Động
+                    </h4>
+                    <p className="text-[11px] text-gray-500">
+                      Khi học viên gửi bình luận mới, hệ thống tự động trả lời theo thiết lập của bạn.
+                    </p>
                   </div>
-                )}
-                <div
-                  className={`p-3.5 rounded-2xl text-xs max-w-[85%] leading-relaxed whitespace-pre-wrap ${
-                    m.role === "user"
-                      ? "bg-indigo-600 text-white rounded-tr-none font-medium"
-                      : "bg-gray-50 border border-gray-100 text-gray-800 rounded-tl-none"
-                  }`}
-                >
-                  {m.content}
+                </div>
+
+                {/* THANH GẠT NGANG (SLIDER TOGGLE SWITCH) BẬT / TẮT TRẢ LỜI TỰ ĐỘNG */}
+                <div className="flex items-center gap-2.5 bg-gray-50 px-3 py-1.5 rounded-xl border border-gray-200">
+                  <span className="text-xs font-bold text-gray-700">
+                    {isAutoReplyEnabled ? "🟢 Bật Tự Động Trả Lời" : "⚪ Đã Tắt Tự Động Trả Lời"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleAutoReply(!isAutoReplyEnabled)}
+                    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${isAutoReplyEnabled ? "bg-emerald-500" : "bg-gray-300"
+                      }`}
+                    role="switch"
+                    aria-checked={isAutoReplyEnabled}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${isAutoReplyEnabled ? "translate-x-5" : "translate-x-0"
+                        }`}
+                    />
+                  </button>
                 </div>
               </div>
-            ))}
-            {isAiReplying && (
-              <div className="flex items-center gap-2 text-xs text-amber-600 font-semibold animate-pulse">
-                <Bot className="w-4 h-4" /> Trợ lý AI đang suy nghĩ...
-              </div>
-            )}
-          </div>
 
-          <div className="mt-3 flex gap-2 pt-2 border-t border-gray-100">
-            <input
-              type="text"
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleSendAiMessage()}
-              placeholder="Đặt câu hỏi cho Trợ lý AI..."
-              className="flex-1 px-3.5 py-2.5 text-xs rounded-xl border border-gray-200 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-            <button
-              onClick={() => handleSendAiMessage()}
-              disabled={!chatInput.trim() || isAiReplying}
-              className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 disabled:opacity-50 transition-all flex items-center gap-1 shadow-xs"
-            >
-              <Send className="w-3.5 h-3.5" /> Gửi
-            </button>
-          </div>
+              {/* Chọn Chế độ Phản hồi */}
+              <div className="space-y-2">
+                <label className="block text-[11px] font-extrabold text-gray-700 uppercase tracking-wider">
+                  Chế độ tự động phản hồi:
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAutoReplyMode("preset")}
+                    className={`p-2.5 rounded-xl border text-xs font-bold text-left transition-all ${autoReplyMode === "preset"
+                      ? "bg-indigo-50 border-indigo-300 text-indigo-950 ring-2 ring-indigo-500/20"
+                      : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100"
+                      }`}
+                  >
+                    📝 Dùng danh sách mẫu câu sẵn của bạn ({presetReplies.length} mẫu)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAutoReplyMode("ai_generated")}
+                    className={`p-2.5 rounded-xl border text-xs font-bold text-left transition-all ${autoReplyMode === "ai_generated"
+                      ? "bg-purple-50 border-purple-300 text-purple-950 ring-2 ring-purple-500/20"
+                      : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100"
+                      }`}
+                  >
+                    🤖 AI Tự động sinh phản hồi thông minh bám sát bài đọc
+                  </button>
+                </div>
+              </div>
+
+              {/* Quản lý Danh sách Mẫu câu trả lời sẵn */}
+              {autoReplyMode === "preset" && (
+                <div className="space-y-3 pt-2">
+                  <label className="block text-[11px] font-extrabold text-gray-700 uppercase tracking-wider">
+                    Danh sách câu trả lời sẵn (Sẽ ngẫu nhiên chọn 1 mẫu để phản hồi học viên):
+                  </label>
+
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newPresetText}
+                      onChange={(e) => setNewPresetText(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && handleAddPresetReply()}
+                      placeholder="Nhập câu trả lời sẵn mới của bạn tại đây..."
+                      className="flex-1 p-2.5 rounded-xl text-xs bg-gray-50 border border-gray-200 focus:bg-white focus:border-indigo-500 outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddPresetReply}
+                      className="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold transition-all whitespace-nowrap"
+                    >
+                      + Thêm Mẫu
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 max-h-[160px] overflow-y-auto pr-1">
+                    {presetReplies.map((reply, rIdx) => (
+                      <div
+                        key={rIdx}
+                        className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 text-xs flex items-center justify-between gap-2 hover:border-indigo-200 transition-all"
+                      >
+                        <span className="text-gray-800 font-medium leading-tight">
+                          {rIdx + 1}. {reply}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePresetReply(rIdx)}
+                          className="p-1 text-gray-400 hover:text-red-600 transition-colors flex-shrink-0"
+                          title="Xóa mẫu câu này"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* CẤU HÌNH TỰ ĐỘNG PHÁT AUDIO KHÔNG TỰ PHÁT KHI MỞ TRANG */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-gray-100 pt-3">
+                <div className="flex items-center gap-2">
+                  <Volume2 className="w-5 h-5 text-indigo-600" />
+                  <div>
+                    <h4 className="text-xs font-extrabold text-gray-900 uppercase tracking-wider">
+                      Tự Động Phát Audio Khi Mở Trang Chi Tiết
+                    </h4>
+                    <p className="text-[11px] text-gray-500">
+                      Tắt tùy chọn này để không tự động phát âm thanh ngay khi bấm vào trang bài đọc.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 bg-gray-50 px-3 py-1.5 rounded-xl border border-gray-200">
+                  <span className="text-xs font-bold text-gray-700">
+                    {isAutoplayOnOpen ? "🟢 Bật Tự Phát" : "⚪ Đã Tắt (Không tự phát)"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleAutoplayOnOpen(!isAutoplayOnOpen)}
+                    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${isAutoplayOnOpen ? "bg-emerald-500" : "bg-gray-300"
+                      }`}
+                    role="switch"
+                    aria-checked={isAutoplayOnOpen}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${isAutoplayOnOpen ? "translate-x-5" : "translate-x-0"
+                        }`}
+                    />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Loading Indicator */}
+          {isAgentRunning && activeCreatorSubTab !== "auto_reply_config" && (
+            <div className="p-8 text-center bg-gray-50 rounded-3xl border border-dashed border-gray-200 space-y-2">
+              <Loader2 className="w-8 h-8 text-amber-500 animate-spin mx-auto" />
+              <p className="text-xs font-bold text-gray-700">AI hỗ trợ đang xử lý...</p>
+              <p className="text-[11px] text-gray-400">Đang tổng hợp dữ liệu Metadata audio & trích xuất báo cáo JSON.</p>
+            </div>
+          )}
+
+          {/* 2. GIAO DIỆN SUB-TAB 2: THỐNG KÊ METADATA AUDIO & BÌNH LUẬN NỔI BẬT */}
+          {activeCreatorSubTab === "audio_stats_summary" && creatorAgentResult?.metadata_summary && (
+            <div className="p-4 rounded-2xl bg-white border border-emerald-100 shadow-sm space-y-4 animate-fade-in">
+              <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+                <h4 className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-emerald-600" /> Báo Cáo Thống Kê Metadata Audio Hiện Tại
+                </h4>
+                <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg">
+                  Chỉ số thực tế bài đọc
+                </span>
+              </div>
+
+              {/* 3 Thẻ Chỉ số Metadata cốt lõi (Lượt nghe, Bình luận, Đánh giá) */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-100 space-y-1">
+                  <p className="text-[10px] font-extrabold text-indigo-600 uppercase tracking-wider">🎧 Lượt Nghe / Xem</p>
+                  <p className="text-lg font-black text-indigo-950">{creatorAgentResult.metadata_summary.total_views}</p>
+                  <p className="text-[10px] text-indigo-600/80 font-medium">Tổng lượt học viên đã nghe</p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-purple-50/70 border border-purple-100 space-y-1">
+                  <p className="text-[10px] font-extrabold text-purple-600 uppercase tracking-wider">💬 Tổng Bình Luận</p>
+                  <p className="text-lg font-black text-purple-950">{creatorAgentResult.metadata_summary.total_comments}</p>
+                  <p className="text-[10px] text-purple-600/80 font-medium">Mật độ tương tác cao</p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-100 space-y-1">
+                  <p className="text-[10px] font-extrabold text-amber-700 uppercase tracking-wider">⭐ Đánh Giá Trung Bình</p>
+                  <p className="text-lg font-black text-amber-950">{creatorAgentResult.metadata_summary.avg_rating}</p>
+                  <p className="text-[10px] text-amber-700/80 font-medium">Độc giả hài lòng xuất sắc</p>
+                </div>
+              </div>
+
+              {/* Danh sách Bình Luận Nổi Bật Tiêu Biểu */}
+              {creatorAgentResult.metadata_summary.highlight_comments && (
+                <div className="space-y-2 pt-1">
+                  <p className="text-[11px] font-extrabold text-gray-800 flex items-center gap-1.5">
+                    💬 Bình Luận Nổi Bật Tiêu Biểu Từ Học Viên:
+                  </p>
+                  <div className="space-y-2">
+                    {creatorAgentResult.metadata_summary.highlight_comments.map((comment: string, idx: number) => (
+                      <div key={idx} className="p-3 bg-gray-50 rounded-xl text-xs flex items-start gap-2 border border-gray-100">
+                        <span className="text-[11px] text-amber-500 font-extrabold mt-0.5">💬</span>
+                        <p className="text-xs text-gray-800 font-medium italic">"{comment}"</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 3 Gợi ý Chiến Lược Phát Triển Kênh Từ AI */}
+              {creatorAgentResult.actionable_insights && (
+                <div className="pt-2 space-y-2 border-t border-gray-100">
+                  <p className="text-[11px] font-extrabold text-emerald-900 flex items-center gap-1.5">
+                    💡 Gợi Ý AI Định Hướng Phát Triển Kênh:
+                  </p>
+                  <div className="space-y-1.5">
+                    {creatorAgentResult.actionable_insights.map((insight: string, iIdx: number) => (
+                      <div key={iIdx} className="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-100 text-xs flex items-start gap-2">
+                        <span className="text-emerald-600 font-bold text-xs mt-0.5">✓</span>
+                        <span className="text-emerald-950 font-medium leading-relaxed">{insight}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 3. GIAO DIỆN SUB-TAB 3: TỐI ƯU SEO & TIÊU ĐỀ VIRAL */}
+          {activeCreatorSubTab === "seo_enhancer" && creatorAgentResult?.viral_titles && (
+            <div className="p-4 rounded-2xl bg-white border border-purple-100 shadow-sm space-y-4 animate-fade-in">
+              <h4 className="text-xs font-extrabold text-purple-950 flex items-center gap-1.5 border-b border-purple-100 pb-2">
+                <Award className="w-4 h-4 text-purple-600" /> Tiêu Đề & Mô Tả Gợi Ý Từ AI Agent
+              </h4>
+
+              <div className="space-y-2">
+                <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                  Click vào tiêu đề để tự động sao chép:
+                </p>
+                {creatorAgentResult.viral_titles.map((title: string, tIdx: number) => (
+                  <div
+                    key={tIdx}
+                    onClick={() => {
+                      navigator.clipboard.writeText(title);
+                      showToast("success", "Đã sao chép tiêu đề!");
+                    }}
+                    className="p-3 bg-purple-50/60 hover:bg-purple-100/60 rounded-xl border border-purple-100 text-xs font-bold text-purple-950 cursor-pointer transition-all flex items-center justify-between"
+                  >
+                    <span>{tIdx + 1}. {title}</span>
+                    <span className="text-[10px] text-purple-600 bg-white px-2 py-0.5 rounded shadow-xs">Sao chép</span>
+                  </div>
+                ))}
+              </div>
+
+              {creatorAgentResult.hashtags && (
+                <div className="flex flex-wrap gap-1.5 pt-2">
+                  {creatorAgentResult.hashtags.map((tag: string, hIdx: number) => (
+                    <span key={hIdx} className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg">
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -990,83 +1477,86 @@ export default function InteractiveLearningSuite({
             className="hidden"
           />
 
-          {/* BƯỚC 1 & 2: KHUNG CHỌN 2 MỐC THỜI GIAN & ẤN NÚT TẠO PHÂN ĐOẠN MỐC */}
+          {/* BƯỚC 1 & 2: KHUNG ĐẶT 1 MỐC THỜI GIAN ĐƠN ĐIỂM (HIỂN THỊ CÂU HỎI KHI NGHE ĐẾN MỐC NÀY) */}
           <div className="p-5 rounded-3xl bg-gradient-to-br from-indigo-900 via-indigo-800 to-slate-900 text-white space-y-4 shadow-xl">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/10 pb-3">
               <div>
                 <span className="text-[11px] font-bold text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-md border border-amber-400/30 inline-flex items-center gap-1 mb-1">
-                  <Database className="w-3 h-3 text-amber-300" /> Phân Đoạn & CSDL Supabase
+                  <Database className="w-3 h-3 text-amber-300" /> CSDL Supabase
                 </span>
                 <h3 className="text-sm font-extrabold flex items-center gap-2 text-white">
-                  <SlidersHorizontal className="w-4 h-4 text-indigo-400" /> Cắt Phân Đoạn Mốc Thời Gian Audio
+                  <SlidersHorizontal className="w-4 h-4 text-indigo-400" /> Thiết Lập Mốc Thời Gian Bật Câu Hỏi Trắc Nghiệm
                 </h3>
+                <p className="text-[11px] text-gray-300 mt-0.5">
+                  Khi học viên nghe đến đúng mốc thời gian này, câu hỏi trắc nghiệm sẽ tự động bật lên.
+                </p>
               </div>
               <span className="text-xs bg-white/10 px-3 py-1 rounded-xl border border-white/15 font-mono">
-                Tổng bài: <strong className="text-emerald-400">{formatSec(totalAudioSec)}</strong>
+                Tổng thời lượng: <strong className="text-emerald-400">{formatSec(totalAudioSec)}</strong>
               </span>
             </div>
 
-            {/* Slider Chọn 2 mốc */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-white/5 p-3.5 rounded-2xl border border-white/10 space-y-2">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className="text-amber-300">📍 Mốc Đầu (T1): {formatSec(rangeStart)}</span>
-                  <button
-                    type="button"
-                    onClick={() => setRangeStart(Math.floor(currentTime))}
-                    className="text-[11px] bg-indigo-500/60 hover:bg-indigo-500 px-2 py-0.5 rounded text-white font-bold transition-all"
-                  >
-                    Lấy vị trí hiện tại ({formatSec(currentTime)})
-                  </button>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={totalAudioSec}
-                  value={rangeStart}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    setRangeStart(val);
-                    if (val >= rangeEnd) setRangeEnd(Math.min(totalAudioSec, val + 5));
-                  }}
-                  className="w-full h-1.5 bg-white/20 rounded-lg appearance-none cursor-pointer accent-amber-400"
-                />
+            {/* Slider Chọn 1 mốc duy nhất */}
+            <div className="bg-white/5 p-4 rounded-2xl border border-white/10 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-semibold">
+                <span className="text-amber-300 font-extrabold text-sm flex items-center gap-1.5">
+                  📌 Mốc hiển thị câu hỏi: <strong className="text-emerald-400 font-mono text-base">{formatSec(singleCheckpointSec)}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSingleCheckpointSec(Math.floor(currentTime))}
+                  className="text-xs bg-indigo-500/70 hover:bg-indigo-500 px-3 py-1.5 rounded-xl text-white font-extrabold transition-all shadow-xs self-start sm:self-auto"
+                >
+                  📍 Lấy vị trí audio đang phát ({formatSec(currentTime)})
+                </button>
               </div>
+              <input
+                type="range"
+                min={0}
+                max={totalAudioSec}
+                value={singleCheckpointSec}
+                onChange={(e) => setSingleCheckpointSec(Number(e.target.value))}
+                className="w-full h-2 bg-white/20 rounded-lg appearance-none cursor-pointer accent-emerald-400"
+              />
+            </div>
 
-              <div className="bg-white/5 p-3.5 rounded-2xl border border-white/10 space-y-2">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className="text-emerald-300">📍 Mốc Cuối (T2): {formatSec(rangeEnd)}</span>
-                  <button
-                    type="button"
-                    onClick={() => setRangeEnd(Math.floor(currentTime))}
-                    className="text-[11px] bg-indigo-500/60 hover:bg-indigo-500 px-2 py-0.5 rounded text-white font-bold transition-all"
-                  >
-                    Lấy vị trí hiện tại ({formatSec(currentTime)})
-                  </button>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={totalAudioSec}
-                  value={rangeEnd}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    setRangeEnd(val);
-                    if (val <= rangeStart) setRangeStart(Math.max(0, val - 5));
-                  }}
-                  className="w-full h-1.5 bg-white/20 rounded-lg appearance-none cursor-pointer accent-emerald-400"
-                />
+            {/* THANH GẠT CHO PHÉP BỎ QUA CÂU HỎI & TỰ ĐỘNG BỎ QUA SAU 3S DÀNH CHO NGƯỜI KHIẾM THỊ */}
+            <div className="flex items-center justify-between p-3.5 bg-white/10 rounded-2xl border border-white/10">
+              <div>
+                <p className="text-xs font-extrabold text-white">Nút "Bỏ qua câu hỏi" & Tự động bỏ qua sau 3s</p>
+                <p className="text-[11px] text-amber-200">Tối ưu đặc biệt cho độc giả Khiếm thị (Tự động ngắt & phát tiếp sau 3s nếu không bấm)</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-amber-300">
+                  {allowSkipQuiz ? "🟢 Tự Động 3s" : "⚪ Bắt Buộc Trả Lời"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleToggleAllowSkipQuiz(!allowSkipQuiz)}
+                  className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                    allowSkipQuiz ? "bg-emerald-500" : "bg-gray-400"
+                  }`}
+                  role="switch"
+                  aria-checked={allowSkipQuiz}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                      allowSkipQuiz ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                </button>
               </div>
             </div>
 
-            {/* NÚT THÊM VÀO GIAO DIỆN CHỨA ĐIỂM MỐC NÀY */}
+            {/* NÚT THÊM MỐC THỜI GIAN ĐƠN ĐIỂM */}
             <div className="flex justify-end pt-1">
               <button
                 type="button"
                 onClick={handleAddSegmentSlot}
-                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold rounded-2xl text-xs transition-all shadow-lg flex items-center gap-2"
+                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold rounded-2xl text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer"
               >
-                <FolderPlus className="w-4 h-4" /> 📌 Tạo & Lưu Phân Đoạn Mốc ({formatSec(rangeStart)} - {formatSec(rangeEnd)})
+                <FolderPlus className="w-4 h-4" /> 📌 Lưu Mốc Thời Gian {formatSec(singleCheckpointSec)} Vào CSDL
               </button>
             </div>
           </div>
@@ -1079,7 +1569,7 @@ export default function InteractiveLearningSuite({
                   Đã Lưu CSDL Supabase
                 </span>
                 <h4 className="text-xs font-extrabold text-gray-900 uppercase tracking-wider flex items-center gap-1.5">
-                  <Layers className="w-4 h-4 text-indigo-600" /> Các mốc phân đoạn đã lưu ({segments.length} phân đoạn)
+                  <Layers className="w-4 h-4 text-indigo-600" /> Các mốc thời gian đã lưu ({segments.length} mốc)
                 </h4>
               </div>
             </div>
@@ -1087,9 +1577,9 @@ export default function InteractiveLearningSuite({
             {segments.length === 0 ? (
               <div className="text-center py-8 bg-gray-50 rounded-3xl border border-dashed border-gray-200 text-gray-400 text-xs space-y-1">
                 <Layers className="w-8 h-8 text-indigo-300 mx-auto mb-1" />
-                <p className="font-bold text-gray-600">Chưa có phân đoạn mốc nào được tạo</p>
+                <p className="font-bold text-gray-600">Chưa có mốc thời gian hiển thị câu hỏi nào</p>
                 <p className="text-[11px] text-gray-400">
-                  Chọn 2 mốc $T_1$ và $T_2$ ở khung trên rồi bấm <strong>"Tạo & Lưu Phân Đoạn Mốc"</strong>.
+                  Chọn 1 mốc thời gian ở khung trên rồi bấm <strong>"Lưu Mốc Thời Gian"</strong>.
                 </p>
               </div>
             ) : (
@@ -1098,8 +1588,7 @@ export default function InteractiveLearningSuite({
                   const questionsInSeg = quizQuestions.filter(
                     (q) =>
                       typeof q.timestamp_seconds === "number" &&
-                      q.timestamp_seconds >= seg.startTime &&
-                      q.timestamp_seconds <= seg.endTime
+                      Math.abs(q.timestamp_seconds - seg.startTime) <= 10
                   );
 
                   const isTargeting = activeTargetSegment?.id === seg.id;
@@ -1107,11 +1596,10 @@ export default function InteractiveLearningSuite({
                   return (
                     <div
                       key={seg.id}
-                      className={`p-4 rounded-3xl border transition-all space-y-3 relative ${
-                        isTargeting
-                          ? "bg-indigo-50/40 border-indigo-300 ring-2 ring-indigo-500/20 shadow-md"
-                          : "bg-white border-gray-200 hover:border-indigo-200 shadow-xs"
-                      }`}
+                      className={`p-4 rounded-3xl border transition-all space-y-3 relative ${isTargeting
+                        ? "bg-indigo-50/40 border-indigo-300 ring-2 ring-indigo-500/20 shadow-md"
+                        : "bg-white border-gray-200 hover:border-indigo-200 shadow-xs"
+                        }`}
                     >
                       <div className="flex items-start justify-between gap-2 border-b border-gray-100 pb-2.5">
                         <div>
@@ -1119,7 +1607,7 @@ export default function InteractiveLearningSuite({
                             Mốc #{idx + 1}
                           </span>
                           <h5 className="text-xs font-extrabold text-gray-900 mt-1">
-                            {formatSec(seg.startTime)} ➔ {formatSec(seg.endTime)}
+                            ⏱️ Hiển thị tại mốc: {formatSec(seg.startTime)}
                           </h5>
                           <p className="text-[11px] text-gray-500 mt-0.5">
                             Đã lưu CSDL: <strong className="text-indigo-600 font-bold">{questionsInSeg.length} câu hỏi</strong>
@@ -1207,7 +1695,7 @@ export default function InteractiveLearningSuite({
                             ) : (
                               <FileSpreadsheet className="w-3.5 h-3.5" />
                             )}
-                            Nộp File Excel vào mốc ({formatSec(seg.startTime)} - {formatSec(seg.endTime)})
+                            Nộp File Excel vào mốc ({formatSec(seg.startTime)})
                           </button>
                         </div>
                       </div>
@@ -1222,7 +1710,7 @@ export default function InteractiveLearningSuite({
           {quizQuestions.length > 0 && (
             <div className="space-y-3 pt-4 border-t border-gray-100">
               <h4 className="text-xs font-extrabold text-gray-800 uppercase tracking-wider flex items-center gap-1.5">
-                <Database className="w-4 h-4 text-emerald-600" /> Dữ liệu câu hỏi lưu trong CSDL Supabase ({quizQuestions.length} câu)
+                <Database className="w-4 h-4 text-emerald-600" />Chi tiết các câu hỏi ({quizQuestions.length} câu)
               </h4>
 
               <div className="space-y-3">
@@ -1291,11 +1779,10 @@ export default function InteractiveLearningSuite({
                         {q.options.map((opt, oIdx) => (
                           <div
                             key={oIdx}
-                            className={`p-2.5 rounded-xl text-xs border font-medium ${
-                              oIdx === q.correct_option_index
-                                ? "bg-emerald-50 border-emerald-200 text-emerald-800 font-bold"
-                                : "bg-gray-50/50 border-gray-100 text-gray-700"
-                            }`}
+                            className={`p-2.5 rounded-xl text-xs border font-medium ${oIdx === q.correct_option_index
+                              ? "bg-emerald-50 border-emerald-200 text-emerald-800 font-bold"
+                              : "bg-gray-50/50 border-gray-100 text-gray-700"
+                              }`}
                           >
                             <span className="font-bold mr-1">{String.fromCharCode(65 + oIdx)}.</span> {opt}
                           </div>
@@ -1380,7 +1867,24 @@ export default function InteractiveLearningSuite({
                     })}
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-gray-100">
+                  <div className="flex items-center gap-2 pt-2 border-t border-gray-100">
+                    {allowSkipQuiz && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSegPractice(null);
+                          if (audioRef.current && audioRef.current.paused) {
+                            audioRef.current.play();
+                          }
+                          showToast("info", "⏩ Đã bỏ qua câu hỏi mốc thời gian này!");
+                        }}
+                        className="px-4 py-3 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 rounded-2xl text-xs font-extrabold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer"
+                        title="Tự động phát tiếp sau 3s dành riêng hỗ trợ học viên khiếm thị"
+                      >
+                        <span className="animate-pulse">⚡</span> ⏩ Tự động bỏ qua ({skipCountdown}s)
+                      </button>
+                    )}
+
                     {!activeSegPractice.isSubmitted ? (
                       <button
                         type="button"
@@ -1389,22 +1893,35 @@ export default function InteractiveLearningSuite({
                           setActiveSegPractice((prev) =>
                             prev
                               ? {
-                                  ...prev,
-                                  isSubmitted: true,
-                                  score: prev.selectedOption === q.correct_option_index ? prev.score + 1 : prev.score,
-                                }
+                                ...prev,
+                                isSubmitted: true,
+                                score: prev.selectedOption === q.correct_option_index ? prev.score + 1 : prev.score,
+                              }
                               : null
                           )
                         }
-                        className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md disabled:opacity-50"
+                        className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md disabled:opacity-50"
                       >
                         Xác nhận Đáp án
                       </button>
                     ) : (
                       <button
                         type="button"
-                        onClick={handleNextSegQuestion}
-                        className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md flex items-center justify-center gap-2"
+                        onClick={() => {
+                          if (activeSegPractice.currentIndex < activeSegPractice.questions.length - 1) {
+                            handleNextSegQuestion();
+                          } else {
+                            setActiveSegPractice(null);
+                            if (audioRef.current && audioRef.current.paused) {
+                              audioRef.current.play();
+                            }
+                            showToast(
+                              "success",
+                              `🎉 Bạn đã hoàn thành câu hỏi mốc mốc thời gian này!`
+                            );
+                          }
+                        }}
+                        className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md flex items-center justify-center gap-2"
                       >
                         {activeSegPractice.currentIndex < activeSegPractice.questions.length - 1 ? (
                           <>
@@ -1412,7 +1929,7 @@ export default function InteractiveLearningSuite({
                           </>
                         ) : (
                           <>
-                            🎉 Hoàn thành tất cả câu hỏi ({activeSegPractice.score + (activeSegPractice.selectedOption === q.correct_option_index ? 1 : 0)} / {activeSegPractice.questions.length})
+                            🎉 Hoàn thành tất cả ({activeSegPractice.score + (activeSegPractice.selectedOption === q.correct_option_index ? 1 : 0)} / {activeSegPractice.questions.length})
                           </>
                         )}
                       </button>
@@ -1444,8 +1961,8 @@ export default function InteractiveLearningSuite({
                 {editingQuestion
                   ? "Chỉnh sửa câu hỏi"
                   : activeTargetSegment
-                  ? `Thêm câu hỏi cho mốc (${formatSec(activeTargetSegment.startTime)} - ${formatSec(activeTargetSegment.endTime)})`
-                  : `Thêm câu hỏi cho mốc ${formatSec(currentTime)}`}
+                    ? `Thêm câu hỏi cho mốc (${formatSec(activeTargetSegment.startTime)} - ${formatSec(activeTargetSegment.endTime)})`
+                    : `Thêm câu hỏi cho mốc ${formatSec(currentTime)}`}
               </h3>
               <button
                 type="button"

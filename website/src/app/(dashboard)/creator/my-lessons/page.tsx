@@ -9,6 +9,8 @@ import Link from "next/link";
 import { useAnime } from "@/hooks/useAnime";
 import LessonDetailManager from "./LessonDetailManager";
 import PlaylistsManager from "./PlaylistsManager";
+import AllQuizzesManager from "@/components/creator/AllQuizzesManager";
+import AllCommentsManager from "@/components/creator/AllCommentsManager";
 
 /**
  * Trang bài học của tôi — Creator xem/quản lý bài đã đăng (Giao diện Studio All-in-one)
@@ -136,17 +138,9 @@ export default function MyLessonsPage() {
 
       {mainTab === "playlists" && <PlaylistsManager />}
       
-      {mainTab === "quizzes" && (
-        <div className="py-16 text-center bg-white/60 backdrop-blur-md rounded-2xl border border-white/40">
-           <p className="text-gray-500 font-medium">Tính năng quản lý Quiz tổng hợp đang được phát triển.</p>
-        </div>
-      )}
+      {mainTab === "quizzes" && <AllQuizzesManager />}
 
-      {mainTab === "comments" && (
-        <div className="py-16 text-center bg-white/60 backdrop-blur-md rounded-2xl border border-white/40">
-           <p className="text-gray-500 font-medium">Tính năng quản lý Bình luận tổng hợp đang được phát triển.</p>
-        </div>
-      )}
+      {mainTab === "comments" && <AllCommentsManager />}
 
       {mainTab === "audio" && (
         <>

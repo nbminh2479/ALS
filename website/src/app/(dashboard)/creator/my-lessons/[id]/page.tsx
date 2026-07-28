@@ -9,6 +9,7 @@ import { useToast } from "@/components/ui/Toast";
 import LessonDetailChart from "@/components/creator/LessonDetailChart";
 import InteractiveLearningSuite from "@/components/learning/InteractiveLearningSuite";
 import AdvancedAudioPlayerControls from "@/components/audio/AdvancedAudioPlayerControls";
+import { triggerAutoReplyIfNeeded } from "@/lib/autoReply";
 
 export default function AudioDetailUniqueStylePage() {
   const params = useParams();
@@ -29,6 +30,16 @@ export default function AudioDetailUniqueStylePage() {
   // Custom Audio Controls
   const audioRef = useRef<HTMLAudioElement>(null);
   const [isLooping, setIsLooping] = useState(false);
+  const [isAutoplayOnOpen, setIsAutoplayOnOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("als_autoplay_on_open");
+      if (saved !== null) {
+        setIsAutoplayOnOpen(JSON.parse(saved));
+      }
+    } catch (e) {}
+  }, []);
 
   const handleSkip = (seconds: number) => {
     if (audioRef.current) {
@@ -136,16 +147,29 @@ export default function AudioDetailUniqueStylePage() {
         return;
       }
 
-      const { error } = await supabase.from("comments").insert({
+      const { data: newCommentData, error } = await supabase.from("comments").insert({
         lesson_id: id,
         user_id: currentUser.id,
         content: content,
         parent_comment_id: parentId
-      });
+      }).select().single();
 
       if (error) throw error;
       
       showToast("success", "Đã đăng bình luận");
+
+      // Tự động kích hoạt trả lời bình luận (TUYỆT ĐỐI KHÔNG TRẢ LỜI BÌNH LUẬN CỦA CHỦ KÊNH)
+      if (newCommentData) {
+        triggerAutoReplyIfNeeded({
+          lessonId: id as string,
+          lessonTitle: lesson?.title || "",
+          lessonDescription: lesson?.description || "",
+          creatorId: lesson?.creator_id || "",
+          commenterId: currentUser.id,
+          commentId: newCommentData.id,
+          commentContent: content,
+        }).then(() => fetchComments());
+      }
       
       // Xử lý gửi thông báo khi trả lời / tag tên
       const taggedUsernames = content.match(/@([a-zA-Z0-9_]+)/g)?.map(t => t.slice(1)) || [];
@@ -529,7 +553,7 @@ export default function AudioDetailUniqueStylePage() {
                 <audio 
                   ref={audioRef}
                   controls 
-                  autoPlay 
+                  autoPlay={isAutoplayOnOpen} 
                   loop={isLooping}
                   onPlay={handleAudioPlay}
                   onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
