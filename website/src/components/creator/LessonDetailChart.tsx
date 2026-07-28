@@ -60,7 +60,7 @@ export default function LessonDetailChart({
             <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" /> Đánh giá TB
           </span>
           <span className="text-lg font-extrabold text-amber-900 mt-0.5">
-            {ratingAvg ? Number(ratingAvg).toFixed(1) : "5.0"} / 5
+            {ratingAvg && Number(ratingAvg) > 0 ? `${Number(ratingAvg).toFixed(1)} / 5` : "Chưa có"}
           </span>
         </div>
 

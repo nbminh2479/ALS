@@ -29,6 +29,11 @@ export default function MyLessonsPage() {
   const [selectedLesson, setSelectedLesson] = useState<any | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
 
+  // State quản lý khiếu nại duyệt bài
+  const [appealLesson, setAppealLesson] = useState<any | null>(null);
+  const [appealDescription, setAppealDescription] = useState<string>("");
+  const [submittingAppeal, setSubmittingAppeal] = useState<boolean>(false);
+
   const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 50 });
 
   const fetchLessons = useCallback(async () => {
@@ -51,15 +56,97 @@ export default function MyLessonsPage() {
   const totalPages = Math.ceil(total / pageSize);
 
   useEffect(() => { 
-    if (mainTab === "audio") fetchLessons(); 
+    if (mainTab !== "audio") return;
+
+    fetchLessons(); 
+
+    // 1. Đăng ký Supabase Realtime tự động lắng nghe thay đổi trên bảng lessons
+    const channel = supabase
+      .channel("realtime_creator_my_lessons")
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "lessons",
+        },
+        () => {
+          fetchLessons();
+        }
+      )
+      .subscribe();
+
+    // 2. Tự động quét cập nhật (Polling) mỗi 3.5s đảm bảo luôn nhảy trạng thái Đã duyệt/Công khai ngay khi AI vừa duyệt xong
+    const pollInterval = setInterval(() => {
+      fetchLessons();
+    }, 3500);
+
+    return () => {
+      supabase.removeChannel(channel);
+      clearInterval(pollInterval);
+    };
   }, [fetchLessons, mainTab]);
 
-  async function toggleHidden(id: string, isHidden: boolean, e?: React.MouseEvent) {
+  async function toggleHidden(id: string, isHidden: boolean, isApproved: boolean, e?: React.MouseEvent) {
     if (e) e.stopPropagation();
+    if (!isApproved) {
+      showToast("warning", "Bài học chưa được phê duyệt nên bắt buộc ở chế độ Bị ẩn.");
+      return;
+    }
     const { error } = await supabase.from("lessons").update({ is_hidden: !isHidden }).eq("id", id);
     if (error) showToast("error", error.message);
     else { showToast("success", isHidden ? "Đã hiện bài" : "Đã ẩn bài"); fetchLessons(); }
   }
+
+  const handleSendAppeal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!appealLesson || !appealDescription.trim()) {
+      showToast("warning", "Vui lòng nhập lý do khiếu nại.");
+      return;
+    }
+
+    setSubmittingAppeal(true);
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+
+      const { error: complaintErr } = await supabase.from("complaints").insert({
+        complainant_id: user!.id,
+        lesson_id: appealLesson.id,
+        subject: `Khiếu nại phê duyệt bài học: ${appealLesson.title}`,
+        description: appealDescription.trim(),
+      });
+
+      if (complaintErr) throw complaintErr;
+
+      await supabase.from("lessons").update({
+        rejection_reason: `[ĐANG KHIẾU NẠI]: ${appealDescription.trim()}`
+      }).eq("id", appealLesson.id);
+
+      const { data: reviewers } = await supabase
+        .from("profiles")
+        .select("id")
+        .in("role", ["admin", "content_reviewer"]);
+
+      if (reviewers && reviewers.length > 0) {
+        const notifs = reviewers.map((r) => ({
+          user_id: r.id,
+          type: "lesson_appeal_submitted",
+          title: "📢 Đơn khiếu nại phê duyệt bài học mới",
+          body: `Tác giả gửi đơn khiếu nại bài học "${appealLesson.title}": ${appealDescription.trim()}`,
+          data: { lesson_id: appealLesson.id },
+        }));
+        await supabase.from("notifications").insert(notifs);
+      }
+
+      showToast("success", "🎉 Đã gửi đơn khiếu nại thành công! Đội ngũ Ban Quản Trị sẽ xem xét lại bài học của bạn.");
+      setAppealLesson(null);
+      setAppealDescription("");
+      fetchLessons();
+    } catch (err: any) {
+      showToast("error", "Lỗi khi gửi đơn khiếu nại: " + (err.message || String(err)));
+    }
+    setSubmittingAppeal(false);
+  };
 
   async function deleteLesson(id: string, e?: React.MouseEvent) {
     if (e) e.stopPropagation();
@@ -191,8 +278,14 @@ export default function MyLessonsPage() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2 mt-1">
-                       <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${l.is_hidden ? "bg-gray-100 text-gray-600" : "bg-emerald-50 text-emerald-600"}`}>
-                         {l.is_hidden ? "Đã ẩn" : "Công khai"}
+                       <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                         !l.is_approved 
+                           ? "bg-red-100 text-red-700 border border-red-200" 
+                           : l.is_hidden 
+                           ? "bg-gray-100 text-gray-600" 
+                           : "bg-emerald-50 text-emerald-600"
+                       }`}>
+                         {!l.is_approved ? "🔒 Bị ẩn (Chưa duyệt)" : l.is_hidden ? "Đã ẩn" : "Công khai"}
                        </span>
                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                          l.is_approved 
@@ -208,9 +301,22 @@ export default function MyLessonsPage() {
                       <Link href={`/creator/my-lessons/${l.id}`} onClick={(e) => e.stopPropagation()} className="text-[11px] font-bold text-indigo-600 flex items-center gap-1 uppercase tracking-wide">
                         <PlayCircle className="w-3.5 h-3.5"/> Chi tiết
                       </Link>
-                      <button onClick={(e) => toggleHidden(l.id, l.is_hidden, e)} className="text-[11px] font-bold text-gray-500 hover:text-indigo-600 flex items-center gap-1 uppercase tracking-wide">
+                      <button onClick={(e) => toggleHidden(l.id, l.is_hidden, l.is_approved, e)} className="text-[11px] font-bold text-gray-500 hover:text-indigo-600 flex items-center gap-1 uppercase tracking-wide">
                         {l.is_hidden ? <Eye className="w-3.5 h-3.5"/> : <EyeOff className="w-3.5 h-3.5"/>} {l.is_hidden ? "Hiện" : "Ẩn"}
                       </button>
+                      {!l.is_approved && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAppealLesson(l);
+                            setAppealDescription("");
+                          }}
+                          className="text-[11px] font-bold text-amber-600 hover:text-amber-700 flex items-center gap-1 uppercase tracking-wide"
+                        >
+                          📢 Khiếu Nại
+                        </button>
+                      )}
                       <button onClick={(e) => deleteLesson(l.id, e)} className="text-[11px] font-bold text-gray-400 hover:text-red-600 flex items-center gap-1 uppercase tracking-wide ml-auto">
                         <Trash2 className="w-3.5 h-3.5" /> Xóa
                       </button>
@@ -285,10 +391,23 @@ export default function MyLessonsPage() {
                                     className="text-[11px] font-bold text-indigo-500 hover:text-indigo-700 flex items-center gap-1 uppercase tracking-wider">
                                     <PlayCircle className="w-3.5 h-3.5"/> Xem Chi Tiết
                                   </Link>
-                                  <button onClick={(e) => toggleHidden(l.id, l.is_hidden, e)} 
+                                  <button onClick={(e) => toggleHidden(l.id, l.is_hidden, l.is_approved, e)} 
                                     className="text-[11px] font-bold text-gray-500 hover:text-indigo-600 flex items-center gap-1 uppercase tracking-wider">
                                     {l.is_hidden ? <Eye className="w-3.5 h-3.5"/> : <EyeOff className="w-3.5 h-3.5"/>} {l.is_hidden ? "Hiện" : "Ẩn"}
                                   </button>
+                                  {!l.is_approved && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setAppealLesson(l);
+                                        setAppealDescription("");
+                                      }}
+                                      className="text-[11px] font-bold text-amber-600 hover:text-amber-700 flex items-center gap-1 uppercase tracking-wider"
+                                    >
+                                      📢 Khiếu Nại
+                                    </button>
+                                  )}
                                   <button onClick={(e) => deleteLesson(l.id, e)} 
                                     className="text-[11px] font-bold text-gray-500 hover:text-red-600 flex items-center gap-1 uppercase tracking-wider">
                                       <Trash2 className="w-3.5 h-3.5" /> Xóa
@@ -296,18 +415,39 @@ export default function MyLessonsPage() {
                                   </div>
                               </div>
                             </div>
-                            {l.rejection_reason && !l.is_approved && !l.rejection_reason.includes("Cảnh báo nghi vấn") && (
-                              <div className="mt-3 text-[11px] text-red-600 bg-red-50 p-2 rounded-md border border-red-100">
-                                <span className="font-bold">Chưa được phê duyệt:</span> {l.rejection_reason.replace(/^Bài học không đạt tiêu chuẩn nội dung quy định:\s*/, "")}
+                            {l.rejection_reason && !l.is_approved && (
+                              <div className="mt-3 text-[11px] text-red-700 bg-red-50/90 p-3 rounded-xl border border-red-200/80 space-y-2">
+                                <p>
+                                  <strong className="font-extrabold text-red-800">Chưa được phê duyệt:</strong> {l.rejection_reason.replace(/^Bài học không đạt tiêu chuẩn nội dung quy định:\s*/, "")}
+                                </p>
+                                <div className="flex items-center justify-between pt-1 border-t border-red-200/60" onClick={(e) => e.stopPropagation()}>
+                                  <span className="text-[10px] text-red-500 italic">
+                                    Nếu bạn cho rằng hệ thống từ chối nhầm, hãy gửi đơn khiếu nại.
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAppealLesson(l);
+                                      setAppealDescription("");
+                                    }}
+                                    className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold text-[11px] transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
+                                  >
+                                    📢 Khiếu Nại Duyệt Bài
+                                  </button>
+                                </div>
                               </div>
                             )}
                           </td>
                           <td className="p-4 whitespace-nowrap align-top pt-5">
                             <div className="flex flex-col gap-1.5">
                               <span className={`inline-flex w-max items-center px-2 py-0.5 rounded text-[11px] font-bold tracking-wide ${
-                                l.is_hidden ? "bg-gray-200 text-gray-600" : "bg-emerald-100 text-emerald-700"
+                                !l.is_approved 
+                                  ? "bg-red-100 text-red-700 border border-red-200" 
+                                  : l.is_hidden 
+                                  ? "bg-gray-200 text-gray-600" 
+                                  : "bg-emerald-100 text-emerald-700"
                               }`}>
-                                {l.is_hidden ? "Đã ẩn" : "Công khai"}
+                                {!l.is_approved ? "🔒 Bị ẩn (Chưa duyệt)" : l.is_hidden ? "Đã ẩn" : "Công khai"}
                               </span>
                               <span className={`inline-flex w-max items-center px-2 py-0.5 rounded text-[11px] font-bold tracking-wide ${
                                 l.is_approved 
@@ -375,6 +515,70 @@ export default function MyLessonsPage() {
             </div>
           </div>
         </>
+      )}
+
+      {/* MODAL KHIẾU NẠI PHÊ DUYỆT BÀI HỌC */}
+      {appealLesson && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl p-6 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <h3 className="text-base font-extrabold text-gray-900 flex items-center gap-2">
+                📢 Gửi Đơn Khiếu Nại Phê Duyệt Bài Học
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAppealLesson(null)}
+                className="text-gray-400 hover:text-gray-600 font-bold text-sm cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-3.5 bg-indigo-50/70 rounded-2xl border border-indigo-100 space-y-1">
+              <p className="text-xs font-extrabold text-indigo-900 truncate">
+                Bài học: {appealLesson.title}
+              </p>
+              {appealLesson.rejection_reason && (
+                <p className="text-[11px] text-red-600 font-medium line-clamp-2">
+                  Lý do bị từ chối: {appealLesson.rejection_reason}
+                </p>
+              )}
+            </div>
+
+            <form onSubmit={handleSendAppeal} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-800 mb-1.5">
+                  Nội dung / Lý do khiếu nại <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  required
+                  rows={4}
+                  value={appealDescription}
+                  onChange={(e) => setAppealDescription(e.target.value)}
+                  placeholder="Mô tả rõ lý do bạn muốn Ban Quản Trị & Đội ngũ Reviewer xem xét lại bài học (Ví dụ: Nội dung âm thanh tự thu hoàn toàn lành mạnh, giọng đọc chuẩn, từ ngữ dân dã đời thường không xúc phạm ai...)..."
+                  className="w-full p-3 text-xs rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-gray-50/50"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAppealLesson(null)}
+                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingAppeal}
+                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60"
+                >
+                  {submittingAppeal ? "Đang gửi đơn..." : "🚀 Gửi Đơn Khiếu Nại"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

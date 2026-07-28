@@ -27,6 +27,51 @@ export default function LessonDetailManager({
   const [newPlaylistName, setNewPlaylistName] = useState("");
   const [newPlaylistIsPublic, setNewPlaylistIsPublic] = useState(true);
 
+  // States quản lý chỉnh sửa Cài đặt chung (Tiêu đề, Chủ đề, Mô tả, Hiển thị)
+  const [topics, setTopics] = useState<any[]>([]);
+  const [title, setTitle] = useState(lesson.title || "");
+  const [description, setDescription] = useState(lesson.description || "");
+  const [topicId, setTopicId] = useState(lesson.topic_id || "");
+  const [isHidden, setIsHidden] = useState(lesson.is_hidden || false);
+  const [savingDetails, setSavingDetails] = useState(false);
+
+  useEffect(() => {
+    async function loadTopics() {
+      const { data } = await supabase.from("topics").select("id, name").order("name");
+      setTopics(data || []);
+    }
+    loadTopics();
+  }, []);
+
+  async function handleSaveDetails(e: React.FormEvent) {
+    e.preventDefault();
+    if (!title.trim()) {
+      showToast("warning", "Tiêu đề bài học không được để trống.");
+      return;
+    }
+
+    setSavingDetails(true);
+    try {
+      const { error } = await supabase
+        .from("lessons")
+        .update({
+          title: title.trim(),
+          description: description.trim(),
+          topic_id: topicId || null,
+          is_hidden: isHidden,
+        })
+        .eq("id", lesson.id);
+
+      if (error) throw error;
+
+      showToast("success", "🎉 Đã cập nhật chủ đề và thông tin bài học thành công!");
+      if (onUpdate) onUpdate();
+    } catch (err: any) {
+      showToast("error", "Lỗi cập nhật: " + (err.message || String(err)));
+    }
+    setSavingDetails(false);
+  }
+
   const fetchPlaylistsData = useCallback(async () => {
     if (activeTab !== "playlists") return;
     setLoadingPlaylists(true);
@@ -171,32 +216,72 @@ export default function LessonDetailManager({
                 <h3 className="text-lg font-bold text-gray-900 mb-6 flex items-center gap-2">
                   <Settings className="w-5 h-5 text-indigo-600" /> Cài đặt chung
                 </h3>
-                {/* Form sửa thông tin bài học (Mockup tạm thời) */}
-                <div className="space-y-4 max-w-2xl">
+                {/* Form chỉnh sửa thông tin bài học & Chủ đề */}
+                <form onSubmit={handleSaveDetails} className="space-y-4 max-w-2xl">
                   <div>
-                    <label className="block text-sm font-semibold text-gray-800 mb-2">Tiêu đề (bắt buộc)</label>
-                    <input type="text" defaultValue={lesson.title} className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white" />
+                    <label className="block text-sm font-semibold text-gray-800 mb-1.5">Tiêu đề (bắt buộc)</label>
+                    <input 
+                      type="text" 
+                      value={title} 
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="Nhập tiêu đề bài học..."
+                      className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" 
+                    />
                   </div>
+
                   <div>
-                    <label className="block text-sm font-semibold text-gray-800 mb-2">Mô tả</label>
-                    <textarea rows={4} defaultValue={lesson.description || ""} className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white" />
+                    <label className="block text-sm font-semibold text-gray-800 mb-1.5">Chủ đề / Thể loại</label>
+                    <select
+                      value={topicId}
+                      onChange={(e) => setTopicId(e.target.value)}
+                      className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm font-medium"
+                    >
+                      <option value="">-- Chưa phân loại --</option>
+                      {topics.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold text-gray-800 mb-1.5">Mô tả bài học</label>
+                    <textarea 
+                      rows={4} 
+                      value={description} 
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="Mô tả nội dung bài học..."
+                      className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" 
+                    />
+                  </div>
+
                   <div className="flex items-center justify-between p-4 bg-gray-50 rounded-xl border border-gray-100">
                     <div>
                       <p className="font-bold text-sm text-gray-900">Trạng thái hiển thị</p>
-                      <p className="text-xs text-gray-500">Mọi người có thể thấy bài học này</p>
+                      <p className="text-xs text-gray-500">Mọi người có thể thấy bài học này trên trang chủ</p>
                     </div>
-                    <select defaultValue={lesson.is_hidden ? "hidden" : "public"} className="px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white font-medium">
+                    <select 
+                      value={isHidden ? "hidden" : "public"} 
+                      onChange={(e) => setIsHidden(e.target.value === "hidden")}
+                      disabled={!lesson.is_approved}
+                      className="px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white font-medium disabled:opacity-60 cursor-pointer"
+                    >
                       <option value="public">Công khai</option>
                       <option value="hidden">Riêng tư (Ẩn)</option>
                     </select>
                   </div>
+
                   <div className="pt-4">
-                    <button className="px-6 py-2.5 bg-indigo-600 text-white font-bold rounded-xl text-sm hover:bg-indigo-700 transition-colors shadow-sm">
-                      Lưu thay đổi
+                    <button 
+                      type="submit"
+                      disabled={savingDetails}
+                      className="px-6 py-2.5 bg-indigo-600 text-white font-bold rounded-xl text-sm hover:bg-indigo-700 transition-all shadow-sm cursor-pointer disabled:opacity-60"
+                    >
+                      {savingDetails ? "Đang lưu..." : "Lưu thay đổi"}
                     </button>
                   </div>
-                </div>
+                </form>
               </div>
             )}
 

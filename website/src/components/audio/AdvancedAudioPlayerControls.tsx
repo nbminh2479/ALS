@@ -17,6 +17,7 @@ interface AdvancedAudioPlayerControlsProps {
   audioRef: React.RefObject<HTMLAudioElement | null>;
   currentTime: number;
   duration: number;
+  lessonDuration?: number;
   onSeek: (seconds: number) => void;
 }
 
@@ -24,9 +25,17 @@ export default function AdvancedAudioPlayerControls({
   audioRef,
   currentTime,
   duration,
+  lessonDuration,
   onSeek,
 }: AdvancedAudioPlayerControlsProps) {
   const { showToast } = useToast();
+
+  const realDuration =
+    typeof duration === "number" && duration > 0
+      ? duration
+      : typeof lessonDuration === "number" && lessonDuration > 0
+      ? lessonDuration
+      : 1;
 
   // --- 1. STATE TỐC ĐỘ PHÁT (PLAYBACK SPEED) ---
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1.0);
@@ -118,15 +127,15 @@ export default function AdvancedAudioPlayerControls({
               </span>
             )}
           </div>
-          <span>{formatTime(duration)}</span>
+          <span>{formatTime(realDuration)}</span>
         </div>
 
         {/* Custom Progress Bar */}
         <input
           type="range"
           min={0}
-          max={duration || 100}
-          value={currentTime}
+          max={realDuration}
+          value={Math.min(currentTime, realDuration)}
           onChange={(e) => onSeek(Number(e.target.value))}
           className="w-full h-2 bg-white/20 rounded-lg appearance-none cursor-pointer accent-indigo-400 focus:outline-none"
         />
