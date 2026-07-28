@@ -60,7 +60,7 @@ export default async function OverviewPage() {
     const { count: approvedLessons } = await supabase.from("lessons").select("*", { count: "exact", head: true }).eq("creator_id", user!.id).eq("is_approved", true);
     const { count: myPending } = await supabase.from("lessons").select("*", { count: "exact", head: true }).eq("creator_id", user!.id).eq("is_approved", false);
     creatorStats = [
-      { label: "Bài học của tôi", value: myLessons || 0, icon: BookOpen, color: "#6366f1", bg: "#eef2ff", href: "/creator/my-lessons" },
+      { label: "Audio của tôi", value: myLessons || 0, icon: BookOpen, color: "#6366f1", bg: "#eef2ff", href: "/creator/my-lessons" },
       { label: "Đã duyệt", value: approvedLessons || 0, icon: ClipboardCheck, color: "#10b981", bg: "#d1fae5", href: "/creator/my-lessons" },
       { label: "Chờ duyệt", value: myPending || 0, icon: Headphones, color: "#f59e0b", bg: "#fef3c7", href: "/creator/my-lessons" },
     ];

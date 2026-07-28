@@ -154,12 +154,7 @@ class _InteractiveOnboardingScreenState
       targetHint: 'Chạm một lần nút "Đã hiểu & Bắt đầu Đăng nhập" bên dưới',
       talkBackMessage:
           'Bước 6 trên 6: Bạn đã hoàn thành hướng dẫn. Chạm một lần nút Đã hiểu Bắt đầu Đăng nhập bên dưới để tiến vào màn hình đăng nhập.',
-      targetRectGetter: (size, topPadding, bottomPadding) => Rect.fromLTWH(
-        24,
-        size.height / 2 + 80,
-        size.width - 48,
-        56,
-      ),
+      targetRectGetter: (size, topPadding, bottomPadding) => Rect.zero, // Bước 6/6 không khoanh nền
     ),
   ];
 
@@ -216,6 +211,11 @@ class _InteractiveOnboardingScreenState
   }
 
   void _handleMissedTap() {
+    if (_currentStep == _steps.length - 1) {
+      // Ở bước 6/6, chạm vào màn hình sẽ kích hoạt hoàn thành hướng dẫn
+      _finishOnboarding();
+      return;
+    }
     HapticFeedback.vibrate();
     SemanticsService.announce(
       'Vui lòng chạm đúng vùng mục tiêu được khoanh vùng. ${_steps[_currentStep].targetHint}',
@@ -230,6 +230,7 @@ class _InteractiveOnboardingScreenState
     final bottomPadding = MediaQuery.of(context).padding.bottom;
     final currentStepData = _steps[_currentStep];
     final targetRect = currentStepData.targetRectGetter(screenSize, topPadding, bottomPadding);
+    final bool hasTargetRect = targetRect != Rect.zero;
 
     return Scaffold(
       backgroundColor: _surfaceBg,
@@ -238,7 +239,7 @@ class _InteractiveOnboardingScreenState
           // 1. GIAO DIỆN MÔ PHỎNG THỰC TẾ 100% CỦA ỨNG DỤNG ALS
           _buildSimulatedAppView(),
 
-          // 2. LỚP PHỦ CHE MỜ TƯƠNG TRẢN SÁNG (55% OPACITY SPOTLIGHT OVERLAY)
+          // 2. LỚP PHỦ CHE MỜ (SPOTLIGHT OVERLAY)
           GestureDetector(
             onTap: _handleMissedTap,
             child: CustomPaint(
@@ -250,54 +251,56 @@ class _InteractiveOnboardingScreenState
             ),
           ),
 
-          // 3. VÒNG SÓNG VÀNG THU HÚT THỊ GIÁC (PULSE TARGET RING)
-          Positioned(
-            left: targetRect.left - 6,
-            top: targetRect.top - 6,
-            width: targetRect.width + 12,
-            height: targetRect.height + 12,
-            child: AnimatedBuilder(
-              animation: _pulseAnimation,
-              builder: (context, child) {
-                return Transform.scale(
-                  scale: _pulseAnimation.value,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      shape: _currentStep == 0 ? BoxShape.circle : BoxShape.rectangle,
-                      borderRadius: _currentStep == 0 ? null : BorderRadius.circular(20),
-                      border: Border.all(color: _primaryInk, width: 3.5),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x88FACC15),
-                          blurRadius: 18,
-                          spreadRadius: 4,
-                        ),
-                      ],
+          // 3. VÒNG SÓNG VÀNG THU HÚT THỊ GIÁC (PULSE TARGET RING - CHỈ HIỂN THỊ KHI CÓ TARGET)
+          if (hasTargetRect)
+            Positioned(
+              left: targetRect.left - 6,
+              top: targetRect.top - 6,
+              width: targetRect.width + 12,
+              height: targetRect.height + 12,
+              child: AnimatedBuilder(
+                animation: _pulseAnimation,
+                builder: (context, child) {
+                  return Transform.scale(
+                    scale: _pulseAnimation.value,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: _currentStep == 0 ? BoxShape.circle : BoxShape.rectangle,
+                        borderRadius: _currentStep == 0 ? null : BorderRadius.circular(20),
+                        border: Border.all(color: _primaryInk, width: 3.5),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x88FACC15),
+                            blurRadius: 18,
+                            spreadRadius: 4,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                );
-              },
-            ),
-          ),
-
-          // 4. VÙNG CHẠM TƯƠNG TÁC CHÍNH XÁC VÀO TARGET
-          Positioned(
-            left: targetRect.left,
-            top: targetRect.top,
-            width: targetRect.width,
-            height: targetRect.height,
-            child: Semantics(
-              button: true,
-              enabled: true,
-              label: currentStepData.title,
-              hint: currentStepData.targetHint,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _nextStep,
-                child: Container(color: Colors.transparent),
+                  );
+                },
               ),
             ),
-          ),
+
+          // 4. VÙNG CHẠM TƯƠNG TÁC CHÍNH XÁC VÀO TARGET (CHỈ HIỂN THỊ KHI CÓ TARGET)
+          if (hasTargetRect)
+            Positioned(
+              left: targetRect.left,
+              top: targetRect.top,
+              width: targetRect.width,
+              height: targetRect.height,
+              child: Semantics(
+                button: true,
+                enabled: true,
+                label: currentStepData.title,
+                hint: currentStepData.targetHint,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _nextStep,
+                  child: Container(color: Colors.transparent),
+                ),
+              ),
+            ),
 
           // 5. NÚT "BỎ QUA" MÀU TRẮNG SÁNG CỐ ĐỊNH Ở GÓC TRÊN BÊN PHẢI
           Positioned(
@@ -333,27 +336,28 @@ class _InteractiveOnboardingScreenState
             ),
           ),
 
-          // 6. CARD VĂN BẢN HƯỚNG DẪN MÀU TRẮNG SÁNG (TUYỆT ĐỐI KHÔNG ĐÈ LÊN MỤC TIÊU)
+          // 6. CARD VĂN BẢN HƯỚNG DẪN MÀU TRẮNG SÁNG
           _buildGuidanceCard(screenSize, topPadding, currentStepData, targetRect),
         ],
       ),
     );
   }
 
-  /// Card chứa thông tin văn bản hướng dẫn màu trắng sáng (Được định vị an toàn tuyệt đối không bao giờ đè lên icon target)
+  /// Card chứa thông tin văn bản hướng dẫn màu trắng sáng
   Widget _buildGuidanceCard(
     Size screenSize,
     double topPadding,
     _OnboardingStepData step,
     Rect targetRect,
   ) {
-    // Nếu target ở nửa dưới màn hình (Mic AI, Các Tab tác vụ) -> Đặt Card phía trên targetRect 20px
-    // Nếu target ở nửa trên màn hình (Thanh Tìm kiếm) -> Đặt Card phía dưới targetRect 20px
-    final bool placeOnBottom = targetRect.top < screenSize.height / 2;
+    final bool isStep6 = step.stepIndex == 6;
+    final bool placeOnBottom = !isStep6 && targetRect.top < screenSize.height / 2;
 
     return Positioned(
-      top: placeOnBottom ? targetRect.bottom + 20 : null,
-      bottom: !placeOnBottom ? (screenSize.height - targetRect.top) + 20 : null,
+      top: isStep6
+          ? (screenSize.height / 2 - 170).clamp(topPadding + 65, screenSize.height - 350)
+          : (placeOnBottom ? targetRect.bottom + 20 : null),
+      bottom: (!isStep6 && !placeOnBottom) ? (screenSize.height - targetRect.top) + 20 : null,
       left: 18,
       right: 18,
       child: Container(
@@ -443,21 +447,26 @@ class _InteractiveOnboardingScreenState
               SizedBox(
                 width: double.infinity,
                 height: 48,
-                child: ElevatedButton(
-                  onPressed: _nextStep,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _primaryInk,
-                    foregroundColor: _textDark,
-                    elevation: 2,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                child: Semantics(
+                  button: true,
+                  label: 'Đã hiểu & Bắt đầu Đăng nhập',
+                  hint: 'Chạm một lần để hoàn thành hướng dẫn và tiến vào màn hình đăng nhập',
+                  child: ElevatedButton(
+                    onPressed: _finishOnboarding,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _primaryInk,
+                      foregroundColor: _textDark,
+                      elevation: 2,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
-                  ),
-                  child: Text(
-                    'Đã hiểu & Bắt đầu Đăng nhập',
-                    style: GoogleFonts.inter(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
+                    child: Text(
+                      'Đã hiểu & Bắt đầu Đăng nhập',
+                      style: GoogleFonts.inter(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ),
@@ -732,20 +741,22 @@ class _SpotlightOverlayPainter extends CustomPainter {
       ..addRect(Rect.fromLTWH(0, 0, size.width, size.height));
 
     final spotlightPath = Path();
-    if (isCircle) {
-      spotlightPath.addOval(
-        Rect.fromCircle(
-          center: targetRect.center,
-          radius: targetRect.width / 2 + 4,
-        ),
-      );
-    } else {
-      spotlightPath.addRRect(
-        RRect.fromRectAndRadius(
-          targetRect.inflate(6),
-          const Radius.circular(16),
-        ),
-      );
+    if (targetRect != Rect.zero) {
+      if (isCircle) {
+        spotlightPath.addOval(
+          Rect.fromCircle(
+            center: targetRect.center,
+            radius: targetRect.width / 2 + 4,
+          ),
+        );
+      } else {
+        spotlightPath.addRRect(
+          RRect.fromRectAndRadius(
+            targetRect.inflate(6),
+            const Radius.circular(16),
+          ),
+        );
+      }
     }
 
     final maskPath = Path.combine(

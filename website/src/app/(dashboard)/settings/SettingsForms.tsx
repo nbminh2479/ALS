@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useToast } from "@/components/ui/Toast";
-import { Loader2, Mail, Edit3, CheckCircle, ShieldAlert } from "lucide-react";
+import { Loader2, Mail, Edit3, CheckCircle, ShieldAlert, Volume2, MessageSquare, Sliders } from "lucide-react";
 
 export default function SettingsForms({ 
   user, 
@@ -143,9 +143,117 @@ export default function SettingsForms({
       setEmailLoading(false);
     }
   };
+  // States cho Cấu hình Trình phát Audio & Trải nghiệm Học tập
+  const [autoplayOnOpen, setAutoplayOnOpen] = useState(false);
+  const [allowSkipQuiz3s, setAllowSkipQuiz3s] = useState(true);
+  const [globalAutoReply, setGlobalAutoReply] = useState(false);
+
+  useEffect(() => {
+    try {
+      const savedAutoplay = localStorage.getItem("als_autoplay_on_open");
+      if (savedAutoplay !== null) setAutoplayOnOpen(JSON.parse(savedAutoplay));
+
+      const savedSkip = localStorage.getItem("als_skip_quiz_global");
+      if (savedSkip !== null) setAllowSkipQuiz3s(JSON.parse(savedSkip));
+
+      const savedReply = localStorage.getItem("als_global_auto_reply");
+      if (savedReply !== null) setGlobalAutoReply(JSON.parse(savedReply));
+    } catch (e) {}
+  }, []);
+
+  const handleToggleAutoplay = (enabled: boolean) => {
+    setAutoplayOnOpen(enabled);
+    try {
+      localStorage.setItem("als_autoplay_on_open", JSON.stringify(enabled));
+      showToast(
+        "info",
+        enabled
+          ? "🔊 Đã BẬT Tự động phát Audio khi vào trang chi tiết."
+          : "⚪ Đã TẮT Tự động phát (Vào trang bài đọc audio sẽ KHÔNG tự phát)."
+      );
+    } catch (e) {}
+  };
+
+  const handleToggleSkip3s = (enabled: boolean) => {
+    setAllowSkipQuiz3s(enabled);
+    try {
+      localStorage.setItem("als_skip_quiz_global", JSON.stringify(enabled));
+      showToast(
+        "info",
+        enabled
+          ? "⚡ Đã BẬT Tự động bỏ qua 3s khi tới mốc câu hỏi (Tối ưu người khiếm thị)."
+          : "⚪ Đã TẮT Tự động bỏ qua 3s."
+      );
+    } catch (e) {}
+  };
+
+  const handleToggleAutoReply = (enabled: boolean) => {
+    setGlobalAutoReply(enabled);
+    try {
+      localStorage.setItem("als_global_auto_reply", JSON.stringify(enabled));
+      showToast(
+        "info",
+        enabled
+          ? "💬 Đã BẬT Tự động trả lời bình luận độc giả."
+          : "⚪ Đã TẮT Tự động trả lời bình luận."
+      );
+    } catch (e) {}
+  };
 
   return (
     <div className="space-y-6 mt-6">
+      {/* 0. CÀI ĐẶT TRÌNH PHÁT AUDIO */}
+      <div className="p-6 rounded-2xl border bg-white shadow-sm space-y-4" style={{ borderColor: "var(--border)" }}>
+        <div>
+          <h3 className="text-base font-extrabold text-gray-900 flex items-center gap-2">
+            <Volume2 className="w-5 h-5 text-indigo-600" />
+            Cài Đặt Trình Phát Audio
+          </h3>
+          <p className="text-xs text-gray-500 mt-1">
+            Tùy chỉnh tính năng tự động phát âm thanh khi xem chi tiết bài học trên hệ thống.
+          </p>
+        </div>
+
+        <div className="pt-1">
+          {/* Tự động phát Audio khi mở trang */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-gray-50/80 rounded-2xl border border-gray-100">
+            <div className="space-y-0.5">
+              <p className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+                🔊 Tự Động Phát Audio Khi Mở Trang Chi Tiết
+              </p>
+              <p className="text-xs text-gray-500">
+                Tắt tùy chọn này để âm thanh không tự động phát ngay khi bạn bấm vào xem bài đọc.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <span className="text-xs font-bold text-gray-700 whitespace-nowrap">
+                {autoplayOnOpen ? "🟢 Bật Tự Phát" : "⚪ Đã Tắt (Không tự phát)"}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleToggleAutoplay(!autoplayOnOpen)}
+                className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  autoplayOnOpen ? "bg-emerald-500" : "bg-gray-300"
+                }`}
+                role="switch"
+                aria-checked={autoplayOnOpen}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                    autoplayOnOpen ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <p className="text-[11px] text-gray-400 italic pt-1">
+          💡 Lưu ý: Các tính năng như <strong>Trả lời bình luận tự động</strong> & <strong>Bỏ qua câu hỏi mốc 3s (Tối ưu người khiếm thị)</strong> được bật/tắt tùy biến linh hoạt theo từng bài Audio tại trang Studio Quản lý bài học.
+        </p>
+      </div>
       
       {/* 1. Đổi Username (Chỉ hiển thị nếu chưa đổi) */}
       {!profile?.username_changed && (

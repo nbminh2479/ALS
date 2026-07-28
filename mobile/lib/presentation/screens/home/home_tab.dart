@@ -420,6 +420,26 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
         }
       }
 
+      // 5. Cơ chế Khắc phục Dữ liệu ít / Cold-Start (Graceful Fallback):
+      // Nếu số lượng bài học quá ít và người dùng đã xem hết 100% dữ liệu,
+      // nới lỏng bộ lọc loại trừ để hiển thị lại bài học mới nhất toàn sàn,
+      // đảm bảo Trang chủ KHÔNG BAO GIỜ BỊ TRỐNG.
+      if (finalLessons.isEmpty) {
+        final allApprovedLessons = await SupabaseService.client
+            .from('lessons')
+            .select(
+              'id, title, description, duration_seconds, created_at, '
+              'listen_count, avg_rating, rating_count, topic_id, creator_id, '
+              'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
+            )
+            .eq('is_hidden', false)
+            .eq('is_approved', true)
+            .order('created_at', ascending: false)
+            .limit(_homePageSize);
+
+        finalLessons.addAll(List<Map<String, dynamic>>.from(allApprovedLessons));
+      }
+
       if (mounted) {
         _setBaseLessons(finalLessons);
       }
