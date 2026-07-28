@@ -122,7 +122,33 @@ export default function AudioDetailUniqueStylePage() {
     fetchLesson();
     fetchComments();
     fetchQuiz();
-  }, [fetchLesson, fetchComments, fetchQuiz]);
+
+    // Đăng ký Supabase Realtime cho trang chi tiết bài học (Cập nhật thời gian thực không cần F5)
+    if (!id) return;
+    const channel = supabase
+      .channel(`realtime_lesson_detail_${id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "lessons",
+          filter: `id=eq.${id}`,
+        },
+        (payload) => {
+          const updated = payload.new;
+          setLesson((prev: any) => (prev ? { ...prev, ...updated } : updated));
+          if (updated.is_approved) {
+            showToast("success", "🎉 Bài học này vừa được hệ thống phê duyệt lên sóng thành công!");
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchLesson, fetchComments, fetchQuiz, id]);
 
   const handleSeek = (seconds: number) => {
     if (audioRef.current) {
@@ -567,6 +593,7 @@ export default function AudioDetailUniqueStylePage() {
                   audioRef={audioRef}
                   currentTime={currentTime}
                   duration={duration}
+                  lessonDuration={lesson?.duration_seconds || 0}
                   onSeek={handleSeek}
                 />
               </div>
@@ -634,7 +661,7 @@ export default function AudioDetailUniqueStylePage() {
               };
             })}
             totalListens={displayListenCount}
-            ratingAvg={lesson?.avg_rating || 5.0}
+            ratingAvg={lesson?.avg_rating || 0}
             commentsCount={comments.length}
           />
         </div>

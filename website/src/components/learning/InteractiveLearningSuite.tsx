@@ -298,9 +298,9 @@ export default function InteractiveLearningSuite({
   const [singleCheckpointSec, setSingleCheckpointSec] = useState<number>(30);
 
   // Cấu hình Bỏ qua câu hỏi (Allow Skip Quiz) & Mốc đã hoàn thành (Completed Checkpoints)
-  const [allowSkipQuiz, setAllowSkipQuiz] = useState<boolean>(true);
+  const [allowSkipQuiz, setAllowSkipQuiz] = useState<boolean>(false);
   const [completedCheckpoints, setCompletedCheckpoints] = useState<number[]>([]);
-  const [skipCountdown, setSkipCountdown] = useState<number>(3);
+  const [skipCountdown, setSkipCountdown] = useState<number>(30);
   const lastTimeRef = useRef<number>(0);
 
   // State Trải nghiệm Quiz Nối Tiếp Trong Phân Đoạn
@@ -465,43 +465,110 @@ export default function InteractiveLearningSuite({
     } catch (e) { }
   }, [lessonId]);
 
-  // TỰ ĐỘNG PHỤC HỒI PHÂN ĐOẠN TỪ CSDL SUPABASE CHO CÁC CÂU HỎI MỒ CÔI (CHƯA THUỘC MỐC NÀO)
+  // TỰ ĐỘNG PHỤC HỒI PHÂN ĐOẠN TỪ CSDL SUPABASE CHỈ CHO CÁC CÂU HỎI ĐÃ GẮN MỐC THỜI GIAN HỢP LỆ (> 0)
   useEffect(() => {
     if (!quizQuestions || quizQuestions.length === 0) return;
 
-    // Chỉ lọc các câu hỏi chưa thuộc bất kỳ mốc phân đoạn nào đã được tạo
-    const orphanQuestions = quizQuestions.filter((q) => {
-      if (typeof q.timestamp_seconds !== "number" || q.timestamp_seconds < 0) return false;
-      const t = q.timestamp_seconds;
-      const isAlreadyCovered = segments.some((s) => t >= s.startTime && t <= s.endTime);
-      return !isAlreadyCovered;
-    });
+    // Chỉ lọc các câu hỏi có timestamp_seconds > 0
+    const questionsWithValidTimestamp = quizQuestions.filter(
+      (q) => typeof q.timestamp_seconds === "number" && q.timestamp_seconds > 0
+    );
 
-    if (orphanQuestions.length === 0) return;
+    if (questionsWithValidTimestamp.length === 0) return;
 
-    const sorted = [...orphanQuestions].sort((a, b) => a.timestamp_seconds! - b.timestamp_seconds!);
-    const dbSegments: AudioSegmentSlot[] = sorted.map((q) => {
+    const dbSegmentsMap = new Map<number, AudioSegmentSlot>();
+    questionsWithValidTimestamp.forEach((q) => {
       const t = q.timestamp_seconds!;
-      return {
-        id: `seg_${t}`,
-        title: `Mốc thời gian (${formatSec(t)})`,
-        startTime: t,
-        endTime: t + 5,
-      };
+      if (!dbSegmentsMap.has(t)) {
+        dbSegmentsMap.set(t, {
+          id: `seg_${t}`,
+          title: `Mốc thời gian (${formatSec(t)})`,
+          startTime: t,
+          endTime: t + 5,
+        });
+      }
     });
+
+    const dbSegments = Array.from(dbSegmentsMap.values());
 
     setSegments((prev) => {
-      const existingMap = new Set(prev.map((s) => `${s.startTime}`));
-      const newFromDb = dbSegments.filter((s) => !existingMap.has(`${s.startTime}`));
+      const existingTimes = new Set(prev.map((s) => s.startTime));
+      const newFromDb = dbSegments.filter((s) => !existingTimes.has(s.startTime));
       if (newFromDb.length === 0) return prev;
 
-      const merged = [...prev, ...newFromDb];
+      const merged = [...prev, ...newFromDb].sort((a, b) => a.startTime - b.startTime);
       try {
         localStorage.setItem(`als_segments_${lessonId}`, JSON.stringify(merged));
       } catch (e) { }
       return merged;
     });
-  }, [quizQuestions, lessonId, segments.length]);
+  }, [quizQuestions, lessonId]);
+
+  // TỰ ĐỘNG PHÂN BỔ CÁC CÂU HỎI CHƯA GẮN MỐC THỜI GIAN THEO THỜI LƯỢNG AUDIO
+  const handleAutoDistributeQuestions = async () => {
+    const unassigned = quizQuestions.filter(
+      (q) => typeof q.timestamp_seconds !== "number" || q.timestamp_seconds <= 0
+    );
+
+    if (unassigned.length === 0) {
+      showToast("info", "Tất cả câu hỏi đã được gắn mốc thời gian!");
+      return;
+    }
+
+    const audioLen = totalAudioSec > 0 ? totalAudioSec : 180;
+    const count = unassigned.length;
+    const step = Math.floor(audioLen / (count + 1));
+
+    try {
+      const updatedQuestions = [...quizQuestions];
+      const newSegmentsMap = new Map<number, AudioSegmentSlot>();
+
+      for (let i = 0; i < unassigned.length; i++) {
+        const q = unassigned[i];
+        const assignedSec = Math.max(5, (i + 1) * step);
+
+        if (isValidUUID(q.id)) {
+          await supabase
+            .from("quiz_questions")
+            .update({ timestamp_seconds: assignedSec })
+            .eq("id", q.id);
+        }
+
+        const idx = updatedQuestions.findIndex((item) => item.id === q.id);
+        if (idx !== -1) {
+          updatedQuestions[idx] = { ...updatedQuestions[idx], timestamp_seconds: assignedSec };
+        }
+
+        if (!newSegmentsMap.has(assignedSec)) {
+          newSegmentsMap.set(assignedSec, {
+            id: `seg_${assignedSec}`,
+            title: `Mốc thời gian (${formatSec(assignedSec)})`,
+            startTime: assignedSec,
+            endTime: assignedSec + 5,
+          });
+        }
+      }
+
+      setQuizQuestions(updatedQuestions);
+
+      setSegments((prev) => {
+        const existingTimes = new Set(prev.map((s) => s.startTime));
+        const added = Array.from(newSegmentsMap.values()).filter((s) => !existingTimes.has(s.startTime));
+        const merged = [...prev, ...added].sort((a, b) => a.startTime - b.startTime);
+        try {
+          localStorage.setItem(`als_segments_${lessonId}`, JSON.stringify(merged));
+        } catch (e) { }
+        return merged;
+      });
+
+      showToast(
+        "success",
+        `🎉 Đã tự động phân bổ đều ${unassigned.length} câu hỏi theo thời lượng audio (${formatSec(audioLen)})!`
+      );
+    } catch (err: any) {
+      showToast("error", "Lỗi phân bổ mốc câu hỏi: " + (err.message || ""));
+    }
+  };
 
   // Modal Soạn / Chỉnh sửa câu hỏi đơn lẻ
   const [showAddQuestionModal, setShowAddQuestionModal] = useState(false);
@@ -551,38 +618,41 @@ export default function InteractiveLearningSuite({
     showToast("success", `🎉 Đã tạo mốc thời gian hiển thị câu hỏi tại ${formatSec(targetSec)}!`);
   };
 
-  // XÓA PHÂN ĐOẠN MỐC VÀ TỰ ĐỘNG XÓA TẤT CẢ CÂU HỎI THUỘC MỐC NÀY
+  // XÓA MỐC THỜI GIAN VÀ CẬP NHẬT GIAO DIỆN LẬP TỨC
   const handleDeleteSegment = async (segId: string) => {
     const targetSeg = segments.find((s) => s.id === segId);
     if (!targetSeg) return;
 
     if (
       !confirm(
-        `Bạn có chắc chắn muốn xóa Phân đoạn (${formatSec(targetSeg.startTime)} - ${formatSec(targetSeg.endTime)}) cùng tất cả các câu hỏi thuộc mốc này?`
+        `Bạn có chắc chắn muốn xóa Mốc thời gian (${formatSec(targetSeg.startTime)})? Các câu hỏi thuộc mốc này sẽ chuyển về danh sách Chưa gán mốc.`
       )
     )
       return;
 
-    const questionsInSeg = quizQuestions.filter(
-      (q) =>
-        typeof q.timestamp_seconds === "number" &&
-        q.timestamp_seconds >= targetSeg.startTime &&
-        q.timestamp_seconds <= targetSeg.endTime
-    );
-
-    const questionIdsToDelete = questionsInSeg.map((q) => q.id);
-    const validUuidsToDelete = questionIdsToDelete.filter((id) => isValidUUID(id));
+    const targetTime = targetSeg.startTime;
 
     try {
-      if (validUuidsToDelete.length > 0) {
-        const { error } = await supabase.from("quiz_questions").delete().in("id", validUuidsToDelete);
-        if (error) console.error("Lỗi xóa câu hỏi trong mốc từ Supabase:", error);
+      // 1. Reset timestamp_seconds của câu hỏi thuộc mốc này về null trong Supabase
+      const questionsInSeg = quizQuestions.filter((q) => q.timestamp_seconds === targetTime);
+      const questionIdsToReset = questionsInSeg.map((q) => q.id).filter(isValidUUID);
+
+      if (questionIdsToReset.length > 0) {
+        const { error } = await supabase
+          .from("quiz_questions")
+          .update({ timestamp_seconds: null })
+          .in("id", questionIdsToReset);
+        if (error) console.warn("Lỗi cập nhật mốc câu hỏi trong Supabase:", error);
       }
 
-      setQuizQuestions((prev) => prev.filter((q) => !questionIdsToDelete.includes(q.id)));
+      // 2. Cập nhật local state quizQuestions
+      setQuizQuestions((prev) =>
+        prev.map((q) => (q.timestamp_seconds === targetTime ? { ...q, timestamp_seconds: undefined } : q))
+      );
 
+      // 3. Xóa mốc khỏi state segments và localStorage lập tức!
       setSegments((prev) => {
-        const updated = prev.filter((s) => s.id !== segId);
+        const updated = prev.filter((s) => s.id !== segId && s.startTime !== targetTime);
         try {
           localStorage.setItem(`als_segments_${lessonId}`, JSON.stringify(updated));
         } catch (e) { }
@@ -595,10 +665,10 @@ export default function InteractiveLearningSuite({
 
       showToast(
         "success",
-        `🗑️ Đã xóa mốc (${formatSec(targetSeg.startTime)} - ${formatSec(targetSeg.endTime)}) cùng ${questionIdsToDelete.length} câu hỏi!`
+        `🗑️ Đã xóa mốc (${formatSec(targetTime)}). Các câu hỏi đã chuyển về danh sách Chưa gán mốc!`
       );
     } catch (err: any) {
-      showToast("error", "Lỗi khi xóa phân đoạn: " + (err.message || ""));
+      showToast("error", "Lỗi khi xóa mốc thời gian: " + (err.message || ""));
     }
   };
 
@@ -1523,8 +1593,8 @@ export default function InteractiveLearningSuite({
             {/* THANH GẠT CHO PHÉP BỎ QUA CÂU HỎI & TỰ ĐỘNG BỎ QUA SAU 3S DÀNH CHO NGƯỜI KHIẾM THỊ */}
             <div className="flex items-center justify-between p-3.5 bg-white/10 rounded-2xl border border-white/10">
               <div>
-                <p className="text-xs font-extrabold text-white">Nút "Bỏ qua câu hỏi" & Tự động bỏ qua sau 3s</p>
-                <p className="text-[11px] text-amber-200">Tối ưu đặc biệt cho độc giả Khiếm thị (Tự động ngắt & phát tiếp sau 3s nếu không bấm)</p>
+                <p className="text-xs font-extrabold text-white">Nút "Bỏ qua câu hỏi" & Tự động bỏ qua sau 30s</p>
+                <p className="text-[11px] text-amber-200">Tối ưu đặc biệt cho độc giả Khiếm thị (Tự động ngắt & phát tiếp sau 30s nếu không bấm)</p>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-amber-300">
@@ -1533,17 +1603,15 @@ export default function InteractiveLearningSuite({
                 <button
                   type="button"
                   onClick={() => handleToggleAllowSkipQuiz(!allowSkipQuiz)}
-                  className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                    allowSkipQuiz ? "bg-emerald-500" : "bg-gray-400"
-                  }`}
+                  className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${allowSkipQuiz ? "bg-emerald-500" : "bg-gray-400"
+                    }`}
                   role="switch"
                   aria-checked={allowSkipQuiz}
                 >
                   <span
                     aria-hidden="true"
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                      allowSkipQuiz ? "translate-x-5" : "translate-x-0"
-                    }`}
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${allowSkipQuiz ? "translate-x-5" : "translate-x-0"
+                      }`}
                   />
                 </button>
               </div>
@@ -1556,10 +1624,65 @@ export default function InteractiveLearningSuite({
                 onClick={handleAddSegmentSlot}
                 className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold rounded-2xl text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer"
               >
-                <FolderPlus className="w-4 h-4" /> 📌 Lưu Mốc Thời Gian {formatSec(singleCheckpointSec)} Vào CSDL
+                <FolderPlus className="w-4 h-4" />Lưu Mốc Thời Gian {formatSec(singleCheckpointSec)}
               </button>
             </div>
           </div>
+
+          {/* HỘP CÂU HỎI CHƯA GẮN MỐC THỜI GIAN & NÚT PHÂN BỔ TỰ ĐỘNG */}
+          {(() => {
+            const unassigned = quizQuestions.filter(
+              (q) => typeof q.timestamp_seconds !== "number" || q.timestamp_seconds <= 0
+            );
+
+            if (unassigned.length === 0) return null;
+
+            return (
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <HelpCircle className="w-5 h-5 text-amber-500 flex-shrink-0" />
+                    <div>
+                      <h4 className="text-xs font-extrabold text-amber-900 uppercase tracking-wider">
+                        Có {unassigned.length} câu hỏi chưa gán mốc thời gian
+                      </h4>
+                      <p className="text-[11px] text-amber-800/80">
+                        Các câu hỏi này chưa hiển thị trên thanh audio. Hãy gán mốc thời gian để học viên làm trắc nghiệm khi nghe.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAutoDistributeQuestions}
+                    className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold rounded-xl transition-all shadow-md flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" /> 🪄 AI Auto Phân Bổ Mốc Tự Động
+                  </button>
+                </div>
+
+                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                  {unassigned.map((q, idx) => (
+                    <div
+                      key={q.id}
+                      className="p-2.5 rounded-xl bg-white border border-amber-200/60 shadow-xs flex items-center justify-between text-xs gap-2"
+                    >
+                      <span className="truncate font-semibold text-gray-800 flex-1">
+                        {idx + 1}. {q.question_text}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleAssignQuestionTimestamp(q.id, Math.floor(currentTime))}
+                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold rounded-lg transition-all flex items-center gap-1 whitespace-nowrap"
+                      >
+                        📍 Gán mốc {formatSec(currentTime)}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* BƯỚC 3 & 3B: GIAO DIỆN CHỨA CÁC ĐIỂM MỐC ĐÃ CẮT (DANH SÁCH CÁC PHÂN ĐOẠN) */}
           <div className="space-y-4">
@@ -1588,7 +1711,7 @@ export default function InteractiveLearningSuite({
                   const questionsInSeg = quizQuestions.filter(
                     (q) =>
                       typeof q.timestamp_seconds === "number" &&
-                      Math.abs(q.timestamp_seconds - seg.startTime) <= 10
+                      q.timestamp_seconds === seg.startTime
                   );
 
                   const isTargeting = activeTargetSegment?.id === seg.id;
@@ -1603,11 +1726,28 @@ export default function InteractiveLearningSuite({
                     >
                       <div className="flex items-start justify-between gap-2 border-b border-gray-100 pb-2.5">
                         <div>
-                          <span className="text-[10px] font-bold px-2 py-0.5 bg-indigo-600 text-white rounded-md">
-                            Mốc #{idx + 1}
-                          </span>
-                          <h5 className="text-xs font-extrabold text-gray-900 mt-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-bold px-2 py-0.5 bg-indigo-600 text-white rounded-md">
+                              Mốc #{idx + 1}
+                            </span>
+                            {totalAudioSec > 0 && seg.startTime > totalAudioSec && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 bg-red-100 text-red-700 rounded-md border border-red-200">
+                                ⚠️ Vượt quá thời lượng bài audio ({formatSec(seg.startTime)} &gt; {formatSec(totalAudioSec)})
+                              </span>
+                            )}
+                          </div>
+                          <h5 className="text-xs font-extrabold text-gray-900 mt-1 flex items-center gap-2">
                             ⏱️ Hiển thị tại mốc: {formatSec(seg.startTime)}
+                            {totalAudioSec > 0 && seg.startTime > totalAudioSec && (
+                              <button
+                                type="button"
+                                onClick={() => handleAssignQuestionTimestamp(questionsInSeg[0]?.id || "", totalAudioSec)}
+                                className="text-[10px] bg-red-600 hover:bg-red-700 text-white font-bold px-2 py-0.5 rounded-lg transition-all"
+                                title="Bấm để điều chỉnh mốc thời gian bằng đúng thời lượng bài audio"
+                              >
+                                📍 Chỉnh về {formatSec(totalAudioSec)}
+                              </button>
+                            )}
                           </h5>
                           <p className="text-[11px] text-gray-500 mt-0.5">
                             Đã lưu CSDL: <strong className="text-indigo-600 font-bold">{questionsInSeg.length} câu hỏi</strong>
@@ -1810,7 +1950,7 @@ export default function InteractiveLearningSuite({
             <div className="flex items-center justify-between border-b pb-3 border-gray-100">
               <div>
                 <span className="text-[10px] font-bold bg-indigo-600 text-white px-2.5 py-0.5 rounded-md">
-                  Luyện tập nối tiếp Phân đoạn ({formatSec(activeSegPractice.segment.startTime)} - {formatSec(activeSegPractice.segment.endTime)})
+                  Luyện tập trắc nghiệm Mốc thời gian ({formatSec(activeSegPractice.segment.startTime)})
                 </span>
                 <h3 className="text-base font-extrabold text-gray-900 mt-1">
                   Câu hỏi {activeSegPractice.currentIndex + 1} / {activeSegPractice.questions.length}

@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hướng Dẫn Thuật Toán Random Forest & Hệ Thống Gợi Ý Audio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.min.js"></script>
+    <script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+    <style>
+        @page {
+            size: A4;
+            margin: 20mm 15mm 20mm 15mm;
+        }
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            line-height: 1.6;
+            color: #1e293b;
+            background-color: #ffffff;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 40px 20px;
+        }
+        h1 {
+            font-size: 26px;
+            font-weight: 700;
+            color: #0f172a;
+            border-bottom: 3px solid #3b82f6;
+            padding-bottom: 10px;
+            margin-top: 0;
+        }
+        h2 {
+            font-size: 20px;
+            font-weight: 600;
+            color: #1e3a8a;
+            margin-top: 30px;
+            border-bottom: 1px solid #e2e8f0;
+            padding-bottom: 6px;
+        }
+        h3 {
+            font-size: 16px;
+            font-weight: 600;
+            color: #2563eb;
+            margin-top: 20px;
+        }
+        p, li {
+            font-size: 14px;
+            color: #334155;
+        }
+        code {
+            font-family: 'Fira Code', monospace;
+            background-color: #f1f5f9;
+            color: #0f172a;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 13px;
+        }
+        pre {
+            background-color: #0f172a;
+            color: #f8fafc;
+            padding: 16px;
+            border-radius: 8px;
+            overflow-x: auto;
+            font-family: 'Fira Code', monospace;
+            font-size: 12.5px;
+            line-height: 1.5;
+        }
+        pre code {
+            background-color: transparent;
+            color: inherit;
+            padding: 0;
+        }
+        blockquote {
+            border-left: 4px solid #3b82f6;
+            background-color: #eff6ff;
+            margin: 16px 0;
+            padding: 12px 18px;
+            border-radius: 0 8px 8px 0;
+        }
+        blockquote p {
+            margin: 0;
+            color: #1e40af;
+            font-weight: 500;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+            font-size: 13.5px;
+        }
+        th, td {
+            border: 1px solid #cbd5e1;
+            padding: 10px 12px;
+            text-align: left;
+        }
+        th {
+            background-color: #f1f5f9;
+            color: #0f172a;
+            font-weight: 600;
+        }
+        tr:nth-child(even) {
+            background-color: #f8fafc;
+        }
+        img {
+            max-width: 100%;
+            height: auto;
+            border-radius: 6px;
+            margin: 15px 0;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        .mermaid {
+            background-color: #f8fafc;
+            padding: 16px;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+            text-align: center;
+            margin: 20px 0;
+        }
+        @media print {
+            body {
+                padding: 0;
+                max-width: 100%;
+            }
+            pre, blockquote, table, img {
+                page-break-inside: avoid;
+            }
+            h1, h2, h3 {
+                page-break-after: avoid;
+            }
+        }
+    </style>
+</head>
+<body>
+    <h1 id="huong-dan-chi-tiet-thuat-toan-random-forest-he-thong-goi-y-audio">HƯỚNG DẪN CHI TIẾT THUẬT TOÁN RANDOM FOREST &amp; HỆ THỐNG GỢI Ý AUDIO</h1>
+<p><strong>Dành cho:</strong> Chuyên viên / Sinh viên ngành <strong>Hệ thống thông tin (Information Systems)</strong><br />
+<strong>Tác giả:</strong> Giảng viên Hướng dẫn AI &amp; Hệ thống Đề xuất (Recommendation Systems)</p>
+<hr />
+<h2 id="loi-mo-au-tu-giang-vien">👨‍🏫 LỜI MỞ ĐẦU TỪ GIẢNG VIÊN</h2>
+<p>Chào bạn! Bài giảng này bổ sung chi tiết về <strong>Bản chất phép hồi quy trong hệ thống ALS: Mô hình Hồi quy dự đoán con số gì, con số đó dùng để làm gì, và quy trình 4 tầng Ranking từ con số đó để đưa ra danh sách gợi ý cuối cùng cho ứng dụng Mobile</strong>.</p>
+<hr />
+<h2 id="1-ban-chat-mo-hinh-hoi-quy-random-forest-regressor-trong-he-thong-als">🎯 1. BẢN CHẤT MÔ HÌNH HỒI QUY (RANDOM FOREST REGRESSOR) TRONG HỆ THỐNG ALS</h2>
+<p>Trong file <code>trainning_model.py</code>, chúng ta sử dụng <code>RandomForestRegressor</code>. Khác với bài toán phân loại nhị phân (0 hoặc 1), mô hình Hồi quy thực hiện dự đoán một <strong>con số thực liên tục</strong>.</p>
+<h3 id="1-mo-hinh-hoi-quy-du-oan-ra-con-so-gi">❓ 1. Mô Hình Hồi Quy Dự Đoán Ra Con Số Gì?</h3>
+<p>Mô hình dự đoán giá trị <strong><code>rec_rate</code> (Recommendation Rate / Tỷ lệ chuyển tiếp liên quan)</strong> có giá trị nằm trong khoảng $[0.0, 1.0]$:</p>
+<p>$$\text{rec_rate}(Topic_{nguồn}, Topic_{ứng_viên}) = \frac{\text{Số lần người dùng chọn nghe } Topic_{ứng_viên} \text{ ngay sau } Topic_{nguồn}}{\text{Tổng số lần nghe } Topic_{nguồn}}$$</p>
+<ul>
+<li><strong>Ví dụ thực tế</strong>:</li>
+<li>Người khiếm thị vừa nghe xong <em>Topic 12: Giặt và phân loại quần áo</em>.</li>
+<li>Mô hình Hồi quy sẽ dự đoán <code>rec_rate</code> cho các chủ đề ứng viên:<ul>
+<li><em>Topic 10 (Giặt quần áo bằng máy)</em>: $\hat{y} = \mathbf{0.935}$ (Rất cao)</li>
+<li><em>Topic 9 (Nấu ăn an toàn)</em>: $\hat{y} = \mathbf{0.812}$ (Khá cao)</li>
+<li><em>Topic 28 (Sách nói &amp; Podcast)</em>: $\hat{y} = \mathbf{0.450}$ (Trung bình)</li>
+<li><em>Topic 31 (Kỹ năng phỏng vấn)</em>: $\hat{y} = \mathbf{0.120}$ (Rất thấp)</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h3 id="2-con-so-iem-so-o-dung-e-lam-gi">❓ 2. Con Số Điểm Số Đó Dùng Để Làm Gì?</h3>
+<p>Con số <code>rec_rate</code> ($\hat{y}$) đóng vai trò là <strong>Thước đo định lượng Mức độ tương quan (Relevance Score)</strong>:
+1. <strong>Định lượng sức hút</strong>: Đo lường xác suất một người khiếm thị sẽ muốn nghe tiếp chủ đề ứng viên dựa trên hành vi lịch sử của cộng đồng.
+2. <strong>Cơ sở để So sánh &amp; Xếp hạng</strong>: Làm dữ liệu đầu vào cho Thuật toán Xếp hạng (Ranking Algorithm) để so sánh xem giữa 50 chủ đề khác nhau trong hệ thống, chủ đề nào đáng được giới thiệu hơn.</p>
+<hr />
+<h2 id="3-quy-trinh-4-tang-ranking-tao-ket-qua-goi-y-ranking-pipeline">🏆 3. QUY TRÌNH 4 TẦNG RANKING &amp; TẠO KẾT QUẢ GỢI Ý (RANKING PIPELINE)</h2>
+<p>Từ con số dự đoán <code>rec_rate</code> của Random Forest, hệ thống thực hiện qua <strong>4 tầng xử lý nối tiếp</strong> để đưa ra danh sách gợi ý cuối cùng cho ứng dụng Mobile:</p>
+<pre><code>                  [ BÀI AUDIO ĐANG NGHE: Topic ID = 12 ]
+                                    │
+                                    ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│ TẦNG 1: PHÂN TẦNG ỨNG VIÊN (CANDIDATE TIERING)                         │
+│  - Tier 1: Các chủ đề cùng nhóm cha (Same Parent Group)                │
+│  - Tier 2: Các nhóm chủ đề chuyển tiếp ưu tiên (Transition Parents)     │
+│  - Tier 3: Các chủ đề khác còn lại trong hệ thống                      │
+└──────────────────────────────────┬─────────────────────────────────────┘
+                                   │
+                                   ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│ TẦNG 2: CHẤM ĐIỂM HỒI QUY BẰNG RANDOM FOREST (RELEVANCE SCORING)       │
+│  - Dự đoán điểm Score (y) liên tục cho từng ứng viên                  │
+│  - Tạo bảng xếp hạng điểm gốc (Base Score Matrix)                      │
+└──────────────────────────────────┬─────────────────────────────────────┘
+                                   │
+                                   ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│ TẦNG 3: ĐA DẠNG HÓA &amp; LẤY MẪU (GUMBEL-TOP-K &amp; MMR DIVERSITY LAYER)    │
+│  - Cộng nhiễu Gumbel: S_perturbed = Score + Temp * Gumbel_Noise        │
+│  - Xếp hạng theo S_perturbed giảm dần -&gt; Chọn Top K (K = 8)            │
+│  - Bỏ sort_index() để giữ thứ tự linh hoạt                            │
+└──────────────────────────────────┬─────────────────────────────────────┘
+                                   │
+                                   ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│ TẦNG 4: PHẢN HỒI MOBILE &amp; TRUY VẤN SUPABASE DATABASE                   │
+│  - FastAPI phản hồi JSON: {&quot;recommendations&quot;: [{&quot;topic_id&quot;: 10}, ...]} │
+│  - Mobile Flutter App dùng topic_id lọc trong Supabase bảng 'lessons'  │
+│  - Hiển thị bài nghe audio thực tế (Link MP3, Tiêu đề, Hình ảnh)       │
+└────────────────────────────────────────────────────────────────────────┘
+</code></pre>
+<hr />
+<h2 id="4-tu-ien-thuat-ngu-khoa-hoc-may-tinh-cot-loi-cs-ml-dictionary">📚 4. TỪ ĐIỂN THUẬT NGỮ KHOA HỌC MÁY TÍNH CỐT LÕI (CS / ML DICTIONARY)</h2>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Thuật Ngữ CS/ML</th>
+<th style="text-align: left;">Khái Niệm Khoa Học</th>
+<th style="text-align: left;">Giải Thích Trực Quan Cho Dân HTTT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><strong>RandomForestRegressor</strong></td>
+<td style="text-align: left;">Mô hình hồi quy rừng cây quyết định dự đoán số thực liên tục.</td>
+<td style="text-align: left;"><strong>"Bộ tính điểm tương quan"</strong>: Tính điểm số từ 0.0 đến 1.0 thể hiện mức độ muốn nghe tiếp.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Relevance Score ($\hat{y}$)</strong></td>
+<td style="text-align: left;">Giá trị điểm số hồi quy dự báo cho từng cặp chủ đề.</td>
+<td style="text-align: left;"><strong>"Điểm phù hợp"</strong>: Bài điểm 0.935 ưu tiên hơn bài 0.120.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Overfitting</strong></td>
+<td style="text-align: left;">Hiện tượng mô hình quá khớp dữ liệu huấn luyện (Training data), mất khả năng tổng quát hóa (Generalization).</td>
+<td style="text-align: left;"><strong>"Học vẹt"</strong>: Sinh viên học thuộc lòng từng câu chữ đề thi cũ, khi gặp đề thi thật với số liệu mới thì làm sai hoàn toàn.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Overtraining</strong></td>
+<td style="text-align: left;">Quá trình ép mô hình học quá nhiều vòng lặp hoặc cây mọc quá sâu dẫn đến Overfitting.</td>
+<td style="text-align: left;"><strong>"Học quá đà / Ép học dồn"</strong>: Ép sinh viên giải đi giải lại 1,000 lần đúng 10 bài tập mẫu.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Underfitting</strong></td>
+<td style="text-align: left;">Mô hình quá đơn giản, chưa học đủ cấu trúc ẩn của dữ liệu.</td>
+<td style="text-align: left;"><strong>"Học sơ sài"</strong>: Sinh viên chỉ đọc lướt bìa sách, vào phòng thi không biết làm bài.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Ensemble Learning</strong></td>
+<td style="text-align: left;">Phương pháp kết hợp nhiều mô hình yếu (Weak Learners) thành mô hình mạnh (Strong Learner).</td>
+<td style="text-align: left;"><strong>"Trí tuệ tập thể"</strong>: Hỏi ý kiến của 150 chuyên gia rồi lấy số đông, tốt hơn nghe theo 1 người.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Bagging (Bootstrap Aggregating)</strong></td>
+<td style="text-align: left;">Kỹ thuật chia dữ liệu thành nhiều tập con ngẫu nhiên có hoàn lại để huấn luyện các mô hình song song.</td>
+<td style="text-align: left;"><strong>"Chia nhỏ tài liệu"</strong>: Giao cho 150 sinh viên, mỗi người đọc ngẫu nhiên một vài chương sách khác nhau rồi tổng hợp lại.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Gumbel-Softmax Perturbation</strong></td>
+<td style="text-align: left;">Kỹ thuật thêm nhiễu ngẫu nhiên phân bố Gumbel vào điểm số dự báo để tạo tính đa dạng.</td>
+<td style="text-align: left;"><strong>"Xoay xở linh hoạt"</strong>: Giúp danh sách hiển thị tự động biến đổi vị trí mà không làm mất đi các bài nghe tốt nhất.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>MMR (Maximal Marginal Relevance)</strong></td>
+<td style="text-align: left;">Thuật toán tối ưu đa mục tiêu: vừa tối đa hóa độ liên quan vừa tối đa hóa độ đa dạng cận biên.</td>
+<td style="text-align: left;"><strong>"Tránh trùng lặp chủ đề"</strong>: Không giới thiệu 5 bài liên tiếp cùng 1 chủ đề hẹp.</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="5-toan-hoc-co-che-chi-tiet-cua-random-forest-regressor">📐 5. TOÁN HỌC &amp; CƠ CHẾ CHI TIẾT CỦA RANDOM FOREST REGRESSOR</h2>
+<h3 id="a-cong-thuc-anh-gia-o-re-nhanh-variance-reduction-mse-reduction">A. Công Thức Đánh Giá Độ Rẽ Nhánh (Variance Reduction / MSE Reduction)</h3>
+<p>Tại mỗi nút của cây quyết định, mô hình tính toán độ lệch bình phương trung bình (Mean Squared Error - MSE) để tìm điểm cắt tối ưu (Cut Point):</p>
+<p>$$\text{MSE}(N) = \frac{1}{|N|} \sum_{i \in N} (y_i - \bar{y}_N)^2$$</p>
+<p>$$\Delta \text{MSE} = \text{MSE}(N) - \left( \frac{|N_{\text{Trái}}|}{|N|} \text{MSE}(N_{\text{Trái}}) + \frac{|N_{\text{Phải}}|}{|N|} \text{MSE}(N_{\text{Phải}}) \right)$$</p>
+<hr />
+<h3 id="b-co-che-2-lop-ngau-nhien-double-randomization-in-random-forest">B. Cơ Chế 2 Lớp Ngẫu Nhiên (Double Randomization in Random Forest)</h3>
+<pre><code>                       ┌───────────────────────────────┐
+                       │ DỮ LIỆU GỐC CSV (28,981 rows) │
+                       └───────────────┬───────────────┘
+                                       │
+      ┌────────────────────────────────┼────────────────────────────────┐
+      │ LỚP 1: Bootstrap Sampling      │ LỚP 1: Bootstrap Sampling      │ LỚP 1: Bootstrap Sampling
+      │ (Lấy ngẫu nhiên ~63.2% hàng)   │ (Lấy ngẫu nhiên ~63.2% hàng)   │ (Lấy ngẫu nhiên ~63.2% hàng)
+      ▼                                ▼                                ▼
+┌───────────┐                    ┌───────────┐                    ┌───────────┐
+│ Mẫu Hàng 1│                    │ Mẫu Hàng 2│                    │Mẫu Hàng150│
+└─────┬─────┘                    └─────┬─────┘                    └─────┬─────┘
+      │                                │                                │
+      │ LỚP 2: Random Subspace         │ LỚP 2: Random Subspace         │ LỚP 2: Random Subspace
+      │ (Chỉ chọn m = P/3 = 5 cột)     │ (Chỉ chọn m = P/3 = 5 cột)     │ (Chỉ chọn m = P/3 = 5 cột)
+      ▼                                ▼                                ▼
+┌───────────┐                    ┌───────────┐                    ┌───────────┐
+│ Cây số 1  │                    │ Cây số 2  │                    │Cây số 150 │
+└─────┬─────┘                    └─────┬─────┘                    └─────┬─────┘
+      │                                │                                │
+      └────────────────────────────────┼────────────────────────────────┘
+                                       │ LỚP TỔNG HỢP: Average Voting
+                                       ▼
+                       $$\hat{y} = \frac{1}{150} \sum_{t=1}^{150} h_t(x)$$
+                                       │
+                                       ▼
+                       [ ĐIỂM TƯƠNG QUAN DỰ BÁO CUỐI CÙNG ]
+</code></pre>
+<hr />
+<h2 id="tom-tat-danh-cho-ban-he-thong-thong-tin">📌 TÓM TẮT DÀNH CHO BẠN (HỆ THỐNG THÔNG TIN)</h2>
+<ol>
+<li><strong>Số dự đoán Hồi quy</strong>: Là con số thực <code>rec_rate</code> $\in [0.0, 1.0]$ đại diện cho xác suất người khiếm thị nghe tiếp bài ứng viên dựa trên dữ liệu lịch sử.</li>
+<li><strong>Tác dụng của con số</strong>: Dùng để so sánh và chấm điểm mức độ phù hợp giữa các chủ đề audio.</li>
+<li><strong>Quy trình Ranking 4 tầng</strong>: Phân tầng ứng viên $\rightarrow$ Chấm điểm bằng RF Regressor $\rightarrow$ Đa dạng hóa bằng Gumbel Sampling $\rightarrow$ Trả về JSON cho Mobile query Supabase.</li>
+</ol>
+</body>
+</html>

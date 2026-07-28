@@ -7,76 +7,105 @@
 
 ## 👨‍🏫 LỜI MỞ ĐẦU TỪ GIẢNG VIÊN
 
-Chào bạn! Trong phiên bản cập nhật này, thầy đã bổ sung thêm **các thuật ngữ Khoa học máy tính chuyên sâu (Computer Science / Machine Learning)** kèm theo **sơ đồ & minh họa đường chạy thuật toán (Algorithmic Diagrams)**.
-
-Việc nắm bắt các thuật ngữ này sẽ giúp bạn dễ dàng làm việc với các Kỹ sư Khoa học dữ liệu (Data Scientist) và Kỹ sư AI khi thiết kế kiến trúc Hệ thống thông tin cho doanh nghiệp.
+Chào bạn! Bài giảng này bổ sung chi tiết về **Bản chất phép hồi quy trong hệ thống ALS: Mô hình Hồi quy dự đoán con số gì, con số đó dùng để làm gì, và quy trình 4 tầng Ranking từ con số đó để đưa ra danh sách gợi ý cuối cùng cho ứng dụng Mobile**.
 
 ---
 
-## 📚 1. TỪ ĐIỂN THUẬT NGỮ KHOA HỌC MÁY TÍNH CỐT LÕI (CS / ML DICTIONARY)
+## 🎯 1. BẢN CHẤT MÔ HÌNH HỒI QUY (RANDOM FOREST REGRESSOR) TRONG HỆ THỐNG ALS
+
+Trong file `trainning_model.py`, chúng ta sử dụng `RandomForestRegressor`. Khác với bài toán phân loại nhị phân (0 hoặc 1), mô hình Hồi quy thực hiện dự đoán một **con số thực liên tục**.
+
+### ❓ 1. Mô Hình Hồi Quy Dự Đoán Ra Con Số Gì?
+Mô hình dự đoán giá trị **`rec_rate` (Recommendation Rate / Tỷ lệ chuyển tiếp liên quan)** có giá trị nằm trong khoảng $[0.0, 1.0]$:
+
+$$\text{rec\_rate}(Topic_{nguồn}, Topic_{ứng\_viên}) = \frac{\text{Số lần người dùng chọn nghe } Topic_{ứng\_viên} \text{ ngay sau } Topic_{nguồn}}{\text{Tổng số lần nghe } Topic_{nguồn}}$$
+
+* **Ví dụ thực tế**:
+  * Người khiếm thị vừa nghe xong *Topic 12: Giặt và phân loại quần áo*.
+  * Mô hình Hồi quy sẽ dự đoán `rec_rate` cho các chủ đề ứng viên:
+    * *Topic 10 (Giặt quần áo bằng máy)*: $\hat{y} = \mathbf{0.935}$ (Rất cao)
+    * *Topic 9 (Nấu ăn an toàn)*: $\hat{y} = \mathbf{0.812}$ (Khá cao)
+    * *Topic 28 (Sách nói & Podcast)*: $\hat{y} = \mathbf{0.450}$ (Trung bình)
+    * *Topic 31 (Kỹ năng phỏng vấn)*: $\hat{y} = \mathbf{0.120}$ (Rất thấp)
+
+---
+
+### ❓ 2. Con Số Điểm Số Đó Dùng Để Làm Gì?
+Con số `rec_rate` ($\hat{y}$) đóng vai trò là **Thước đo định lượng Mức độ tương quan (Relevance Score)**:
+1. **Định lượng sức hút**: Đo lường xác suất một người khiếm thị sẽ muốn nghe tiếp chủ đề ứng viên dựa trên hành vi lịch sử của cộng đồng.
+2. **Cơ sở để So sánh & Xếp hạng**: Làm dữ liệu đầu vào cho Thuật toán Xếp hạng (Ranking Algorithm) để so sánh xem giữa 50 chủ đề khác nhau trong hệ thống, chủ đề nào đáng được giới thiệu hơn.
+
+---
+
+## 🏆 3. QUY TRÌNH 4 TẦNG RANKING & TẠO KẾT QUẢ GỢI Ý (RANKING PIPELINE)
+
+Từ con số dự đoán `rec_rate` của Random Forest, hệ thống thực hiện qua **4 tầng xử lý nối tiếp** để đưa ra danh sách gợi ý cuối cùng cho ứng dụng Mobile:
+
+```
+                  [ BÀI AUDIO ĐANG NGHE: Topic ID = 12 ]
+                                    │
+                                    ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│ TẦNG 1: PHÂN TẦNG ỨNG VIÊN (CANDIDATE TIERING)                         │
+│  - Tier 1: Các chủ đề cùng nhóm cha (Same Parent Group)                │
+│  - Tier 2: Các nhóm chủ đề chuyển tiếp ưu tiên (Transition Parents)     │
+│  - Tier 3: Các chủ đề khác còn lại trong hệ thống                      │
+└──────────────────────────────────┬─────────────────────────────────────┘
+                                   │
+                                   ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│ TẦNG 2: CHẤM ĐIỂM HỒI QUY BẰNG RANDOM FOREST (RELEVANCE SCORING)       │
+│  - Dự đoán điểm Score (y) liên tục cho từng ứng viên                  │
+│  - Tạo bảng xếp hạng điểm gốc (Base Score Matrix)                      │
+└──────────────────────────────────┬─────────────────────────────────────┘
+                                   │
+                                   ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│ TẦNG 3: ĐA DẠNG HÓA & LẤY MẪU (GUMBEL-TOP-K & MMR DIVERSITY LAYER)    │
+│  - Cộng nhiễu Gumbel: S_perturbed = Score + Temp * Gumbel_Noise        │
+│  - Xếp hạng theo S_perturbed giảm dần -> Chọn Top K (K = 8)            │
+│  - Bỏ sort_index() để giữ thứ tự linh hoạt                            │
+└──────────────────────────────────┬─────────────────────────────────────┘
+                                   │
+                                   ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│ TẦNG 4: PHẢN HỒI MOBILE & TRUY VẤN SUPABASE DATABASE                   │
+│  - FastAPI phản hồi JSON: {"recommendations": [{"topic_id": 10}, ...]} │
+│  - Mobile Flutter App dùng topic_id lọc trong Supabase bảng 'lessons'  │
+│  - Hiển thị bài nghe audio thực tế (Link MP3, Tiêu đề, Hình ảnh)       │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 📚 4. TỪ ĐIỂN THUẬT NGỮ KHOA HỌC MÁY TÍNH CỐT LÕI (CS / ML DICTIONARY)
 
 | Thuật Ngữ CS/ML | Khái Niệm Khoa Học | Giải Thích Trực Quan Cho Dân HTTT |
 | :--- | :--- | :--- |
-| **Overfitting** | Hiện tượng mô hình quá khớp dữ liệu huấn luyện (Training data), mất khả năng tổng quát hóa (Generalization). | **"Học vẹt"**: Giống như sinh viên học thuộc lòng từng câu từng chữ đề thi cũ, nhưng khi gặp đề thi thật với số liệu mới thì làm sai hoàn toàn. |
+| **RandomForestRegressor** | Mô hình hồi quy rừng cây quyết định dự đoán số thực liên tục. | **"Bộ tính điểm tương quan"**: Tính điểm số từ 0.0 đến 1.0 thể hiện mức độ muốn nghe tiếp. |
+| **Relevance Score ($\hat{y}$)** | Giá trị điểm số hồi quy dự báo cho từng cặp chủ đề. | **"Điểm phù hợp"**: Bài điểm 0.935 ưu tiên hơn bài 0.120. |
+| **Overfitting** | Hiện tượng mô hình quá khớp dữ liệu huấn luyện (Training data), mất khả năng tổng quát hóa (Generalization). | **"Học vẹt"**: Sinh viên học thuộc lòng từng câu chữ đề thi cũ, khi gặp đề thi thật với số liệu mới thì làm sai hoàn toàn. |
+| **Overtraining** | Quá trình ép mô hình học quá nhiều vòng lặp hoặc cây mọc quá sâu dẫn đến Overfitting. | **"Học quá đà / Ép học dồn"**: Ép sinh viên giải đi giải lại 1,000 lần đúng 10 bài tập mẫu. |
 | **Underfitting** | Mô hình quá đơn giản, chưa học đủ cấu trúc ẩn của dữ liệu. | **"Học sơ sài"**: Sinh viên chỉ đọc lướt bìa sách, vào phòng thi không biết làm bài. |
-| **Ensemble Learning** | Phương pháp kết hợp nhiều mô hình yếu (Weak Learners) thành mô hình mạnh (Strong Learner). | **"Trí tuệ tập thể"**: Hỏi ý kiến của 100 chuyên gia rồi lấy số đông, tốt hơn nghe theo 1 người. |
-| **Bagging (Bootstrap Aggregating)** | Kỹ thuật chia dữ liệu thành nhiều tập con ngẫu nhiên có hoàn lại để huấn luyện các mô hình song song. | **"Chia nhỏ tài liệu"**: Giao cho 100 sinh viên, mỗi người đọc ngẫu nhiên một vài chương sách khác nhau rồi tổng hợp lại. |
-| **Feature Importance** | Chỉ số đo lường mức độ đóng góp của từng biến đầu vào đối với quyết định của mô hình. | **"Trọng số ảnh hưởng"**: Xác định xem yếu tố nào quyết định việc nghe tiếp (ví dụ: Tần suất tạm dừng quan trọng hơn Thời lượng bài). |
-| **Hyperparameters** | Các thông số cấu hình do người lập trình ấn định trước khi huấn luyện mô hình. | **"Nút vặn cấu hình hệ thống"**: Số lượng cây (`n_estimators`), độ sâu tối đa của cây (`max_depth`). |
+| **Ensemble Learning** | Phương pháp kết hợp nhiều mô hình yếu (Weak Learners) thành mô hình mạnh (Strong Learner). | **"Trí tuệ tập thể"**: Hỏi ý kiến của 150 chuyên gia rồi lấy số đông, tốt hơn nghe theo 1 người. |
+| **Bagging (Bootstrap Aggregating)** | Kỹ thuật chia dữ liệu thành nhiều tập con ngẫu nhiên có hoàn lại để huấn luyện các mô hình song song. | **"Chia nhỏ tài liệu"**: Giao cho 150 sinh viên, mỗi người đọc ngẫu nhiên một vài chương sách khác nhau rồi tổng hợp lại. |
 | **Gumbel-Softmax Perturbation** | Kỹ thuật thêm nhiễu ngẫu nhiên phân bố Gumbel vào điểm số dự báo để tạo tính đa dạng. | **"Xoay xở linh hoạt"**: Giúp danh sách hiển thị tự động biến đổi vị trí mà không làm mất đi các bài nghe tốt nhất. |
 | **MMR (Maximal Marginal Relevance)** | Thuật toán tối ưu đa mục tiêu: vừa tối đa hóa độ liên quan vừa tối đa hóa độ đa dạng cận biên. | **"Tránh trùng lặp chủ đề"**: Không giới thiệu 5 bài liên tiếp cùng 1 chủ đề hẹp. |
-| **NDCG@K (Normalized Discounted Cumulative Gain)** | Độ đo đánh giá chất lượng xếp hạng có tính đến vị trí của bài nghe trong Top K. | **"Chỉ số hài lòng xếp hạng"**: Bài hay nằm ở vị trí #1 được điểm cao hơn bài hay nằm ở vị trí #5. |
 
 ---
 
-## 📉 MINH HỌA 1: BẢN CHẤT CỦA OVERFITTING VS UNDERFITTING
+## 📐 5. TOÁN HỌC & CƠ CHẾ CHI TIẾT CỦA RANDOM FOREST REGRESSOR
 
-Hãy nhìn vào đường ranh giới quyết định (Decision Boundary) dưới đây:
+### A. Công Thức Đánh Giá Độ Rẽ Nhánh (Variance Reduction / MSE Reduction)
+Tại mỗi nút của cây quyết định, mô hình tính toán độ lệch bình phương trung bình (Mean Squared Error - MSE) để tìm điểm cắt tối ưu (Cut Point):
 
-```
-    [UNDERFITTING]                   [OPTIMAL (RANDOM FOREST)]                [OVERFITTING]
- (Đường thẳng quá đơn giản)         (Đường cong mềm mại, chuẩn xác)        (Đường ngoằn ngoèo học vẹt)
+$$\text{MSE}(N) = \frac{1}{|N|} \sum_{i \in N} (y_i - \bar{y}_N)^2$$
 
-      O   O   │  X                   O   O  ╭───╮  X                     O   O ┌───┐ X   
-    O   O     │    X               O   O    │   │    X                 O   O   │ O │   X 
-   ───────────┼───────            ──────────┼───┴───────              ─────┐ │ └─┼─────
-      O   O   │  X   X               O   O  │   X   X                  O   │ O │ X   X 
-        O     │    X                   O    ╰─────── X                   O └───┘   X   
- (Sai số cao cả Train & Test)        (Học chuẩn, Test chính xác)       (Train 100% đúng, Test sai bét)
-```
+$$\Delta \text{MSE} = \text{MSE}(N) - \left( \frac{|N_{\text{Trái}}|}{|N|} \text{MSE}(N_{\text{Trái}}) + \frac{|N_{\text{Phải}}|}{|N|} \text{MSE}(N_{\text{Phải}}) \right)$$
 
 ---
 
-## 🌳 2. CÂY QUYẾT ĐỊNH (DECISION TREE) CHẠY NHƯ THẾ NÀO?
-
-### 🛣️ Đường Minh Họa Cách 1 Cây Quyết Định Rẽ Nhánh (Decision Flow):
-
-Giả sử hệ thống đang xét bài học: *"Bài 15: Sử dụng điện thoại thông minh"*. Cây quyết định sẽ đi qua các nút kiểm tra (Split Nodes):
-
-```
-                       [ BẮT ĐẦU: XÉT BÀI 15 ]
-                                  │
-                 Is Same Parent Group? (Cùng nhóm cha?)
-                                 / \
-                         Có /       \ Không
-                           /         \
-   [ source_avg_pause_count > 2.5? ]   [ parent_distance <= 2? ]
-            /           \                      /          \
-    Có /                 \ Không       Có /                \ Không
-      /                   \              /                  \
-(Score = 0.92)      (Score = 0.75)   (Score = 0.60)     (Score = 0.25)
- [Gợi ý rất cao]     [Gợi ý khá]      [Gợi ý vừa]        [Không gợi ý]
-```
-
-> **Tại sao Random Forest lại giải quyết được Overfitting?**  
-> Nếu 1 cây tự đưa ra quy trình trên, nó có thể bị sai. Nhưng Random Forest xây dựng **150 cây khác nhau**, mỗi cây nhìn một nhóm nút rẽ nhánh ngẫu nhiên, sau đó lấy **trung bình cộng điểm của 150 cây**:
-> $$\text{Score}_{Final} = \frac{\text{Score}_{\text{Cây 1}} + \text{Score}_{\text{Cây 2}} + ... + \text{Score}_{\text{Cây 150}}}{150}$$
-
----
-
-## 🔄 3. BAGGING & BOOTSTRAP AGGREGATING TRONG RANDOM FOREST
-
-Dưới đây là minh họa đường chạy của quy trình **Bagging** tạo ra 150 cây từ dữ liệu CSV ban đầu:
+### B. Cơ Chế 2 Lớp Ngẫu Nhiên (Double Randomization in Random Forest)
 
 ```
                        ┌───────────────────────────────┐
@@ -84,91 +113,33 @@ Dưới đây là minh họa đường chạy của quy trình **Bagging** tạo
                        └───────────────┬───────────────┘
                                        │
       ┌────────────────────────────────┼────────────────────────────────┐
-      │ (Bootstrap Sample 1)           │ (Bootstrap Sample 2)           │ (Bootstrap Sample 150)
+      │ LỚP 1: Bootstrap Sampling      │ LỚP 1: Bootstrap Sampling      │ LỚP 1: Bootstrap Sampling
+      │ (Lấy ngẫu nhiên ~63.2% hàng)   │ (Lấy ngẫu nhiên ~63.2% hàng)   │ (Lấy ngẫu nhiên ~63.2% hàng)
       ▼                                ▼                                ▼
 ┌───────────┐                    ┌───────────┐                    ┌───────────┐
-│ Sample #1 │                    │ Sample #2 │                    │Sample #150│
+│ Mẫu Hàng 1│                    │ Mẫu Hàng 2│                    │Mẫu Hàng150│
 └─────┬─────┘                    └─────┬─────┘                    └─────┬─────┘
       │                                │                                │
+      │ LỚP 2: Random Subspace         │ LỚP 2: Random Subspace         │ LỚP 2: Random Subspace
+      │ (Chỉ chọn m = P/3 = 5 cột)     │ (Chỉ chọn m = P/3 = 5 cột)     │ (Chỉ chọn m = P/3 = 5 cột)
       ▼                                ▼                                ▼
 ┌───────────┐                    ┌───────────┐                    ┌───────────┐
-│  Cây #1   │                    │  Cây #2   │                    │ Cây #150  │
+│ Cây số 1  │                    │ Cây số 2  │                    │Cây số 150 │
 └─────┬─────┘                    └─────┬─────┘                    └─────┬─────┘
       │                                │                                │
       └────────────────────────────────┼────────────────────────────────┘
-                                       │ (Dự đoán song song / Parallel)
+                                       │ LỚP TỔNG HỢP: Average Voting
                                        ▼
-                     ┌──────────────────────────────────┐
-                     │ LẤY TRUNG BÌNH CỘNG (AGGREGATING) │
-                     └─────────────────┬────────────────┘
+                       $$\hat{y} = \frac{1}{150} \sum_{t=1}^{150} h_t(x)$$
                                        │
                                        ▼
-                        [ ĐIỂM SỐ DỰ BÁO CUỐI CÙNG ]
-```
-
----
-
-## 🎲 4. ĐƯỜNG MINH HỌA THUẬT TOÁN GUMBEL-TOP-K SAMPLING (XÓA TRÙNG LẶP)
-
-Để giải quyết vấn đề **"Cùng 1 đầu vào trả về kết quả y chang nhau"**, chúng ta đã can thiệp vào tầng suy luận sau mô hình ML:
-
-```
-[ ĐIỂM CỐ ĐỊNH TỪ RANDOM FOREST ]
-Bài A: 0.95
-Bài B: 0.90
-Bài C: 0.88
-Bài D: 0.85
-Bài E: 0.80
-      │
-      ▼
-[ CỘNG NHIỄU GUMBEL STOCHASTIC JITTER ] 
-S_perturbed = Score + Temp * (-log(-log(Uniform(0,1))))
-      │
-      ├───────────────────────────────┬───────────────────────────────┐
-      ▼                               ▼                               ▼
- [ LẦN GỌI 1 ]                   [ LẦN GỌI 2 ]                   [ LẦN GỌI 3 ]
- Bài A: 0.95 + 0.02 = 0.97 (1)   Bài A: 0.95 - 0.08 = 0.87 (3)   Bài C: 0.88 + 0.11 = 0.99 (1)
- Bài B: 0.90 + 0.05 = 0.95 (2)   Bài B: 0.90 + 0.06 = 0.96 (1)   Bài A: 0.95 + 0.01 = 0.96 (2)
- Bài C: 0.88 + 0.01 = 0.89 (3)   Bài C: 0.88 + 0.03 = 0.91 (2)   Bài B: 0.90 + 0.02 = 0.92 (3)
- Bài D: 0.85 + 0.03 = 0.88 (4)   Bài E: 0.80 + 0.09 = 0.89 (4)   Bài D: 0.85 + 0.05 = 0.90 (4)
-      │                               │                               │
-      ▼                               ▼                               ▼
-Danh sách: [A, B, C, D]         Danh sách: [B, C, A, E]         Danh sách: [C, A, B, D]
- (MỚI MẼ, ĐA DẠNG)                (KHÔNG TRÙNG LẶP)                (VẪN ĐÚNG CHỦ ĐỀ)
-```
-
----
-
-## ⚖️ 5. THUẬT TOÁN MMR (MAXIMAL MARGINAL RELEVANCE) CHẠY NHƯ THẾ NÀO?
-
-Hàm mục tiêu của thuật toán MMR giúp cân bằng véc-tơ Độ liên quan và Véc-tơ Phạt trùng lặp chủ đề:
-
-$$\text{MMR} = \arg\max_{D_i \in R \setminus S} \left[ \lambda \cdot \text{Sim}_1(D_i, Q) - (1 - \lambda) \max_{D_j \in S} \text{Sim}_2(D_i, D_j) \right]$$
-
-### 📉 Sơ Đồ Không Gian Véc-Tơ MMR:
-
-```
-                            [ Chủ Đề Bài Đang Nghe (Q) ]
-                                         │
-                    ┌────────────────────┴────────────────────┐
-                    │ Độ liên quan cao (Sim 1)                │
-                    ▼                                         ▼
-         [ Bài A: Giặt áo ]                       [ Bài B: Phơi quần ]
-         (Parent Topic: 1)                        (Parent Topic: 1)
-                    │                                         │
-                    └────────────────────┬────────────────────┘
-                                         │  ⚠️ Xung đột trùng nhóm! (Sim 2 cao)
-                                         ▼
-                        [ THUẬT TOÁN MMR PHẠT ĐỂM BÀI B ]
-                                         │
-                                         ▼
-                      [ ĐƯA BÀI C: Nấu ăn (Parent Topic: 4) LÊN TOP 2 ]
+                       [ ĐIỂM TƯƠNG QUAN DỰ BÁO CUỐI CÙNG ]
 ```
 
 ---
 
 ## 📌 TÓM TẮT DÀNH CHO BẠN (HỆ THỐNG THÔNG TIN)
 
-1. **Overfitting**: Là hiện tượng mô hình "học vẹt". Random Forest dùng kỹ thuật **Bagging (150 cây)** để triệt tiêu hoàn toàn Overfitting.
-2. **Feature Importance**: Giúp kiến trúc sư Hệ thống thông tin biết biến nào có giá trị nhất trong cơ sở dữ liệu.
-3. **Gumbel-Top-k Sampling & MMR**: Là 2 thuật toán toán học được cải tiến ở tầng suy luận, giúp giải quyết triệt để lỗi "cùng 1 đầu vào ra kết quả y chang nhau" mà vẫn giữ nguyên 100% độ chính xác của Random Forest.
+1. **Số dự đoán Hồi quy**: Là con số thực `rec_rate` $\in [0.0, 1.0]$ đại diện cho xác suất người khiếm thị nghe tiếp bài ứng viên dựa trên dữ liệu lịch sử.
+2. **Tác dụng của con số**: Dùng để so sánh và chấm điểm mức độ phù hợp giữa các chủ đề audio.
+3. **Quy trình Ranking 4 tầng**: Phân tầng ứng viên $\rightarrow$ Chấm điểm bằng RF Regressor $\rightarrow$ Đa dạng hóa bằng Gumbel Sampling $\rightarrow$ Trả về JSON cho Mobile query Supabase.
