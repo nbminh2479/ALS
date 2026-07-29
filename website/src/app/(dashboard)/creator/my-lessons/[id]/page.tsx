@@ -9,7 +9,6 @@ import { useToast } from "@/components/ui/Toast";
 import LessonDetailChart from "@/components/creator/LessonDetailChart";
 import InteractiveLearningSuite from "@/components/learning/InteractiveLearningSuite";
 import AdvancedAudioPlayerControls from "@/components/audio/AdvancedAudioPlayerControls";
-import { triggerAutoReplyIfNeeded } from "@/lib/autoReply";
 
 export default function AudioDetailUniqueStylePage() {
   const params = useParams();
@@ -29,6 +28,7 @@ export default function AudioDetailUniqueStylePage() {
   
   // Custom Audio Controls
   const audioRef = useRef<HTMLAudioElement>(null);
+  const realtimeChannelRef = useRef<any>(null);
   const [isLooping, setIsLooping] = useState(false);
   const [isAutoplayOnOpen, setIsAutoplayOnOpen] = useState<boolean>(false);
 
@@ -123,27 +123,54 @@ export default function AudioDetailUniqueStylePage() {
     fetchComments();
     fetchQuiz();
 
-    // Đăng ký Supabase Realtime cho trang chi tiết bài học (Cập nhật thời gian thực không cần F5)
+    // Đăng ký Supabase Realtime (Cả Broadcast & Postgres Changes) cho trang chi tiết bài học
     if (!id) return;
     const channel = supabase
-      .channel(`realtime_lesson_detail_${id}`)
+      .channel(`realtime_lesson_detail_${id}`, {
+        config: { broadcast: { self: true } },
+      })
       .on(
         "postgres_changes",
         {
           event: "UPDATE",
           schema: "public",
           table: "lessons",
-          filter: `id=eq.${id}`,
         },
         (payload) => {
-          const updated = payload.new;
-          setLesson((prev: any) => (prev ? { ...prev, ...updated } : updated));
-          if (updated.is_approved) {
-            showToast("success", "🎉 Bài học này vừa được hệ thống phê duyệt lên sóng thành công!");
+          if (payload.new && (payload.new as any).id === id) {
+            const updated = payload.new;
+            setLesson((prev: any) => (prev ? { ...prev, ...updated } : updated));
+            if ((updated as any).is_approved) {
+              showToast("success", "🎉 Bài học này vừa được hệ thống phê duyệt lên sóng thành công!");
+            }
           }
         }
       )
-      .subscribe();
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "comments",
+        },
+        () => {
+          fetchComments();
+        }
+      )
+      .on(
+        "broadcast",
+        { event: "comment_updated" },
+        () => {
+          fetchComments();
+        }
+      )
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          console.log(`✅ [REALTIME] Đã kết nối kênh cập nhật bình luận cho bài học: ${id}`);
+        }
+      });
+
+    realtimeChannelRef.current = channel;
 
     return () => {
       supabase.removeChannel(channel);
@@ -165,44 +192,47 @@ export default function AudioDetailUniqueStylePage() {
 
     setIsSubmitting(true);
     try {
-      const { data: userProfile } = await supabase.from("profiles").select("is_comment_disabled, comment_banned_until").eq("id", currentUser.id).single();
-      const isCommentBanned = userProfile?.is_comment_disabled || (userProfile?.comment_banned_until && new Date(userProfile.comment_banned_until) > new Date());
-      if (isCommentBanned) {
-        showToast("error", "Tài khoản của bạn đã bị khóa chức năng bình luận do vi phạm Quy tắc ứng xử.");
+      console.log("🚀 [CLIENT] Đang gửi bình luận qua Server API...");
+      const res = await fetch("/api/comments/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lessonId: id as string,
+          content: content,
+          parentCommentId: parentId,
+          userId: currentUser.id,
+        }),
+      });
+
+      const resData = await res.json();
+
+      if (!res.ok || resData.error) {
+        showToast("error", resData.error || "Không thể gửi bình luận");
         setIsSubmitting(false);
         return;
       }
 
-      const { data: newCommentData, error } = await supabase.from("comments").insert({
-        lesson_id: id,
-        user_id: currentUser.id,
-        content: content,
-        parent_comment_id: parentId
-      }).select().single();
-
-      if (error) throw error;
-      
       showToast("success", "Đã đăng bình luận");
+      if (parentId) setReplyContent("");
+      else setNewComment("");
+      setReplyingTo(null);
 
-      // Tự động kích hoạt trả lời bình luận gốc của độc giả
-      if (newCommentData) {
-        triggerAutoReplyIfNeeded({
-          lessonId: id as string,
-          lessonTitle: lesson?.title || "",
-          lessonDescription: lesson?.description || "",
-          creatorId: lesson?.creator_id || "",
-          commenterId: currentUser.id,
-          commentId: newCommentData.id,
-          parentCommentId: parentId,
-          commentContent: content,
-        }).then(() => fetchComments());
+      // Cập nhật lại danh sách bình luận trên giao diện
+      await fetchComments();
+
+      // Phát tín hiệu Realtime broadcast
+      if (realtimeChannelRef.current) {
+        realtimeChannelRef.current.send({
+          type: "broadcast",
+          event: "comment_updated",
+          payload: { lessonId: id },
+        });
       }
-      
+
       // Xử lý gửi thông báo khi trả lời / tag tên
       const taggedUsernames = content.match(/@([a-zA-Z0-9_]+)/g)?.map(t => t.slice(1)) || [];
       let notifiedUserIds = new Set<string>();
 
-      // 1. Thông báo cho người được trả lời (nếu có parentId)
       if (parentId) {
         const parentComment = comments.find(c => c.id === parentId);
         if (parentComment && parentComment.user_id !== currentUser.id) {
@@ -211,12 +241,11 @@ export default function AudioDetailUniqueStylePage() {
             user_id: parentComment.user_id,
             type: "system",
             title: "💬 Có người trả lời bình luận của bạn",
-            body: `${currentUser.full_name || currentUser.username} đã trả lời bình luận của bạn trong bài "${lesson.title}".`
+            body: `${currentUser.full_name || currentUser.username} đã trả lời bình luận của bạn trong bài "${lesson?.title || ''}".`
           });
         }
       }
 
-      // 2. Thông báo cho những người được tag tên (nếu chưa được thông báo ở bước 1)
       if (taggedUsernames.length > 0) {
         const { data: taggedUsers } = await supabase.from("profiles").select("id, username").in("username", taggedUsernames);
         if (taggedUsers) {
@@ -226,7 +255,7 @@ export default function AudioDetailUniqueStylePage() {
               user_id: u.id,
               type: "system",
               title: "💬 Bạn được nhắc đến trong một bình luận",
-              body: `${currentUser.full_name || currentUser.username} đã nhắc đến bạn trong một bình luận ở bài "${lesson.title}".`
+              body: `${currentUser.full_name || currentUser.username} đã nhắc đến bạn trong một bình luận ở bài "${lesson?.title || ''}".`
             }));
           if (notifications.length > 0) {
             await supabase.from("notifications").insert(notifications);
@@ -234,15 +263,9 @@ export default function AudioDetailUniqueStylePage() {
         }
       }
 
-      if (parentId) {
-        setReplyContent("");
-        setReplyingTo(null);
-      } else {
-        setNewComment("");
-      }
-      fetchComments();
+      console.log("🤖 [AUTO-REPLY RESULT]:", resData.autoReply);
     } catch (err: any) {
-      showToast("error", err.message || "Lỗi khi đăng bình luận");
+      showToast("error", err.message || "Lỗi khi gửi bình luận");
     } finally {
       setIsSubmitting(false);
     }

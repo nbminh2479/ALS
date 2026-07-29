@@ -161,13 +161,13 @@ export default function InteractiveLearningSuite({
   ]);
   const [newPresetText, setNewPresetText] = useState("");
 
-  // Tải cấu hình Trả lời tự động của Kênh từ Supabase DB
+  // Tải cấu hình Trả lời tự động riêng của Bài Audio này từ Supabase DB
   useEffect(() => {
     async function loadConfig() {
+      if (!lessonId) return;
       try {
         const { data: { user } } = await supabase.auth.getUser();
-        if (!user) return;
-        const res = await fetch(`/api/creator/auto-reply-config?creator_id=${user.id}`);
+        const res = await fetch(`/api/creator/auto-reply-config?lesson_id=${lessonId}${user ? `&creator_id=${user.id}` : ""}`);
         const data = await res.json();
         if (data?.config) {
           setIsAutoReplyEnabled(Boolean(data.config.isAutoReplyEnabled));
@@ -177,11 +177,11 @@ export default function InteractiveLearningSuite({
           }
         }
       } catch (e) {
-        console.error("Lỗi tải cấu hình AutoReply từ DB:", e);
+        console.error("Lỗi tải cấu hình AutoReply của bài học từ DB:", e);
       }
     }
     loadConfig();
-  }, [supabase]);
+  }, [lessonId, supabase]);
 
   const saveAutoReplyConfigToDB = async (
     enabled: boolean,
@@ -190,12 +190,12 @@ export default function InteractiveLearningSuite({
   ) => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
       await fetch("/api/creator/auto-reply-config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          creator_id: user.id,
+          lesson_id: lessonId,
+          creator_id: user?.id,
           isAutoReplyEnabled: enabled,
           autoReplyMode: "preset",
           presetReplies: replies,
@@ -203,7 +203,7 @@ export default function InteractiveLearningSuite({
         }),
       });
     } catch (e) {
-      console.error("Lỗi đồng bộ cấu hình AutoReply sang DB:", e);
+      console.error("Lỗi đồng bộ cấu hình AutoReply của bài học sang DB:", e);
     }
   };
 
