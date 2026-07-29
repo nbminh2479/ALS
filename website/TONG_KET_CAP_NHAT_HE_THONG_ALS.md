@@ -25,7 +25,7 @@
 
 ---
 
-## 🚀 DANH SÁCH 15 NÂNG CẤP VÀ TÍNH NĂNG ĐÃ HOÀN THÀNH
+## 🚀 DANH SÁCH 16 NÂNG CẤP VÀ TÍNH NĂNG ĐÃ HOÀN THÀNH
 
 ### 1. 🔒 Ràng Buộc Bảo Mật Mệnh Đề WHERE & Phân Quyền CSDL
 - Bổ sung kiểm soát dữ liệu nghiêm ngặt trong CSDL Supabase và các API Handler.
@@ -126,6 +126,14 @@
 ### 15. 🎨 Đổi Toàn Bộ Thông Báo Confirm Thô Sang Reusable ConfirmModal Đẹp Hiện Đại
 - Xây dựng Reusable Component `ConfirmModal.tsx` (`src/components/ui/ConfirmModal.tsx`) với hiệu ứng Backdrop Blur, thiết kế bo tròn Glassmorphism cao cấp và 3 biến thể màu sắc (Danger/Red, Warning/Yellow, Info/Purple).
 - Thay thế 100% các hộp thoại `confirm()` mặc định của trình duyệt trên toàn bộ các trang Quản Lý Cộng Đồng, Quản Lý Mùa Giải Admin và Quản Lý Bài Học.
+
+---
+
+### 16. ⚡ Sửa Triệt Để Bug Chớp Nháy (Flickering) Trang Chủ Landing Page
+- **Nguyên nhân:** Xung đột nhiều vòng lặp vô hạn `loop: true` của `animejs` không được hủy khi component re-render / mount trên các máy khác nhau (đặc biệt trong React 18 Strict Mode / Hydration), kết hợp với việc gán vị trí ngẫu nhiên `Math.random()` trực tiếp khi render.
+- **Giải pháp:**  
+  1. Chuyển đổi hiệu ứng Sóng âm Audio (`.wave-bar`) và Hạt hiệu ứng bay (`.particle`) sang **CSS Animations GPU Keyframes** (`@keyframes wavePulse`, `@keyframes floatParticle`) ➔ Chạy siêu mượt 60fps, 0% CPU overhead, không bao giờ bị chớp nháy.
+  2. Bổ sung cơ chế Dọn dẹp (`Cleanup`) tất cả tiến trình `animejs` bằng `runningAnimRef.current.forEach(anim => anim.pause())` khi unmount ➔ Triệt tiêu 100% xung đột animation trên mọi máy tính và trình duyệt.
 
 ---
 

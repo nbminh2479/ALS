@@ -7,86 +7,53 @@ import { animate, set, stagger } from "animejs";
 
 export default function HomeClient({ user }: { user: any }) {
   const heroRef = useRef<HTMLDivElement>(null);
-  const waveRef = useRef<HTMLDivElement>(null);
   const guideRef = useRef<HTMLDivElement>(null);
-  const particlesRef = useRef<HTMLDivElement>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [particlesData, setParticlesData] = useState<any[]>([]);
+  const runningAnimRef = useRef<any[]>([]);
+
+  // Generate deterministic particles client-side to prevent hydration mismatch
+  useEffect(() => {
+    const particles = Array.from({ length: 20 }, (_, i) => ({
+      width: `${(i % 4) * 1.5 + 3}px`,
+      height: `${(i % 4) * 1.5 + 3}px`,
+      left: `${(i * 17) % 95 + 2}%`,
+      top: `${(i * 23) % 90 + 5}%`,
+      animationDelay: `${(i * 0.35) % 4}s`,
+      animationDuration: `${5 + (i % 4) * 1.5}s`,
+    }));
+    setParticlesData(particles);
+  }, []);
 
   useEffect(() => {
-    // 1. Initial Styles to prevent flickering
+    // 1. Initial Styles & Hero Animation
     if (heroRef.current) {
       const texts = heroRef.current.querySelectorAll('.hero-anim');
-      set(texts, { opacity: 0, translateY: 40 });
-    }
-    if (waveRef.current) {
-      const bars = waveRef.current.querySelectorAll('.wave-bar');
-      set(bars, { scaleY: 0.1 });
-    }
-    if (guideRef.current) {
-      const cards = guideRef.current.querySelectorAll('.guide-card');
-      set(cards, { opacity: 0, translateY: 50 });
-    }
-
-    // 2. Animate Hero Text
-    if (heroRef.current) {
-      animate(heroRef.current.querySelectorAll('.hero-anim'), {
+      set(texts, { opacity: 0, translateY: 30 });
+      const animHero = animate(texts, {
         opacity: [0, 1],
-        translateY: [40, 0],
-        duration: 1000,
-        delay: stagger(150, { start: 200 }),
+        translateY: [30, 0],
+        duration: 900,
+        delay: stagger(120, { start: 150 }),
         ease: "outExpo",
       });
+      runningAnimRef.current.push(animHero);
     }
 
-    // 3. Continuous Audio Wave Animation
-    if (waveRef.current) {
-      const bars = waveRef.current.querySelectorAll('.wave-bar');
-      animate(bars, {
-        scaleY: [0.1, 3.0, 0.1],
-        duration: 1200,
-        delay: stagger(80, { from: 'center' }),
-        loop: true,
-        ease: "inOutQuad",
-      });
-    }
-
-    // 3.5 Floating Particles Background
-    if (particlesRef.current) {
-      const particles = particlesRef.current.querySelectorAll('.particle');
-
-      // Set random initial positions and sizes on client-side to avoid hydration errors
-      set(particles, {
-        width: () => Math.random() * 6 + 2 + 'px',
-        height: () => Math.random() * 6 + 2 + 'px',
-        left: () => Math.random() * 100 + '%',
-        top: () => Math.random() * 100 + '%',
-      });
-
-      animate(particles, {
-        translateY: () => Math.random() * 200 - 100,
-        translateX: () => Math.random() * 200 - 100,
-        opacity: [0.1, 0.6, 0.1],
-        scale: () => Math.random() * 1 + 0.5,
-        duration: () => Math.random() * 4000 + 4000,
-        delay: stagger(100),
-        loop: true,
-        direction: 'alternate',
-        ease: "easeInOutSine"
-      });
-    }
-
-    // 4. Scroll Animation for Guide Cards
+    // 2. Scroll Animation for Guide Cards
     const observer = new IntersectionObserver((entries) => {
       entries.forEach(entry => {
         if (entry.isIntersecting && guideRef.current) {
           const cards = guideRef.current.querySelectorAll('.guide-card');
-          animate(cards, {
+          set(cards, { opacity: 0, translateY: 40 });
+          const animGuide = animate(cards, {
             opacity: [0, 1],
-            translateY: [50, 0],
-            duration: 800,
-            delay: stagger(150),
+            translateY: [40, 0],
+            duration: 750,
+            delay: stagger(120),
             ease: "outCubic",
           });
+          runningAnimRef.current.push(animGuide);
           observer.unobserve(entry.target);
         }
       });
@@ -96,7 +63,15 @@ export default function HomeClient({ user }: { user: any }) {
       observer.observe(guideRef.current);
     }
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      runningAnimRef.current.forEach(anim => {
+        if (anim && typeof anim.pause === 'function') {
+          anim.pause();
+        }
+      });
+      runningAnimRef.current = [];
+    };
   }, []);
 
   return (
@@ -140,7 +115,7 @@ export default function HomeClient({ user }: { user: any }) {
             <div className="lg:hidden flex items-center z-50">
               <button
                 onClick={() => setIsMenuOpen(!isMenuOpen)}
-                className="text-gray-300 hover:text-white p-2 focus:outline-none"
+                className="text-gray-300 hover:text-white p-2 focus:outline-none cursor-pointer"
               >
                 {isMenuOpen ? <X className="w-7 h-7" /> : <Menu className="w-7 h-7" />}
               </button>
@@ -176,21 +151,40 @@ export default function HomeClient({ user }: { user: any }) {
       <main className="flex-grow pt-20">
         <section className="relative px-4 pt-28 pb-32 md:pt-40 md:pb-48 overflow-hidden flex flex-col items-center justify-center min-h-[85vh]">
 
-          {/* Animated Audio Wave Background */}
-          <div className="absolute inset-0 z-0 flex items-center justify-center opacity-30 pointer-events-none" ref={waveRef}>
+          {/* GPU Accelerated Audio Wave Background */}
+          <div className="absolute inset-0 z-0 flex items-center justify-center opacity-30 pointer-events-none">
             <div className="flex items-end justify-center gap-1 sm:gap-3 lg:gap-4 h-64 w-full px-4 sm:px-10">
-              {[...Array(30)].map((_, i) => (
-                <div key={i} className="wave-bar w-1 sm:w-2 lg:w-4 bg-cyan-500 rounded-full" style={{ height: "10%" }}></div>
-              ))}
+              {[...Array(30)].map((_, i) => {
+                const distFromCenter = Math.abs(15 - i);
+                const delay = (distFromCenter * 0.07).toFixed(2);
+                return (
+                  <div
+                    key={i}
+                    className="wave-bar animate-wave-bar w-1 sm:w-2 lg:w-4 bg-cyan-500 rounded-full"
+                    style={{
+                      height: "20%",
+                      animationDelay: `${delay}s`,
+                    }}
+                  ></div>
+                );
+              })}
             </div>
           </div>
 
-          {/* Floating Particles Background */}
-          <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none" ref={particlesRef}>
-            {[...Array(20)].map((_, i) => (
+          {/* GPU Accelerated Floating Particles Background */}
+          <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
+            {particlesData.map((p, i) => (
               <div
                 key={`p-${i}`}
-                className="particle absolute rounded-full bg-cyan-400 blur-[2px] opacity-10"
+                className="particle animate-float-particle absolute rounded-full bg-cyan-400 blur-[1px]"
+                style={{
+                  width: p.width,
+                  height: p.height,
+                  left: p.left,
+                  top: p.top,
+                  animationDelay: p.animationDelay,
+                  animationDuration: p.animationDuration,
+                }}
               ></div>
             ))}
           </div>
