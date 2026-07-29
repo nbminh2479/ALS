@@ -64,18 +64,14 @@ export async function loginAction(formData: FormData) {
     return { error: error.message };
   }
 
-  // Kiểm tra tài khoản có bị khóa không
-  const { data: { user } } = await supabase.auth.getUser();
-  console.log("[LOGIN] getUser:", user?.id);
-  if (user) {
-    const { data: profile, error: profileCheckErr } = await supabase
+  // Kiểm tra tài khoản có bị khóa không (Dùng trực tiếp signInData.user đã trả về, loại bỏ network call thừa)
+  const loggedInUser = signInData?.user;
+  if (loggedInUser) {
+    const { data: profile } = await supabase
       .from("profiles")
-      .select("is_active, role")
-      .eq("id", user.id)
-      .single();
-
-    console.log("[LOGIN] Profile check:", JSON.stringify(profile));
-    console.log("[LOGIN] Profile check error:", JSON.stringify(profileCheckErr));
+      .select("is_active")
+      .eq("id", loggedInUser.id)
+      .maybeSingle();
 
     if (profile && !profile.is_active) {
       await supabase.auth.signOut();

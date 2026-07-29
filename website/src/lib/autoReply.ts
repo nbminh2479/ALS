@@ -83,11 +83,9 @@ export async function triggerAutoReplyIfNeeded({
   }
 
   // NGUYÊN TẮC 5: TÍNH THỜI GIAN TRỄ TỰ NHIÊN (Delay Minutes) GIỐNG FACEBOOK / TIKTOK
-  const delayMs = (config.delayMinutes || 2) * 60 * 1000;
-  console.log(`⏳ [AUTO-REPLY ENGINE] Đã lên lịch phản hồi tự động sau ${config.delayMinutes || 2} phút.`);
+  const delayMs = (config.delayMinutes || 0) * 60 * 1000;
 
-  // Đợi thời gian delay (Async execution)
-  setTimeout(async () => {
+  const executeReply = async () => {
     try {
       // Kiểm tra lại lần nữa trước khi đăng (trường hợp Chủ Kênh đã tự tay trả lời thủ công trong lúc chờ)
       const { data: manualReplyCheck } = await adminClient
@@ -98,7 +96,7 @@ export async function triggerAutoReplyIfNeeded({
         .limit(1);
 
       if (manualReplyCheck && manualReplyCheck.length > 0) {
-        console.log("ℹ️ [AUTO-REPLY ENGINE] Chủ Kênh đã trả lời thủ công trong lúc chờ delay, hủy tự động rep.");
+        console.log("ℹ️ [AUTO-REPLY ENGINE] Chủ Kênh đã trả lời thủ công trong lúc chờ, hủy tự động rep.");
         return;
       }
 
@@ -128,7 +126,7 @@ export async function triggerAutoReplyIfNeeded({
 
       if (insertedComment) {
         console.log("🎉 [AUTO-REPLY ENGINE] Đã tự động đăng phản hồi cho bình luận gốc!");
-        
+
         // Gửi thông báo cho Độc giả
         await adminClient.from("notifications").insert({
           user_id: commenterId,
@@ -141,5 +139,13 @@ export async function triggerAutoReplyIfNeeded({
     } catch (err) {
       console.error("[AUTO-REPLY ENGINE Execution Error]:", err);
     }
-  }, delayMs);
+  };
+
+  if (delayMs <= 0) {
+    console.log("⚡ [AUTO-REPLY ENGINE] Phản hồi ngay lập tức (Delay = 0m).");
+    await executeReply();
+  } else {
+    console.log(`⏳ [AUTO-REPLY ENGINE] Đã lên lịch phản hồi tự động sau ${config.delayMinutes} phút.`);
+    setTimeout(executeReply, delayMs);
+  }
 }
