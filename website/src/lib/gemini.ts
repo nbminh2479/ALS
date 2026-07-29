@@ -7,8 +7,8 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const MODELS = [
   'gemini-2.5-flash',
   'gemini-2.0-flash',
-  'gemini-1.5-flash',
-  'gemini-1.5-pro',
+  'gemini-3.5-flash',
+  'gemini-3.1-pro',
 ] as const;
 
 export interface CVAnalysisResult {
@@ -404,12 +404,14 @@ export async function runCreatorAgent(
     const quizCount = currentQuizQuestions?.length || 0;
     const viewsCount = typeof metadataPayload?.views === "number" ? metadataPayload.views : 0;
     const commentsCount = typeof metadataPayload?.commentsCount === "number" ? metadataPayload.commentsCount : 0;
-    const ratingVal = typeof metadataPayload?.rating === "number" ? metadataPayload.rating : 5.0;
+    const ratingVal = typeof metadataPayload?.rating === "number" ? metadataPayload.rating : 0;
     const realCommentsList = metadataPayload?.comments || [];
+
+    const formattedRating = ratingVal > 0 ? `${ratingVal.toFixed(1)} ⭐ / 5.0` : "Chưa có đánh giá";
 
     const topComments = realCommentsList.length > 0
       ? realCommentsList.slice(0, 3)
-      : ["Chưa có bình luận nào từ học viên trên bài nghe audio này."];
+      : ["Chưa có bình luận nào trên bài nghe audio này."];
 
     prompt = `Bạn là Creator AI Agent trợ lý chuyên gia phân tích dữ liệu Metadata & định hướng phát triển bài học Audio cho Chủ kênh.
 THÔNG TIN CHỈ SỐ METADATA THỰC TẾ BÀI HỌC AUDIO:
@@ -417,7 +419,7 @@ THÔNG TIN CHỈ SỐ METADATA THỰC TẾ BÀI HỌC AUDIO:
 - Mô tả bài học: "${lessonDescription}"
 - Tổng số lượt nghe/lượt xem thực tế: ${viewsCount} lượt
 - Tổng số bình luận thực tế của học viên: ${commentsCount} bình luận
-- Đánh giá trung bình thực tế: ${ratingVal} / 5.0 ⭐
+- Đánh giá trung bình thực tế: ${formattedRating}
 - Danh sách Bình Luận Thực Tế Từ Học Viên:
 ${topComments.map((c, i) => `  ${i + 1}. "${c}"`).join("\n")}
 
@@ -429,17 +431,17 @@ Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ 
   "metadata_summary": {
     "total_views": "${viewsCount.toLocaleString("vi-VN")} lượt nghe",
     "total_comments": "${commentsCount} bình luận học viên",
-    "avg_rating": "${ratingVal} ⭐ / 5.0",
+    "avg_rating": "${formattedRating}",
     "highlight_comments": [
       "${topComments[0] || 'Chưa có bình luận'}"${topComments[1] ? `, "${topComments[1]}"` : ''}${topComments[2] ? `, "${topComments[2]}"` : ''}
     ]
   },
   "actionable_insights": [
-    "Bài audio đã đạt ${viewsCount} lượt nghe với đánh giá ${ratingVal} ⭐. Hãy tiếp tục phát huy phong cách bài nghe này.",
-    ${commentsCount === 0 ? '"Bài audio chưa có bình luận nào. Hãy bật tính năng Trả Lời Bình Luận Tự Động và đặt câu hỏi mở ở cuối bài để kích thích tương tác."' : '"Đã có tương tác bình luận tốt, hãy duy trì bật tính năng Trả lời tự động để phản hồi độc giả nhanh chóng."'},
+    "Bài audio đã đạt ${viewsCount} lượt nghe với đánh giá ${formattedRating}. Hãy tiếp tục phát huy phong cách bài nghe này.",
+    ${commentsCount === 0 ? '"Bài audio chưa có bình luận nào. Hãy khuyến khích độc giả đặt câu hỏi để tăng tương tác."' : '"Đã có tương tác bình luận tốt, hãy duy trì tính năng Trả lời tự động để phản hồi độc giả nhanh chóng."'},
     "Nên bổ sung thêm 1-2 mốc câu hỏi trắc nghiệm kiểm tra nhanh giúp tăng 30% tỷ lệ hoàn thành bài học."
   ],
-  "creator_tips": "AI Agent đã tổng hợp thành công báo cáo Tóm tắt Metadata chỉ số thực tế (${viewsCount} lượt nghe, ${commentsCount} bình luận, ${ratingVal} ⭐)!"
+  "creator_tips": "AI Agent đã tổng hợp thành công báo cáo Tóm tắt Metadata chỉ số thực tế (${viewsCount} lượt nghe, ${commentsCount} bình luận, ${formattedRating})!"
 }`;
   } else if (action === "comment_reply_assistant") {
     const commentContext = userCommentToReply?.trim()
