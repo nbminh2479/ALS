@@ -440,6 +440,8 @@ export default function UploadLessonPage() {
     const topicId = fd.get("topic_id") as string;
     const allowComments = fd.get("allow_comments") === "on";
     const isHidden = fd.get("is_hidden") === "on";
+    const isCommunityOnly = fd.get("is_community_only") === "on";
+    const isSeekDisabled = fd.get("is_seek_disabled") === "on";
 
     if (hasQuiz) {
       if (quizQuestions.length === 0) {
@@ -493,6 +495,8 @@ export default function UploadLessonPage() {
           rejection_reason: null,
           allow_comments: allowComments,
           is_hidden: isHidden,
+          is_community_only: isCommunityOnly,
+          is_seek_disabled: isSeekDisabled,
         })
         .select("id")
         .single();
@@ -501,6 +505,23 @@ export default function UploadLessonPage() {
         showToast("error", insertError?.message || "Lỗi tạo bài học.");
         setLoading(false);
         return;
+      }
+
+      // Tự động giao bài học vừa tạo làm Nhiệm vụ Bắt buộc cho Cộng đồng nếu được chọn
+      const addToCommunityMission = fd.get("add_to_community_mission") === "on";
+      if (addToCommunityMission && newLesson?.id) {
+        try {
+          await fetch("/api/creator/community/missions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              title: `Nghe trọn vẹn: ${title}`,
+              description: description || "Nhiệm vụ học tập bài đọc mới đăng từ Kênh",
+              lesson_id: newLesson.id,
+              points_reward: 50,
+            }),
+          });
+        } catch (eMission) {}
       }
 
       // Kích hoạt kiểm duyệt hệ thống chạy ngầm bất đồng bộ Multimodal
@@ -662,6 +683,36 @@ export default function UploadLessonPage() {
                 <div>
                   <p className="text-xs font-bold text-gray-800">Ẩn bài học</p>
                   <p className="text-[11px] text-gray-500">Chỉ người có liên kết trực tiếp mới có thể nghe</p>
+                </div>
+              </label>
+
+              <label className="flex items-center gap-3 p-3 bg-purple-50/60 rounded-xl border border-purple-100 cursor-pointer hover:bg-purple-100/50 transition-colors">
+                <input type="checkbox" name="is_community_only" className="w-4 h-4 text-purple-600 rounded focus:ring-purple-500 border-gray-300" />
+                <div>
+                  <p className="text-xs font-extrabold text-purple-900 flex items-center gap-1">
+                    🔒 Dành riêng cho Hội viên Cộng đồng
+                  </p>
+                  <p className="text-[11px] text-purple-700">Độc giả vẫn tìm thấy trong danh sách/tìm kiếm nhưng phải gia nhập Hội viên Kênh mới được nghe</p>
+                </div>
+              </label>
+
+              <label className="flex items-center gap-3 p-3 bg-amber-50/60 rounded-xl border border-amber-100 cursor-pointer hover:bg-amber-100/50 transition-colors">
+                <input type="checkbox" name="is_seek_disabled" className="w-4 h-4 text-amber-600 rounded focus:ring-amber-500 border-gray-300" />
+                <div>
+                  <p className="text-xs font-extrabold text-amber-900 flex items-center gap-1">
+                    🚫 Không cho phép tua bài đọc (Disable Seeking)
+                  </p>
+                  <p className="text-[11px] text-amber-700">Khóa thanh kéo tiến trình và cấm tua tới để đảm bảo Hội viên nghe trọn vẹn</p>
+                </div>
+              </label>
+
+              <label className="flex items-center gap-3 p-3 bg-indigo-50/60 rounded-xl border border-indigo-100 cursor-pointer hover:bg-indigo-100/50 transition-colors">
+                <input type="checkbox" name="add_to_community_mission" defaultChecked className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300" />
+                <div>
+                  <p className="text-xs font-extrabold text-indigo-900 flex items-center gap-1">
+                    🏆 Tự động giao bài đọc này thành Nhiệm vụ Cộng đồng (+50 XP)
+                  </p>
+                  <p className="text-[11px] text-indigo-700">Giao ngay bài đọc mới làm nhiệm vụ bắt buộc cho các Hội viên thi đua tích điểm ngay khi đăng tải</p>
                 </div>
               </label>
             </div>

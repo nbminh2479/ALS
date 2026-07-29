@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   UserCheck,
   FileText,
+  Trophy,
 } from "lucide-react";
 import type { UserRole } from "@/types/database";
 
@@ -51,6 +52,7 @@ const adminNav: NavGroup[] = [
       { label: "Hồ sơ ứng tuyển", href: "/users/applications", icon: UserCheck },
       { label: "Bài học", href: "/lessons", icon: BookOpen },
       { label: "Chủ đề", href: "/topics", icon: FolderTree },
+      { label: "Quản lý Mùa Giải", href: "/admin/seasons", icon: Trophy },
     ],
   },
   {
@@ -83,14 +85,16 @@ const creatorNav: NavGroup[] = [
     title: "Tổng quan",
     items: [
       { label: "Dashboard", href: "/overview", icon: LayoutDashboard },
+      { label: "Đua Top Cộng đồng", href: "/communities/leaderboard", icon: Flag },
     ],
   },
   {
-    title: "Nội dung",
+    title: "Nội dung & Cộng đồng",
     items: [
       { label: "Audio của tôi", href: "/creator/my-lessons", icon: BookOpen },
       { label: "Đăng bài mới", href: "/creator/upload", icon: Upload },
       { label: "Quản lý Quiz", href: "/creator/quizzes", icon: FileText },
+      { label: "Quản lý Cộng đồng", href: "/creator/community", icon: Users },
     ],
   },
   {
