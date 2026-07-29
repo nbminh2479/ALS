@@ -96,7 +96,6 @@ const creatorNav: NavGroup[] = [
   {
     title: "Tương tác",
     items: [
-      { label: "Bình luận", href: "/creator/comments", icon: MessageSquare },
       { label: "Playlist", href: "/creator/playlists", icon: ListMusic },
     ],
   },

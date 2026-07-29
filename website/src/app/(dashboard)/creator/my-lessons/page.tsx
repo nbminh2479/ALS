@@ -36,13 +36,17 @@ export default function MyLessonsPage() {
 
   const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 50 });
 
-  const fetchLessons = useCallback(async () => {
-    setLoading(true);
+  const fetchLessons = useCallback(async (isSilent = false) => {
+    if (!isSilent) setLoading(true);
     const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      if (!isSilent) setLoading(false);
+      return;
+    }
     let query = supabase
       .from("lessons")
       .select("*, topics!lessons_topic_id_fkey(name), listening_history(count), comments(count)", { count: "exact" })
-      .eq("creator_id", user!.id)
+      .eq("creator_id", user.id)
       .order("created_at", { ascending: false })
       .range(page * pageSize, (page + 1) * pageSize - 1);
     if (search) query = query.ilike("title", `%${search}%`);
@@ -50,7 +54,7 @@ export default function MyLessonsPage() {
     const visibleLessons = (data || []).filter((l: any) => !l.rejection_reason?.startsWith("[BANNED]"));
     setLessons(visibleLessons);
     setTotal(count || 0);
-    setLoading(false);
+    if (!isSilent) setLoading(false);
   }, [search, page]);
 
   const totalPages = Math.ceil(total / pageSize);
@@ -58,9 +62,10 @@ export default function MyLessonsPage() {
   useEffect(() => { 
     if (mainTab !== "audio") return;
 
-    fetchLessons(); 
+    // Tải dữ liệu ban đầu có hiệu ứng Loading
+    fetchLessons(false); 
 
-    // 1. Đăng ký Supabase Realtime tự động lắng nghe thay đổi trên bảng lessons
+    // 1. Đăng ký Supabase Realtime tự động lắng nghe thay đổi (Nâng cấp Silent Update không giật trang)
     const channel = supabase
       .channel("realtime_creator_my_lessons")
       .on(
@@ -71,21 +76,26 @@ export default function MyLessonsPage() {
           table: "lessons",
         },
         () => {
-          fetchLessons();
+          fetchLessons(true); // Cập nhật ngầm không làm giật trang/load lại
         }
       )
       .subscribe();
 
-    // 2. Tự động quét cập nhật (Polling) mỗi 3.5s đảm bảo luôn nhảy trạng thái Đã duyệt/Công khai ngay khi AI vừa duyệt xong
-    const pollInterval = setInterval(() => {
-      fetchLessons();
-    }, 3500);
+    // 2. Polling thông minh (CHỈ chạy quét ngầm khi có bài học đang chờ duyệt, nếu đã duyệt hết sẽ dừng hẳn để tiết kiệm băng thông)
+    const hasPendingLesson = lessons.some((l) => !l.is_approved);
+    let pollInterval: NodeJS.Timeout | null = null;
+
+    if (hasPendingLesson) {
+      pollInterval = setInterval(() => {
+        fetchLessons(true); // Cập nhật ngầm 5s/lần cho đến khi duyệt xong
+      }, 5000);
+    }
 
     return () => {
       supabase.removeChannel(channel);
-      clearInterval(pollInterval);
+      if (pollInterval) clearInterval(pollInterval);
     };
-  }, [fetchLessons, mainTab]);
+  }, [fetchLessons, mainTab, lessons.length > 0 && lessons.some((l) => !l.is_approved)]);
 
   async function toggleHidden(id: string, isHidden: boolean, isApproved: boolean, e?: React.MouseEvent) {
     if (e) e.stopPropagation();

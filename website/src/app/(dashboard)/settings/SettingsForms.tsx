@@ -187,10 +187,21 @@ export default function SettingsForms({
     } catch (e) {}
   };
 
-  const handleToggleAutoReply = (enabled: boolean) => {
+  const handleToggleAutoReply = async (enabled: boolean) => {
     setGlobalAutoReply(enabled);
     try {
-      localStorage.setItem("als_global_auto_reply", JSON.stringify(enabled));
+      if (user?.id) {
+        await fetch("/api/creator/auto-reply-config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            creator_id: user.id,
+            isAutoReplyEnabled: enabled,
+            autoReplyMode: "ai_generated",
+            delayMinutes: 2,
+          }),
+        });
+      }
       showToast(
         "info",
         enabled

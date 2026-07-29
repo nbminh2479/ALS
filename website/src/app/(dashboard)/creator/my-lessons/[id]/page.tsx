@@ -184,7 +184,7 @@ export default function AudioDetailUniqueStylePage() {
       
       showToast("success", "Đã đăng bình luận");
 
-      // Tự động kích hoạt trả lời bình luận (TUYỆT ĐỐI KHÔNG TRẢ LỜI BÌNH LUẬN CỦA CHỦ KÊNH)
+      // Tự động kích hoạt trả lời bình luận gốc của độc giả
       if (newCommentData) {
         triggerAutoReplyIfNeeded({
           lessonId: id as string,
@@ -193,6 +193,7 @@ export default function AudioDetailUniqueStylePage() {
           creatorId: lesson?.creator_id || "",
           commenterId: currentUser.id,
           commentId: newCommentData.id,
+          parentCommentId: parentId,
           commentContent: content,
         }).then(() => fetchComments());
       }
