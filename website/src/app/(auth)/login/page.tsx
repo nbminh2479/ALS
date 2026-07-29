@@ -4,7 +4,7 @@ import { useState, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, LogIn, Loader2, CheckCircle, Activity } from "lucide-react";
-import { loginAction } from "@/app/actions/auth";
+import { createClient } from "@/lib/supabase/client";
 import { useToast } from "@/components/ui/Toast";
 import { useAnime } from "@/hooks/useAnime";
 
@@ -34,17 +34,13 @@ function AuthBanner() {
   return null;
 }
 
-/**
- * Trang đăng nhập — form email/username + password
- * Hiện thông báo xác thực thành công khi redirect từ callback
- */
 export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const router = useRouter();
   const { showToast } = useToast();
-  
+
   // Áp dụng animation trượt tuần tự cho form đăng nhập
   const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 100 });
 
@@ -54,13 +50,71 @@ export default function LoginPage() {
     setError("");
 
     const formData = new FormData(e.currentTarget);
-    const result = await loginAction(formData);
+    const identifier = (formData.get("identifier") as string)?.trim();
+    const password = formData.get("password") as string;
 
-    if (result?.error) {
-      setError(result.error);
+    if (!identifier || !password) {
+      setError("Vui lòng nhập email/username và mật khẩu.");
       setLoading(false);
-    } else {
+      return;
+    }
+
+    try {
+      let email = identifier;
+      // 1. Nếu dùng Username, tra cứu Email siêu tốc qua API
+      if (!identifier.includes("@")) {
+        const res = await fetch(`/api/auth/lookup-email?username=${encodeURIComponent(identifier)}`);
+        const json = await res.json();
+        if (json.error) {
+          setError(json.error);
+          setLoading(false);
+          return;
+        }
+        email = json.email;
+      }
+
+      // 2. Client-side direct Supabase Sign In (Tốc độ tối đa < 150ms, 0 Cold Start)
+      const supabase = createClient();
+      const { data: signInData, error: authError } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+
+      if (authError) {
+        if (authError.message.includes("Invalid login credentials")) {
+          setError("Email/username hoặc mật khẩu không đúng.");
+        } else if (authError.message.includes("Email not confirmed")) {
+          setError("Email chưa được xác thực. Vui lòng kiểm tra hộp thư.");
+        } else {
+          setError(authError.message);
+        }
+        setLoading(false);
+        return;
+      }
+
+      // 3. Kiểm tra trạng thái tài khoản có bị khóa không
+      if (signInData?.user) {
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("is_active")
+          .eq("id", signInData.user.id)
+          .maybeSingle();
+
+        if (profile && !profile.is_active) {
+          await supabase.auth.signOut();
+          setError("Tài khoản của bạn đã bị vô hiệu hóa. Vui lòng liên hệ quản trị viên.");
+          setLoading(false);
+          return;
+        }
+      }
+
+      // 4. Đăng nhập thành công -> Chuyển hướng siêu tốc
       showToast("success", "Đăng nhập thành công!");
+      router.push("/overview");
+      router.refresh();
+    } catch (err: any) {
+      setError(err.message || "Lỗi kết nối máy chủ đăng nhập.");
+      setLoading(false);
     }
   }
 
@@ -68,13 +122,13 @@ export default function LoginPage() {
     <div ref={containerRef} className="p-8 bg-[#0a0a0a]/90 backdrop-blur-xl rounded-3xl border border-white/10 shadow-[0_0_40px_rgba(8,145,178,0.15)] relative overflow-hidden">
       {/* Decorative top border */}
       <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-cyan-500 to-blue-500"></div>
-      
+
       <div className="flex justify-center mb-6">
         <div className="w-12 h-12 bg-cyan-900/40 rounded-xl flex items-center justify-center border border-cyan-500/20 shadow-[0_0_15px_rgba(8,145,178,0.3)]">
           <Activity className="w-7 h-7 text-cyan-400" />
         </div>
       </div>
-      
+
       <h2 className="text-3xl font-bold text-center text-white mb-2">
         Đăng nhập
       </h2>
