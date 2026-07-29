@@ -1,0 +1,1914 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import {
+  Users,
+  Award,
+  Plus,
+  Trash2,
+  Save,
+  CheckCircle,
+  Clock,
+  BookOpen,
+  Trophy,
+  Flame,
+  UserCheck,
+  Settings,
+  Sparkles,
+  MapPin,
+  ChevronRight,
+  Zap,
+  Lock,
+  Unlock,
+  Layers,
+  Upload,
+  FileAudio,
+  ShieldAlert,
+  FolderTree,
+  Compass,
+  Route,
+  GitBranch,
+} from "lucide-react";
+import { useToast } from "@/components/ui/Toast";
+import { createClient } from "@/lib/supabase/client";
+import ConfirmModal from "@/components/ui/ConfirmModal";
+
+export default function CreatorCommunityPage() {
+  const [loading, setLoading] = useState(true);
+  const [community, setCommunity] = useState<any>(null);
+  const [members, setMembers] = useState<any[]>([]);
+  const [missions, setMissions] = useState<any[]>([]);
+  const [roadmaps, setRoadmaps] = useState<any[]>([]);
+  const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | "all">("all");
+  const [myLessons, setMyLessons] = useState<any[]>([]);
+  const [topics, setTopics] = useState<any[]>([]);
+  const [activeTab, setActiveTab] = useState<"roadmap" | "missions" | "members" | "settings">("roadmap");
+
+  // Confirm Modal State
+  const [confirmModal, setConfirmModal] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    confirmText?: string;
+    variant?: "danger" | "warning" | "info";
+    onConfirm: () => void;
+  }>({
+    isOpen: false,
+    title: "",
+    message: "",
+    onConfirm: () => {},
+  });
+
+  const openConfirm = (
+    title: string,
+    message: string,
+    onConfirm: () => void,
+    variant: "danger" | "warning" | "info" = "danger",
+    confirmText: string = "Xác Nhận"
+  ) => {
+    setConfirmModal({
+      isOpen: true,
+      title,
+      message,
+      variant,
+      confirmText,
+      onConfirm: () => {
+        onConfirm();
+        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+      },
+    });
+  };
+
+  // Community Settings Form State
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [bannerUrl, setBannerUrl] = useState("");
+  const [logoUrl, setLogoUrl] = useState("");
+  const [isRecruiting, setIsRecruiting] = useState(true);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  // New Roadmap Modal Form
+  const [showRoadmapModal, setShowRoadmapModal] = useState(false);
+  const [roadmapTitle, setRoadmapTitle] = useState("");
+  const [roadmapDesc, setRoadmapDesc] = useState("");
+  const [unlockType, setUnlockType] = useState<"parallel" | "sequential">("parallel");
+  const [prerequisiteRoadmapId, setPrerequisiteRoadmapId] = useState("");
+  const [addingRoadmap, setAddingRoadmap] = useState(false);
+
+  // Visual Overview Path Graph Modal State
+  const [showOverviewModal, setShowOverviewModal] = useState(false);
+
+  // New Mission Modal Form (Có hỗ trợ Tải Audio Mới Trực Tiếp)
+  const [showMissionModal, setShowMissionModal] = useState(false);
+  const [audioMode, setAudioMode] = useState<"existing" | "upload">("existing");
+  const [missionTitle, setMissionTitle] = useState("");
+  const [missionDesc, setMissionDesc] = useState("");
+  const [selectedLessonId, setSelectedLessonId] = useState("");
+  const [targetRoadmapId, setTargetRoadmapId] = useState("");
+  const [pointsReward, setPointsReward] = useState<number | "">(50);
+
+  // Upload Form Fields
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [selectedTopicId, setSelectedTopicId] = useState<string>("");
+  const [isCommunityOnly, setIsCommunityOnly] = useState<boolean>(true);
+  const [isSeekDisabled, setIsSeekDisabled] = useState<boolean>(false);
+
+  const [addingMission, setAddingMission] = useState(false);
+  const [memberSubTab, setMemberSubTab] = useState<"xp" | "streak">("xp");
+
+  const getTierProgressInfo = (totalPoints: number = 0, currentTier: string = "Bronze") => {
+    let rem = totalPoints;
+    let tier = "Bronze";
+    let tierLabel = "🥉 Hạng Đồng";
+
+    // 🥉 Bronze -> Silver: Cần 100,000 XP
+    if (rem >= 100000) {
+      rem -= 100000;
+      tier = "Silver";
+      tierLabel = "🥈 Hạng Bạc";
+
+      // 🥈 Silver -> Gold: Cần cày thêm 700,000 XP nữa
+      if (rem >= 700000) {
+        rem -= 700000;
+        tier = "Gold";
+        tierLabel = "🪙 Hạng Vàng";
+
+        // 🪙 Gold -> Platinum: Cần cày thêm 2,500,000 XP nữa
+        if (rem >= 2500000) {
+          rem -= 2500000;
+          tier = "Platinum";
+          tierLabel = "⚪ Bạch Kim";
+
+          // ⚪ Platinum -> Diamond: Cần cày thêm 10,000,000 XP nữa
+          if (rem >= 10000000) {
+            rem -= 10000000;
+            tier = "Diamond";
+            tierLabel = "💎 Kim Cương";
+          }
+        }
+      }
+    }
+
+    let targetXP = 100000;
+    let nextTierName = "🥈 Hạng Bạc (Cần 100k XP)";
+
+    if (tier === "Silver") {
+      targetXP = 700000;
+      nextTierName = "🪙 Hạng Vàng (Cần thêm 700k XP)";
+    } else if (tier === "Gold") {
+      targetXP = 2500000;
+      nextTierName = "⚪ Bạch Kim (Cần thêm 2.5tr XP)";
+    } else if (tier === "Platinum") {
+      targetXP = 10000000;
+      nextTierName = "💎 Kim Cương (Cần thêm 10tr XP)";
+    } else if (tier === "Diamond") {
+      targetXP = 0;
+      nextTierName = "";
+    }
+
+    const tierPoints = rem; // Điểm tích lũy ở cấp Rank hiện tại (Reset về 0 khi vừa thăng cấp!)
+    const pct = targetXP > 0 ? Math.min(100, Math.floor((tierPoints / targetXP) * 100)) : 100;
+
+    return {
+      tier,
+      tierLabel,
+      tierPoints,
+      targetXP,
+      nextTierName,
+      pct,
+    };
+  };
+
+  const { showToast } = useToast();
+
+  useEffect(() => {
+    fetchCommunityData(false);
+    fetchMyLessons();
+    fetchRoadmaps();
+    fetchTopics();
+  }, []);
+
+  // Polling tự động làm mới trạng thái duyệt ngầm nếu có bài audio đang ở trạng thái chờ duyệt
+  useEffect(() => {
+    const hasPending = missions.some((m) => m.lesson && m.lesson.is_approved === false);
+    if (!hasPending) return;
+
+    const interval = setInterval(() => {
+      fetchCommunityData(true);
+    }, 4000);
+
+    return () => clearInterval(interval);
+  }, [missions]);
+
+  const fetchTopics = async () => {
+    try {
+      const supabase = createClient();
+      const { data } = await supabase.from("topics").select("id, name").order("name");
+      setTopics(data || []);
+      if (data && data.length > 0) {
+        setSelectedTopicId((prev) => prev || data[0].id);
+      }
+    } catch (e) { }
+  };
+
+  const fetchRoadmaps = async () => {
+    try {
+      const res = await fetch("/api/creator/community/roadmaps");
+      const data = await res.json();
+      setRoadmaps(data.roadmaps || []);
+    } catch (e) {
+      console.error("Lỗi tải danh sách lộ trình:", e);
+    }
+  };
+
+  const fetchCommunityData = async (keepTab = true) => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/creator/community");
+      const data = await res.json();
+      if (data.community) {
+        setCommunity(data.community);
+        setName(data.community.name || "");
+        setDescription(data.community.description || "");
+        setBannerUrl(data.community.banner_url || "");
+        setLogoUrl(data.community.logo_url || "");
+        setIsRecruiting(data.community.is_recruiting ?? true);
+        if (!keepTab) setActiveTab("roadmap");
+      } else {
+        setActiveTab("settings");
+      }
+      setMembers(data.members || []);
+      setMissions(data.missions || []);
+    } catch (e) {
+      console.error("Lỗi tải dữ liệu cộng đồng:", e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchMyLessons = async () => {
+    try {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        const { data: lessons } = await supabase
+          .from("lessons")
+          .select("id, title")
+          .eq("creator_id", user.id)
+          .order("created_at", { ascending: false });
+        setMyLessons(lessons || []);
+      }
+    } catch (e) { }
+  };
+
+  const handleCreateRoadmap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!roadmapTitle.trim()) {
+      showToast("error", "Vui lòng nhập tên Lộ trình");
+      return;
+    }
+    setAddingRoadmap(true);
+    try {
+      const res = await fetch("/api/creator/community/roadmaps", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: roadmapTitle,
+          description: roadmapDesc,
+          unlock_type: unlockType,
+          prerequisite_roadmap_id: unlockType === "sequential" ? prerequisiteRoadmapId : null,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast("success", "Đã tạo Lộ Trình mới thành công!");
+        setShowRoadmapModal(false);
+        setRoadmapTitle("");
+        setRoadmapDesc("");
+        setUnlockType("parallel");
+        setPrerequisiteRoadmapId("");
+        await fetchRoadmaps();
+        if (data.roadmap?.id) {
+          setSelectedRoadmapId(data.roadmap.id);
+        }
+      } else {
+        showToast("error", data.error || "Không thể tạo Lộ trình");
+      }
+    } catch (e: any) {
+      showToast("error", e.message || "Lỗi tạo Lộ trình");
+    } finally {
+      setAddingRoadmap(false);
+    }
+  };
+
+  const handleDeleteRoadmap = (roadmapId: string) => {
+    openConfirm(
+      "Xóa Lộ Trình Học",
+      "Xóa Lộ Trình này sẽ xóa tất cả các Chặng học bên trong. Bạn có chắc chắn muốn xóa không?",
+      async () => {
+        try {
+          const res = await fetch(`/api/creator/community/roadmaps?roadmap_id=${roadmapId}`, {
+            method: "DELETE",
+          });
+          if (res.ok) {
+            showToast("success", "Đã xóa Lộ trình");
+            fetchRoadmaps();
+            fetchCommunityData(true);
+          } else {
+            showToast("error", "Không thể xóa Lộ trình");
+          }
+        } catch (e: any) {
+          showToast("error", e.message || "Lỗi xóa Lộ trình");
+        }
+      }
+    );
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) {
+      showToast("error", "Vui lòng nhập tên Cộng đồng");
+      return;
+    }
+    setSavingSettings(true);
+    try {
+      const res = await fetch("/api/creator/community", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          description,
+          banner_url: bannerUrl,
+          logo_url: logoUrl,
+          is_recruiting: isRecruiting,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast("success", "Đã lưu thông tin Cộng đồng thành công!");
+        setCommunity(data.community);
+        setActiveTab("roadmap");
+      } else {
+        showToast("error", data.error || "Không thể lưu cài đặt");
+      }
+    } catch (e: any) {
+      showToast("error", e.message || "Lỗi lưu cài đặt");
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleCreateMission = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!missionTitle.trim()) {
+      showToast("error", "Vui lòng nhập tiêu đề bài đọc / chặng lộ trình");
+      return;
+    }
+    setAddingMission(true);
+    try {
+      let finalLessonId = selectedLessonId || null;
+
+      // XỬ LÝ UPLOAD AUDIO TRỰC TIẾP TRONG MODAL NẾU CHỌN CHẾ ĐỘ UPLOAD
+      if (audioMode === "upload") {
+        if (!selectedTopicId) {
+          showToast("error", "⚠️ Vui lòng chọn Chủ Đề (Topic) cho bài đọc trước khi tải lên!");
+          setAddingMission(false);
+          return;
+        }
+
+        if (!uploadFile) {
+          showToast("error", "Vui lòng chọn file audio để tải lên");
+          setAddingMission(false);
+          return;
+        }
+
+        const supabase = createClient();
+        const { data: { user } } = await supabase.auth.getUser();
+
+        if (!user) {
+          showToast("error", "Chưa đăng nhập");
+          setAddingMission(false);
+          return;
+        }
+
+        // Upload file audio lên Supabase storage bucket 'audio-lessons'
+        const fileExt = uploadFile.name.split(".").pop();
+        const fileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
+        const filePath = `${user.id}/${fileName}`;
+
+        const { error: uploadErr } = await supabase.storage
+          .from("audio-lessons")
+          .upload(filePath, uploadFile);
+
+        if (uploadErr) {
+          showToast("error", "Lỗi tải file audio lên Storage: " + uploadErr.message);
+          setAddingMission(false);
+          return;
+        }
+
+        const { data: { publicUrl } } = supabase.storage.from("audio-lessons").getPublicUrl(filePath);
+
+        // Tạo bản ghi bài học mới trong bảng lessons (đặt is_approved: false ban đầu để hiển thị chờ duyệt)
+        const { data: newLesson, error: insertLessonErr } = await supabase
+          .from("lessons")
+          .insert({
+            creator_id: user.id,
+            topic_id: selectedTopicId || null,
+            title: missionTitle.trim(),
+            description: missionDesc || "",
+            audio_url: publicUrl,
+            is_community_only: isCommunityOnly,
+            is_seek_disabled: true,
+            is_approved: false,
+            is_hidden: false,
+          })
+          .select()
+          .single();
+
+        if (insertLessonErr || !newLesson) {
+          showToast("error", "Lỗi tạo bài học: " + (insertLessonErr?.message || ""));
+          setAddingMission(false);
+          return;
+        }
+
+        finalLessonId = newLesson.id;
+
+        // Kích hoạt kiểm duyệt hệ thống chạy ngầm bất đồng bộ Multimodal AI (Giống trang Upload Audio chính)
+        fetch("/api/creator/lessons/moderate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            lesson_id: newLesson.id,
+            file_path: filePath,
+            title: missionTitle.trim(),
+            description: missionDesc || "",
+            topic_id: selectedTopicId || null,
+            has_quiz: false,
+            unassigned_questions_count: 0,
+          }),
+        }).catch((aiErr) => {
+          console.warn("Background moderation trigger error:", aiErr);
+        });
+
+        fetchMyLessons();
+      }
+
+      // Tạo Nhiệm vụ / Chặng Lộ trình ngay lập tức
+      const res = await fetch("/api/creator/community/missions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: missionTitle,
+          description: missionDesc,
+          lesson_id: finalLessonId,
+          roadmap_id: targetRoadmapId || null,
+          points_reward: Number(pointsReward) || 50,
+        }),
+      });
+
+      const contentType = res.headers.get("content-type");
+      let data: any = {};
+      if (contentType && contentType.includes("application/json")) {
+        data = await res.json();
+      } else {
+        const text = await res.text();
+        showToast("error", "Lỗi hệ thống: " + (text?.slice(0, 100) || "Không thể phản hồi"));
+        return;
+      }
+
+      if (res.ok && data.success) {
+        showToast("success", audioMode === "upload" ? "🚀 Đã tải lên Audio & chạy ngầm!" : "Đã thêm Chặng thành công!");
+        setShowMissionModal(false);
+        setMissionTitle("");
+        setMissionDesc("");
+        setSelectedLessonId("");
+        setUploadFile(null);
+        setPointsReward(50);
+        await fetchCommunityData(true);
+      } else {
+        showToast("error", data.error || "Không thể giao nhiệm vụ");
+      }
+    } catch (e: any) {
+      showToast("error", e.message || "Lỗi giao nhiệm vụ");
+    } finally {
+      setAddingMission(false);
+    }
+  };
+
+  const handleDeleteMission = (missionId: string) => {
+    openConfirm(
+      "Xóa Chặng Lộ Trình",
+      "Bạn có chắc chắn muốn xóa Chặng Lộ Trình này không?",
+      async () => {
+        try {
+          const res = await fetch(`/api/creator/community/missions?mission_id=${missionId}`, {
+            method: "DELETE",
+          });
+          if (res.ok) {
+            showToast("success", "Đã xóa Chặng Lộ Trình");
+            fetchCommunityData(true);
+          } else {
+            showToast("error", "Không thể xóa Chặng Lộ Trình");
+          }
+        } catch (e: any) {
+          showToast("error", e.message || "Lỗi xóa");
+        }
+      }
+    );
+  };
+
+  const handleAutoGenerateRoadmap = () => {
+    if (myLessons.length === 0) {
+      showToast("error", "Bạn chưa đăng bài audio nào để sinh Lộ Trình!");
+      return;
+    }
+
+    openConfirm(
+      "⚡ Tự Động Sinh Lộ Trình Học",
+      "Tự động tạo các Chặng Lộ Trình Học từ danh sách các Bài đọc trên Kênh của bạn?",
+      async () => {
+        setAddingMission(true);
+        try {
+          const recentLessons = myLessons.slice(0, 5);
+          for (let i = 0; i < recentLessons.length; i++) {
+            const lesson = recentLessons[i];
+            await fetch("/api/creator/community/missions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                title: `Chặng ${i + 1}: ${lesson.title}`,
+                description: `Hoàn thành bài đọc Chặng ${i + 1} để nâng cao kiến thức và nhận +50 XP thi đua cho Kênh!`,
+                lesson_id: lesson.id,
+                points_reward: 50,
+              }),
+            });
+          }
+          showToast("success", `🎉 Đã tạo thành công Lộ Trình ${recentLessons.length} Chặng từ bài đọc Kênh!`);
+          fetchCommunityData(true);
+        } catch (e: any) {
+          showToast("error", e.message || "Lỗi sinh lộ trình");
+        } finally {
+          setAddingMission(false);
+        }
+      },
+      "info",
+      "Tạo Lộ Trình Ngay"
+    );
+  };
+
+  const [dissolving, setDissolving] = useState(false);
+
+  const handleDissolveCommunity = () => {
+    openConfirm(
+      "⚠️ CẢNH BÁO GIẢI TÁN CỘNG ĐỒNG",
+      "Bạn có chắc chắn muốn giải tán Cộng đồng Kênh không?\n\nHành động này sẽ XÓA VĨNH VIỄN toàn bộ thông tin Cộng đồng, danh sách Hội viên, điểm thi đua và tất cả Nhiệm vụ đã giao!",
+      async () => {
+        setDissolving(true);
+        try {
+          const res = await fetch("/api/creator/community", { method: "DELETE" });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            showToast("success", data.message);
+            setCommunity(null);
+            setName("");
+            setDescription("");
+            setBannerUrl("");
+            setLogoUrl("");
+          } else {
+            showToast("error", data.error || "Không thể giải tán");
+          }
+        } catch (e: any) {
+          showToast("error", e.message || "Lỗi máy chủ");
+        } finally {
+          setDissolving(false);
+        }
+      },
+      "danger",
+      "Giải Tán Ngay"
+    );
+  };
+
+  const getTierBadge = (tier: string) => {
+    switch (tier) {
+      case "Diamond":
+        return <span className="px-3 py-1 rounded-full text-xs font-black bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">💎 Kim Cương</span>;
+      case "Platinum":
+        return <span className="px-3 py-1 rounded-full text-xs font-black bg-slate-300/20 text-slate-200 border border-slate-300/30">⚪ Bạch Kim</span>;
+      case "Gold":
+        return <span className="px-3 py-1 rounded-full text-xs font-black bg-amber-500/20 text-amber-300 border border-amber-500/30">🪙 Hạng Vàng</span>;
+      case "Silver":
+        return <span className="px-3 py-1 rounded-full text-xs font-black bg-gray-300/20 text-gray-200 border border-gray-300/30">🥈 Hạng Bạc</span>;
+      default:
+        return <span className="px-3 py-1 rounded-full text-xs font-black bg-orange-500/20 text-orange-300 border border-orange-500/30">🥉 Hạng Đồng</span>;
+    }
+  };
+
+  const handleOpenMissionModal = () => {
+    if (roadmaps.length === 0) {
+      showToast("error", "⚠️ Bạn cần tạo Lộ Trình Học trước khi thêm Chặng bài học!");
+      setShowRoadmapModal(true);
+      return;
+    }
+
+    if (selectedRoadmapId !== "all") {
+      setTargetRoadmapId(selectedRoadmapId);
+    } else if (roadmaps.length > 0) {
+      setTargetRoadmapId(roadmaps[0].id);
+    }
+    setShowMissionModal(true);
+  };
+
+  const getEffectiveMissionXP = (m: any) => {
+    const durSec = m.lesson?.duration_seconds;
+    if (durSec != null && Number(durSec) > 0) {
+      const sec = Number(durSec);
+      if (sec < 15) return 0;
+      if (sec < 60) return 10;
+      return Math.round(sec * 1.9);
+    }
+    return m.points_reward > 0 ? m.points_reward : 50;
+  };
+
+  const filteredMissions = selectedRoadmapId === "all"
+    ? missions
+    : missions.filter((m) => m.roadmap_id === selectedRoadmapId);
+
+  return (
+    <div className="space-y-8 pb-16 text-slate-900 dark:text-slate-100">
+      {/* Header Banner */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-slate-900 via-indigo-950 to-purple-950 border border-slate-800 p-8 shadow-xl text-white">
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
+          <div className="flex items-center gap-5">
+            <div className="w-20 h-20 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center text-4xl shadow-inner overflow-hidden flex-shrink-0">
+              {community?.logo_url ? <img src={community.logo_url} alt="Logo" className="w-full h-full object-cover rounded-2xl" /> : "🏰"}
+            </div>
+            <div>
+              <div className="flex items-center gap-3 mb-1">
+                <h1 className="text-2xl md:text-3xl font-extrabold text-white">
+                  {community?.name || "Chưa Khởi Tạo Cộng Đồng Kênh"}
+                </h1>
+                {community && (() => {
+                  const t = getTierProgressInfo(community.total_points || 0, community.tier);
+                  return (
+                    <span className="px-3 py-1 rounded-full text-xs font-black bg-amber-400/20 text-amber-300 border border-amber-400/40">
+                      {t.tierLabel}
+                    </span>
+                  );
+                })()}
+              </div>
+              <p className="text-sm text-slate-300 max-w-xl font-medium">
+                {community?.description || "Xây dựng cộng đồng học tập vững mạnh cho các Độc giả và Hội viên của Kênh bạn."}
+              </p>
+            </div>
+          </div>
+
+          {community && (() => {
+            const t = getTierProgressInfo(community.total_points || 0, community.tier);
+
+            return (
+              <div className="space-y-3 w-full md:w-auto">
+                <div className="flex items-center gap-6 bg-white/10 border border-white/10 p-4 rounded-2xl backdrop-blur-md">
+                  <div className="text-center">
+                    <p className="text-xs text-slate-300 font-medium">Tổng Điểm Tích Lũy</p>
+                    <p className="text-xl font-black text-amber-400 flex items-center justify-center gap-1">
+                      <Flame className="w-5 h-5 text-amber-400 fill-amber-400" />
+                      {(community.total_points || 0).toLocaleString()} XP
+                    </p>
+                  </div>
+                  <div className="w-px h-8 bg-white/20"></div>
+                  <div className="text-center">
+                    <p className="text-xs text-slate-300 font-medium">Số Hội Viên</p>
+                    <p className="text-xl font-black text-cyan-300 flex items-center justify-center gap-1">
+                      <Users className="w-5 h-5 text-cyan-300" />
+                      {members.filter((m) => m.role !== 'owner' && m.user_id !== community?.creator_id).length}
+                    </p>
+                  </div>
+                </div>
+
+                {/* PROGRESS BAR TO NEXT RANK TIER */}
+                {t.nextTierName && (
+                  <div className="p-3 rounded-2xl bg-slate-950/70 border border-white/10 space-y-1.5 min-w-[270px]">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-300">
+                      <span>Nâng rank: <strong className="text-amber-300">{t.nextTierName}</strong></span>
+                      <span className="text-amber-400 font-black">{t.pct}%</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-amber-500 to-yellow-300 rounded-full transition-all duration-500"
+                        style={{ width: `${Math.max(3, t.pct)}%` }}
+                      ></div>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-medium">
+                      <span className="text-emerald-400">⚡ Reset về 0 khi lên rank</span>
+                      <span>{t.tierPoints.toLocaleString()} / {t.targetXP.toLocaleString()} XP</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      </div>
+
+      {/* NAVIGATION TABS */}
+      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 overflow-x-auto">
+        <button
+          onClick={() => setActiveTab("roadmap")}
+          className={`px-5 py-2.5 rounded-xl font-extrabold text-sm flex items-center gap-2 transition-all cursor-pointer ${activeTab === "roadmap"
+            ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
+            : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+        >
+          <MapPin className="w-4 h-4" />
+          🗺️ Quản Lý Đa Lộ Trình ({roadmaps.length})
+        </button>
+
+        <button
+          onClick={() => setActiveTab("missions")}
+          className={`px-5 py-2.5 rounded-xl font-extrabold text-sm flex items-center gap-2 transition-all cursor-pointer ${activeTab === "missions"
+            ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
+            : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+        >
+          <BookOpen className="w-4 h-4" />
+          📋 Nhiệm vụ Bắt buộc ({missions.length})
+        </button>
+
+        <button
+          onClick={() => setActiveTab("members")}
+          className={`px-5 py-2.5 rounded-xl font-extrabold text-sm flex items-center gap-2 transition-all cursor-pointer ${activeTab === "members"
+            ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
+            : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+        >
+          <Users className="w-4 h-4" />
+          👥 Hội viên ({members.length})
+        </button>
+
+        <button
+          onClick={() => setActiveTab("settings")}
+          className={`px-5 py-2.5 rounded-xl font-extrabold text-sm flex items-center gap-2 transition-all cursor-pointer ${activeTab === "settings"
+            ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
+            : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+        >
+          <Settings className="w-4 h-4" />
+          ⚙️ Thiết lập Cộng đồng
+        </button>
+      </div>
+
+      {/* TAB 1: LEARNING ROADMAP */}
+      {activeTab === "roadmap" && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Layers className="w-5 h-5 text-purple-600 dark:text-purple-400" />
+                Hệ Thống Đa Lộ Trình Học Tập Cộng Đồng
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                Tạo các Lộ Trình Học mở khóa Song Song (tự do) hoặc Mở Tuần Tự (cần hoàn thành Lộ Trình trước)
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                onClick={() => setShowOverviewModal(true)}
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-extrabold text-xs flex items-center gap-2 shadow-md cursor-pointer transition-all"
+              >
+                <Compass className="w-4 h-4 text-amber-300" />
+                🗺️ Sơ Đồ Đường Đi
+              </button>
+
+              <button
+                onClick={handleOpenMissionModal}
+                className="px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-extrabold text-xs flex items-center gap-2 shadow-md cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                + Thêm Chặng Mới
+              </button>
+
+              <button
+                onClick={() => setShowRoadmapModal(true)}
+                className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-extrabold text-xs flex items-center gap-2 shadow-md cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                + Tạo Lộ Trình Mới
+              </button>
+            </div>
+          </div>
+
+          {/* KHUNG HƯỚNG DẪN & LƯU Ý TÍCH ĐIỂM XP DÀNH CHO CHỦ KÊNH */}
+          <div className="p-6 rounded-3xl bg-gradient-to-r from-slate-900 via-indigo-950 to-purple-950 border border-slate-800 text-white shadow-xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-amber-400/20 border border-amber-400/30 flex items-center justify-center text-amber-400 font-black text-lg flex-shrink-0">
+                💡
+              </div>
+              <div>
+                <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+                  Cách Tích Điểm XP & Lưu Ý Dành Cho Chủ Kênh
+                </h3>
+                <p className="text-xs text-slate-300 font-medium">
+                  Hiểu rõ quy chuẩn tích điểm XP của Độc giả để thiết kế bài học & phát triển Kênh hiệu quả nhất
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs font-medium pt-1">
+              <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-1.5">
+                <p className="font-extrabold text-amber-400 text-sm flex items-center gap-1.5">
+                  ⏱️ 1. Công Thức Quy Đổi XP
+                </p>
+                <div className="text-slate-300 leading-relaxed space-y-1">
+                  <p>• <strong>Bài &lt; 15 giây:</strong> 0 XP (không tính điểm).</p>
+                  <p>• <strong>Bài 15s – 59s:</strong> +10 XP.</p>
+                  <p>• <strong>Bài ≥ 1 phút:</strong> Tổng số giây × 1.9 (VD: 1p39s = 99s × 1.9 = <strong>188 XP</strong>; 3p55s = 235s × 1.9 = <strong>447 XP</strong>).</p>
+                  <p className="text-amber-300 italic pt-1">👉 Bài đọc càng dài & sâu sắc ➔ XP Kênh nhận càng nhiều!</p>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-1.5">
+                <p className="font-extrabold text-cyan-300 text-sm flex items-center gap-1.5">
+                  🎧 2. Điều Kiện Nhận XP Của Độc Giả
+                </p>
+                <div className="text-slate-300 leading-relaxed space-y-1">
+                  <p>• <strong>Cấm Tua Audio:</strong> Tự động bật 100%. Độc giả buộc phải nghe thực tế từ đầu tới cuối.</p>
+                  <p>• <strong>Trần 15,000 XP/ngày:</strong> Mỗi Độc giả đóng góp tối đa 15,000 XP / ngày cho Kênh.</p>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-1.5">
+                <p className="font-extrabold text-purple-300 text-sm flex items-center gap-1.5">
+                  🏆 3. Cộng Điểm Đua Top Mùa Giải
+                </p>
+                <div className="text-slate-300 leading-relaxed space-y-1">
+                  <p>• <strong>Cộng dồn 100%:</strong> XP Độc giả kiếm được sẽ cộng thẳng vào Tổng Điểm Mùa Giải của Kênh.</p>
+                  <p>• <strong>Thăng hạng Kênh:</strong> Tích lũy XP giúp Kênh nâng hạng Tier &amp; leo Rank Bảng Vàng!</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* ROADMAP CARDS & SELECTOR TABS */}
+          <div className="flex items-center gap-3 overflow-x-auto pb-2">
+            <button
+              onClick={() => setSelectedRoadmapId("all")}
+              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${selectedRoadmapId === "all"
+                ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-md"
+                : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800"
+                }`}
+            >
+              🏰 Tất cả Chặng ({missions.length})
+            </button>
+
+            {roadmaps.map((rm) => (
+              <div
+                key={rm.id}
+                onClick={() => setSelectedRoadmapId(rm.id)}
+                className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center gap-2 border ${selectedRoadmapId === rm.id
+                  ? "bg-purple-600 text-white border-purple-600 shadow-md"
+                  : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800"
+                  }`}
+              >
+                {rm.unlock_type === "sequential" ? (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-500 text-[10px] font-black flex items-center gap-1">
+                    <Lock className="w-3 h-3" /> Tuần Tự
+                  </span>
+                ) : (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-400/20 text-emerald-500 text-[10px] font-black flex items-center gap-1">
+                    <Unlock className="w-3 h-3" /> Song Song
+                  </span>
+                )}
+                <span>{rm.title}</span>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDeleteRoadmap(rm.id);
+                  }}
+                  className="text-gray-400 hover:text-red-500 ml-1"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* MISSION / ROADMAP STEPS PATH */}
+          {roadmaps.length === 0 ? (
+            <div className="p-12 text-center rounded-3xl border-2 border-dashed border-purple-300 dark:border-purple-800 bg-purple-50/50 dark:bg-purple-950/20 space-y-4">
+              <div className="w-16 h-16 rounded-2xl bg-purple-600 text-white flex items-center justify-center mx-auto text-2xl shadow-lg shadow-purple-600/30">
+                🏰
+              </div>
+              <h3 className="text-xl font-black text-slate-900 dark:text-white">
+                Chưa Có Lộ Trình Học Nào Được Khởi Tạo
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto font-medium">
+                Bạn cần khởi tạo Lộ Trình Học đầu tiên (Song Song hoặc Tuần Tự) trước khi có thể giao các Chặng bài học Audio cho Hội viên!
+              </p>
+              <button
+                onClick={() => setShowRoadmapModal(true)}
+                className="px-6 py-3 rounded-2xl bg-purple-600 hover:bg-purple-500 text-white font-black text-xs inline-flex items-center gap-2 cursor-pointer shadow-lg shadow-purple-600/30 transition-all hover:scale-105"
+              >
+                <Plus className="w-4 h-4" />
+                + Tạo Lộ Trình Học Đầu Tiên Ngay
+              </button>
+            </div>
+          ) : filteredMissions.length === 0 ? (
+            <div className="p-12 text-center rounded-3xl border-2 border-dashed border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+              <div className="w-16 h-16 rounded-2xl bg-purple-100 dark:bg-purple-950 text-purple-600 border border-purple-200 dark:border-purple-800 flex items-center justify-center mx-auto text-2xl">
+                🗺️
+              </div>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">Chưa có Chặng nào trong Lộ trình này</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                Bấm "+ Thêm Chặng Mới" để gán hoặc tải lên bài đọc Audio cho Lộ Trình này!
+              </p>
+              <button
+                onClick={handleOpenMissionModal}
+                className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-xs inline-flex items-center gap-2 cursor-pointer"
+              >
+                + Thêm Chặng Bài Học Đầu Tiên
+              </button>
+            </div>
+          ) : (
+            <div className="relative pl-6 space-y-6 before:absolute before:left-[19px] before:top-4 before:bottom-4 before:w-0.5 before:bg-gradient-to-b before:from-purple-500 before:via-indigo-500 before:to-emerald-500">
+              {filteredMissions.map((m, idx) => (
+                <div key={m.id} className="relative flex items-start gap-5 p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-all">
+                  {/* Step Node Circle */}
+                  <div className="absolute -left-[27px] top-5 w-10 h-10 rounded-full bg-purple-600 text-white font-black text-sm flex items-center justify-center shadow-lg border-2 border-white dark:border-slate-900 z-10">
+                    {idx + 1}
+                  </div>
+
+                  <div className="flex-1 pl-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300 font-extrabold text-[11px]">
+                        Chặng #{idx + 1}
+                      </span>
+                      <span className="font-black text-amber-600 dark:text-amber-400 text-xs">
+                        +{getEffectiveMissionXP(m)} XP
+                      </span>
+                    </div>
+
+                    <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                      {m.title}
+                    </h4>
+                    {m.description && (
+                      <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">
+                        {m.description}
+                      </p>
+                    )}
+
+                    {m.lesson && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200">
+                          <BookOpen className="w-3.5 h-3.5 text-purple-600" />
+                          Audio: {m.lesson.title}
+                        </div>
+
+                        {/* TRẠNG THÁI AI KIỂM DUYỆT NGẦM TỰ ĐỘNG LÀM MỚI REALTIME */}
+                        {m.lesson.is_approved === false ? (
+                          <span className="px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-xs font-black animate-pulse flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 animate-spin text-amber-500" />
+                            ⏳ Đang chờ duyệt
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-xs font-black flex items-center gap-1.5">
+                            <CheckCircle className="w-3.5 h-3.5 text-emerald-500" />
+                            ✓ Đã duyệt & Lên sóng
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    onClick={() => handleDeleteMission(m.id)}
+                    className="p-2 rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: MANDATORY MISSIONS (NHIỆM VỤ BẮT BUỘC) */}
+      {activeTab === "missions" && (
+        <div className="space-y-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <BookOpen className="w-5 h-5 text-purple-600 dark:text-purple-400" />
+                Danh sách Nhiệm vụ Học tập Bắt buộc
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Các bài học / quiz Hội viên cần hoàn thành để đem điểm thi đua về cho Kênh</p>
+            </div>
+            <button
+              onClick={handleOpenMissionModal}
+              className="px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-extrabold text-xs flex items-center gap-2 shadow-md cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Giao Nhiệm vụ mới
+            </button>
+          </div>
+
+          {missions.length === 0 ? (
+            <div className="p-12 text-center rounded-3xl border-2 border-dashed border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+              <BookOpen className="w-12 h-12 text-slate-400 mx-auto" />
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">Chưa có nhiệm vụ bắt buộc nào</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                Hãy giao bài học bắt buộc để các Hội viên thi đua tích điểm cho Cộng đồng!
+              </p>
+              <button
+                onClick={handleOpenMissionModal}
+                className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
+              >
+                Giao nhiệm vụ đầu tiên
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {missions.map((m) => (
+                <div key={m.id} className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="font-extrabold text-slate-900 dark:text-white text-base">{m.title}</h3>
+                    <span className="px-2.5 py-1 rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 font-black text-xs border border-amber-300 dark:border-amber-700 flex-shrink-0">
+                      +{getEffectiveMissionXP(m)} XP
+                    </span>
+                  </div>
+
+                  {m.description && <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">{m.description}</p>}
+
+                  {m.lesson && (
+                    <div className="space-y-2">
+                      <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center justify-between">
+                        <span className="flex items-center gap-2">
+                          <BookOpen className="w-4 h-4 text-purple-600" />
+                          Yêu cầu nghe: {m.lesson.title}
+                        </span>
+
+                        {m.lesson.is_approved === false ? (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-[10px] font-black animate-pulse flex items-center gap-1">
+                            <Clock className="w-3 h-3 animate-spin text-amber-500" /> ⏳...
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-[10px] font-black flex items-center gap-1">
+                            <CheckCircle className="w-3 h-3 text-emerald-500" /> ✓ Đã duyệt
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 font-medium">
+                    <span>Đăng ngày: {new Date(m.created_at).toLocaleDateString("vi-VN")}</span>
+                    <button
+                      onClick={() => handleDeleteMission(m.id)}
+                      className="text-red-500 hover:underline font-bold cursor-pointer"
+                    >
+                      Xóa
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: INTERNAL COMMUNITY LEADERBOARD & MEMBERS ROSTER */}
+      {activeTab === "members" && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Trophy className="w-5 h-5 text-amber-500" />
+                Đua Top Nội Bộ Kênh & Danh Sách Hội Viên
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                Vinh danh các Độc giả gánh đội xuất sắc nhất và bảng xếp hạng thành viên Kênh bạn
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <button
+                onClick={() => setMemberSubTab("xp")}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  memberSubTab === "xp"
+                    ? "bg-purple-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-400"
+                }`}
+              >
+                🏆 Top Gánh Đội (+XP)
+              </button>
+              <button
+                onClick={() => setMemberSubTab("streak")}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  memberSubTab === "streak"
+                    ? "bg-purple-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-400"
+                }`}
+              >
+                🔥 Thánh Chăm Chỉ
+              </button>
+            </div>
+          </div>
+
+          {(() => {
+            const nonOwnerMembers = members.filter(
+              (m) => m.role !== "owner" && m.user_id !== community?.creator_id
+            );
+
+            if (nonOwnerMembers.length === 0) {
+              return (
+                <div className="p-12 text-center rounded-3xl border-2 border-dashed border-purple-300 dark:border-purple-800 bg-purple-50/50 dark:bg-purple-950/20 space-y-3">
+                  <div className="w-16 h-16 rounded-2xl bg-purple-600 text-white flex items-center justify-center mx-auto text-2xl shadow-lg shadow-purple-600/30">
+                    👥
+                  </div>
+                  <h3 className="text-xl font-black text-slate-900 dark:text-white">
+                    Chưa Có Hội Viên Đua Top Ngoài Bạn (Chủ Kênh)
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto font-medium">
+                    Chủ Kênh đóng vai trò Quản Lý và không tham gia tính điểm đua top. Hãy kêu gọi các Độc giả &amp; Hội viên gia nhập Cộng đồng để bắt đầu đua top cày điểm gánh đội nhé!
+                  </p>
+                </div>
+              );
+            }
+
+            const sortedMembers = [...nonOwnerMembers].sort((a, b) => {
+              if (memberSubTab === "streak") {
+                return (b.streak_count || 0) - (a.streak_count || 0);
+              }
+              return (b.points_contributed || 0) - (a.points_contributed || 0);
+            });
+
+            return (
+              <div className="space-y-6">
+                {/* TOP 3 INTERNAL MEMBER PODIUM */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* TOP 1 MEMBER */}
+                  {sortedMembers[0] && (
+                    <div className="p-5 rounded-3xl bg-slate-900 border-2 border-amber-400 shadow-xl flex items-center gap-4 relative overflow-hidden text-white">
+                      <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-300 to-amber-500 text-slate-950 font-black text-xl flex items-center justify-center shadow-md flex-shrink-0 border border-amber-200">
+                        🥇
+                      </span>
+                      <div className="flex-1 truncate">
+                        <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] uppercase shadow-sm">
+                          🥇 Đại Tướng Gánh Đội
+                        </span>
+                        <h4 className="font-extrabold text-white text-base truncate mt-1">
+                          {sortedMembers[0].profile?.full_name || sortedMembers[0].profile?.username || "Độc giả #1"}
+                        </h4>
+                        <p className="text-xs text-amber-300 font-extrabold mt-0.5">
+                          +{(sortedMembers[0].points_contributed || 0).toLocaleString()} XP • 🔥 {sortedMembers[0].streak_count || 0} ngày
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TOP 2 MEMBER */}
+                  {sortedMembers[1] && (
+                    <div className="p-5 rounded-3xl bg-slate-900 border border-slate-700 shadow-md flex items-center gap-4 relative text-white">
+                      <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-slate-200 to-slate-400 text-slate-950 font-black text-xl flex items-center justify-center shadow-md flex-shrink-0 border border-slate-100">
+                        🥈
+                      </span>
+                      <div className="flex-1 truncate">
+                        <span className="px-2.5 py-0.5 rounded-full bg-slate-300 text-slate-950 font-black text-[10px] uppercase shadow-sm">
+                          🥈 Phó Tướng Gánh Đội
+                        </span>
+                        <h4 className="font-extrabold text-white text-base truncate mt-1">
+                          {sortedMembers[1].profile?.full_name || sortedMembers[1].profile?.username || "Độc giả #2"}
+                        </h4>
+                        <p className="text-xs text-slate-300 font-extrabold mt-0.5">
+                          +{(sortedMembers[1].points_contributed || 0).toLocaleString()} XP • 🔥 {sortedMembers[1].streak_count || 0} ngày
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TOP 3 MEMBER */}
+                  {sortedMembers[2] && (
+                    <div className="p-5 rounded-3xl bg-slate-900 border border-amber-900/60 shadow-md flex items-center gap-4 relative text-white">
+                      <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-700 to-amber-900 text-white font-black text-xl flex items-center justify-center shadow-md flex-shrink-0 border border-amber-600">
+                        🥉
+                      </span>
+                      <div className="flex-1 truncate">
+                        <span className="px-2.5 py-0.5 rounded-full bg-amber-700 text-white font-black text-[10px] uppercase shadow-sm">
+                          🥉 Tiên Phong Gánh Đội
+                        </span>
+                        <h4 className="font-extrabold text-white text-base truncate mt-1">
+                          {sortedMembers[2].profile?.full_name || sortedMembers[2].profile?.username || "Độc giả #3"}
+                        </h4>
+                        <p className="text-xs text-amber-400 font-extrabold mt-0.5">
+                          +{(sortedMembers[2].points_contributed || 0).toLocaleString()} XP • 🔥 {sortedMembers[2].streak_count || 0} ngày
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* TABLE MEMBERS WITH VIP BADGES */}
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 text-xs font-bold uppercase tracking-wider">
+                        <th className="p-4 text-center">Hạng</th>
+                        <th className="p-4">Hội Viên</th>
+                        <th className="p-4">Danh Hiệu Nội Bộ</th>
+                        <th className="p-4 text-center">Chuỗi Streak</th>
+                        <th className="p-4 text-right">Điểm Đóng Góp</th>
+                        <th className="p-4 text-right">Quản Lý</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                      {sortedMembers.map((m, idx) => (
+                        <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                          <td className="p-4 text-center font-black text-slate-700 dark:text-slate-300">
+                            {idx === 0 ? "🥇 #1" : idx === 1 ? "🥈 #2" : idx === 2 ? "🥉 #3" : `#${idx + 1}`}
+                          </td>
+                          <td className="p-4">
+                            <div className="flex items-center gap-3">
+                              <div className="w-9 h-9 rounded-full bg-purple-100 dark:bg-purple-950 border border-purple-200 dark:border-purple-800 flex items-center justify-center font-bold text-purple-700 dark:text-purple-300 text-xs">
+                                {m.profile?.full_name?.charAt(0) || "U"}
+                              </div>
+                              <div>
+                                <p className="font-bold text-slate-900 dark:text-white">
+                                  {m.profile?.full_name || m.profile?.username || "Độc giả ALS"}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="p-4">
+                            {idx === 0 ? (
+                              <span className="px-2.5 py-1 rounded-md bg-amber-400/20 text-amber-600 dark:text-amber-400 border border-amber-400/40 text-xs font-black">🥇 Đại Tướng Gánh Đội</span>
+                            ) : idx === 1 ? (
+                              <span className="px-2.5 py-1 rounded-md bg-slate-300/20 text-slate-700 dark:text-slate-300 border border-slate-300/40 text-xs font-black">🥈 Phó Tướng Gánh Đội</span>
+                            ) : idx === 2 ? (
+                              <span className="px-2.5 py-1 rounded-md bg-amber-700/20 text-amber-700 dark:text-amber-300 border border-amber-700/40 text-xs font-black">🥉 Tiên Phong Gánh Đội</span>
+                            ) : (m.streak_count || 0) >= 7 ? (
+                              <span className="px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold">🔥 Thánh Chăm Chỉ</span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-bold">Hội viên</span>
+                            )}
+                          </td>
+                          <td className="p-4 text-center font-bold text-amber-600 dark:text-amber-400">
+                            🔥 {m.streak_count || 0} ngày
+                          </td>
+                          <td className="p-4 text-right font-black text-purple-600 dark:text-purple-400">
+                            +{(m.points_contributed || 0).toLocaleString()} XP
+                          </td>
+                          <td className="p-4 text-right">
+                            <button
+                              onClick={() => {
+                                const name = m.profile?.full_name || m.profile?.username || "Độc giả";
+                                openConfirm(
+                                  "Kick Hội Viên Khỏi Cộng Đồng",
+                                  `Bạn có chắc chắn muốn XÓA hội viên "${name}" khỏi Cộng đồng Kênh không?`,
+                                  async () => {
+                                    try {
+                                      const res = await fetch("/api/communities/join", {
+                                        method: "POST",
+                                        headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({
+                                          community_id: community.id,
+                                          action: "kick",
+                                          target_user_id: m.user_id,
+                                        }),
+                                      });
+                                      const data = await res.json();
+                                      if (res.ok && data.success) {
+                                        showToast("success", data.message);
+                                        fetchCommunityData();
+                                      } else {
+                                        showToast("error", data.error || "Không thể kick hội viên");
+                                      }
+                                    } catch (e: any) {
+                                      showToast("error", e.message || "Lỗi thao tác");
+                                    }
+                                  },
+                                  "danger",
+                                  "Kick Hội Viên"
+                                );
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold transition-all cursor-pointer"
+                            >
+                              ❌ Kick
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* TAB 4: COMMUNITY SETTINGS */}
+      {activeTab === "settings" && (
+        <form onSubmit={handleSaveSettings} className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5 max-w-2xl shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
+            <div>
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white">Thiết lập Thông tin Cộng đồng</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Tạo hoặc thay đổi thông tin nhận diện Cộng đồng của Kênh</p>
+            </div>
+            {!community && (
+              <span className="px-3 py-1 rounded-full bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300 border border-purple-200 dark:border-purple-800 text-xs font-bold">Tạo mới</span>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1.5">Tên Cộng đồng / Hội viên *</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="VD: Hội Những Người Yêu Sách Nói ALS"
+              required
+              className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500 font-medium"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1.5">Mô tả Cộng đồng</label>
+            <textarea
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Giới thiệu mục tiêu của Cộng đồng Kênh..."
+              className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500 font-medium"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1.5">Link Biểu Tượng (Logo URL)</label>
+            <input
+              type="text"
+              value={logoUrl}
+              onChange={(e) => setLogoUrl(e.target.value)}
+              placeholder="https://..."
+              className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-medium"
+            />
+          </div>
+
+          <div className="flex items-center justify-between p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+            <div>
+              <p className="font-bold text-slate-900 dark:text-white text-sm">Mở đăng ký Hội viên mới</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Cho phép các Độc giả khác tìm thấy và tự do tham gia vào Cộng đồng này</p>
+            </div>
+            <input
+              type="checkbox"
+              checked={isRecruiting}
+              onChange={(e) => setIsRecruiting(e.target.checked)}
+              className="w-5 h-5 accent-purple-600 cursor-pointer"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={savingSettings}
+            className="w-full py-3.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-purple-600/30 transition-all disabled:opacity-50 cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            {savingSettings ? "Đang lưu..." : community ? "Cập Nhật Thông Tin Cộng Đồng" : "KÍCH HOẠT VÀ TẠO CỘNG ĐỒNG KÊNH"}
+          </button>
+
+          {/* Vùng Nguy Hiểm: Giải Tán Cộng Đồng */}
+          {community && (
+            <div className="pt-6 border-t border-red-500/20 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-red-500/10 border border-red-500/20">
+                <div>
+                  <p className="font-extrabold text-red-600 dark:text-red-400 text-sm">Vùng nguy hiểm: Giải tán Cộng đồng</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Xóa vĩnh viễn Cộng đồng Kênh, danh sách Hội viên và tất cả các Nhiệm vụ thi đua liên quan khỏi CSDL.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDissolveCommunity}
+                  disabled={dissolving}
+                  className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-extrabold text-xs shadow-md transition-all disabled:opacity-50 cursor-pointer flex-shrink-0"
+                >
+                  {dissolving ? "Đang giải tán..." : "🔥 Giải Tán Cộng Đồng"}
+                </button>
+              </div>
+            </div>
+          )}
+        </form>
+      )}
+
+      {/* MODAL 1: CREATE ROADMAP MODAL */}
+      {showRoadmapModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+          <div className="w-full max-w-lg p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5 animate-scale-up">
+            <h3 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <Layers className="w-5 h-5 text-purple-600" />
+              Tạo Lộ Trình Học Tập Mới
+            </h3>
+
+            <form onSubmit={handleCreateRoadmap} className="space-y-4">
+              <div>
+                <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1">Tên Lộ Trình *</label>
+                <input
+                  type="text"
+                  value={roadmapTitle}
+                  onChange={(e) => setRoadmapTitle(e.target.value)}
+                  placeholder="VD: Lộ Trình Chuyên Sâu 2026"
+                  required
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-medium"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1">Mô tả Lộ Trình</label>
+                <textarea
+                  rows={2}
+                  value={roadmapDesc}
+                  onChange={(e) => setRoadmapDesc(e.target.value)}
+                  placeholder="Mục tiêu kiến thức của Lộ trình..."
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-medium"
+                />
+              </div>
+
+              {/* CHẾ ĐỘ MỞ KHÓA: SONG SONG HOẶC TUẦN TỰ */}
+              <div className="space-y-2 pt-1">
+                <label className="block text-sm font-bold text-slate-900 dark:text-slate-200">Chế độ Mở Khóa Lộ Trình *</label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label
+                    onClick={() => setUnlockType("parallel")}
+                    className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 ${unlockType === "parallel"
+                      ? "bg-purple-50 dark:bg-purple-950/40 border-purple-500"
+                      : "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
+                      }`}
+                  >
+                    <input
+                      type="radio"
+                      name="unlockType"
+                      checked={unlockType === "parallel"}
+                      onChange={() => setUnlockType("parallel")}
+                      className="mt-1 accent-purple-600"
+                    />
+                    <div>
+                      <p className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-1">
+                        <Unlock className="w-3.5 h-3.5 text-emerald-500" /> Song Song (Tự Do)
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Hội viên có thể học ngay không cần điều kiện</p>
+                    </div>
+                  </label>
+
+                  <label
+                    onClick={() => setUnlockType("sequential")}
+                    className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 ${unlockType === "sequential"
+                      ? "bg-purple-50 dark:bg-purple-950/40 border-purple-500"
+                      : "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
+                      }`}
+                  >
+                    <input
+                      type="radio"
+                      name="unlockType"
+                      checked={unlockType === "sequential"}
+                      onChange={() => setUnlockType("sequential")}
+                      className="mt-1 accent-purple-600"
+                    />
+                    <div>
+                      <p className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-1">
+                        <Lock className="w-3.5 h-3.5 text-amber-500" /> Tuần Tự (Nối Tiếp)
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Yêu cầu xong Lộ trình trước mới mở</p>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              {unlockType === "sequential" && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 space-y-2">
+                  <label className="block text-xs font-bold text-amber-900 dark:text-amber-300">Chọn Lộ Trình Tiên Quyết (Phải hoàn thành 100% trước):</label>
+                  <select
+                    value={prerequisiteRoadmapId}
+                    onChange={(e) => setPrerequisiteRoadmapId(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-slate-900 dark:text-white text-xs font-bold focus:outline-none"
+                  >
+                    <option value="">-- Chọn Lộ trình bắt buộc hoàn thành trước --</option>
+                    {roadmaps.map((r) => (
+                      <option key={r.id} value={r.id}>🔒 {r.title}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-3 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowRoadmapModal(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-sm cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={addingRoadmap}
+                  className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-sm shadow-lg shadow-purple-600/30 transition-all disabled:opacity-50 cursor-pointer"
+                >
+                  {addingRoadmap ? "Đang tạo..." : "Xác Nhận Tạo Lộ Trình"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: CREATE MISSION / CHẶNG MODAL (CÓ CHẾ ĐỘ CHỌN AUDIO CÓ SẴN HOẶC TẢI LÊN FILE MỚI TRỰC TIẾP) */}
+      {showMissionModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm overflow-y-auto">
+          <div className="w-full max-w-xl p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5 animate-scale-up my-8">
+            <h3 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <MapPin className="w-5 h-5 text-purple-600" />
+              Thêm Chặng Lộ Trình / Nhiệm vụ mới
+            </h3>
+
+            {/* TAB TOGGLE: CHỌN AUDIO CÓ SẴN VS TẢI FILE MỚI TRỰC TIẾP */}
+            <div className="flex items-center gap-2 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setAudioMode("existing")}
+                className={`flex-1 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${audioMode === "existing"
+                  ? "bg-white dark:bg-slate-900 text-purple-600 shadow-sm"
+                  : "text-slate-600 dark:text-slate-400"
+                  }`}
+              >
+                <BookOpen className="w-4 h-4" />
+                📁 Chọn Audio Có Sẵn
+              </button>
+              <button
+                type="button"
+                onClick={() => setAudioMode("upload")}
+                className={`flex-1 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${audioMode === "upload"
+                  ? "bg-purple-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400"
+                  }`}
+              >
+                <Upload className="w-4 h-4" />
+                📤 Tải Lên Audio Mới Direct
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateMission} className="space-y-4">
+              <div>
+                <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1">Thuộc Lộ Trình Nào?</label>
+                <select
+                  value={targetRoadmapId}
+                  onChange={(e) => setTargetRoadmapId(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-bold"
+                >
+                  <option value="">-- Lộ trình mặc định --</option>
+                  {roadmaps.map((rm) => (
+                    <option key={rm.id} value={rm.id}>🗺️ {rm.title}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1">Tên Chặng Lộ Trình / Bài đọc *</label>
+                <input
+                  type="text"
+                  value={missionTitle}
+                  onChange={(e) => setMissionTitle(e.target.value)}
+                  placeholder="VD: Chặng 1: Học từ vựng cơ bản qua audio"
+                  required
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-medium"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1">Mô tả Chặng học</label>
+                <textarea
+                  rows={2}
+                  value={missionDesc}
+                  onChange={(e) => setMissionDesc(e.target.value)}
+                  placeholder="Hướng dẫn chi tiết cho Hội viên..."
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-medium"
+                />
+              </div>
+
+              {/* MODE 1: CHỌN BÀI AUDIO CÓ SẴN */}
+              {audioMode === "existing" && (
+                <div>
+                  <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1">Gắn Bài Audio Có Sẵn Từ Kênh</label>
+                  <select
+                    value={selectedLessonId}
+                    onChange={(e) => setSelectedLessonId(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-medium"
+                  >
+                    <option value="">-- Chọn bài audio có sẵn từ Kênh --</option>
+                    {myLessons.map((l) => (
+                      <option key={l.id} value={l.id}>{l.title}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* MODE 2: TẢI LÊN AUDIO MỚI TRỰC TIẾP TRONG MODAL */}
+              {audioMode === "upload" && (
+                <div className="space-y-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+                  <div>
+                    <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1.5 flex items-center gap-1.5">
+                      <FileAudio className="w-4 h-4 text-purple-600" /> Choose Audio File (.mp3, .wav, .m4a) *
+                    </label>
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      required={audioMode === "upload"}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          setUploadFile(file);
+                          if (!missionTitle) {
+                            const nameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
+                            setMissionTitle(nameWithoutExt);
+                          }
+                        }
+                      }}
+                      className="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-purple-600 file:text-white hover:file:bg-purple-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1 flex items-center gap-1">
+                      <FolderTree className="w-3.5 h-3.5 text-purple-600" /> Chọn Chủ Đề (Topic) *
+                    </label>
+                    <select
+                      value={selectedTopicId}
+                      onChange={(e) => setSelectedTopicId(e.target.value)}
+                      required={audioMode === "upload"}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold"
+                    >
+                      <option value="">-- Bắt buộc chọn Chủ đề (Topic) --</option>
+                      {topics.map((t) => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* THIẾT LẬP DÀNH RIÊNG HỘI VIÊN & CẤM TUA AUDIO */}
+                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={isCommunityOnly}
+                        onChange={(e) => setIsCommunityOnly(e.target.checked)}
+                        className="w-4 h-4 accent-purple-600 rounded cursor-pointer"
+                      />
+                      <span className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1">
+                        <Lock className="w-3.5 h-3.5 text-purple-500" /> Dành riêng cho Hội viên Cộng đồng (Yêu cầu gia nhập mới được nghe)
+                      </span>
+                    </label>
+
+                    <div className="flex items-center gap-2 p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs font-extrabold text-red-600 dark:text-red-400">
+                      <ShieldAlert className="w-4 h-4 text-red-500 flex-shrink-0" />
+                      <span>🔒 <strong>Cấm Tua Audio (Mặc định bắt buộc):</strong> Hội viên phải nghe thực sự trọn vẹn từ đầu tới cuối để tích điểm thi đua công bằng.</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* QUY CHUẨN THI ĐUA CÔNG BẰNG (FAIR PLAY RULES) */}
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2 text-xs">
+                <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-black">
+                  <ShieldAlert className="w-4 h-4 text-amber-500" />
+                  🏆 QUY CHUẨN THI ĐUA CÔNG BẰNG (FAIR PLAY)
+                </div>
+                <ul className="space-y-1 text-slate-700 dark:text-slate-300 font-medium pl-5 list-disc">
+                  <li><strong>Tự động tính XP theo tổng số giây:</strong> Thuật toán hệ thống quy đổi = Tổng số giây × 1.9 (VD: 1p39s = 99s = 188 XP; 3p55s = 235s = 447 XP). Bài audio càng chất lượng & dài ➔ XP Kênh nhận được càng cao!</li>
+                  <li><strong>Tự động Cấm Tua Audio:</strong> Tất cả Chặng bài học thi đua bắt buộc Hội viên phải nghe thực sự từ đầu tới cuối để tích điểm.</li>
+                  <li><strong>Giới hạn đóng góp:</strong> Tối đa 15,000 XP / ngày / Hội viên để đảm bảo môi trường thi đua công bằng.</li>
+                </ul>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowMissionModal(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-sm cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={addingMission}
+                  className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-sm shadow-lg shadow-purple-600/30 transition-all disabled:opacity-50 cursor-pointer flex items-center gap-2"
+                >
+                  {addingMission ? "Đang xử lý & Upload..." : audioMode === "upload" ? "🚀 Tải Lên & Khởi Tạo Chặng" : "Xác Nhận Thêm Chặng"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: VISUAL ROADMAP OVERVIEW MAP (SƠ ĐỒ ĐƯỜNG ĐI TỔNG QUAN HÀNH TRÌNH HỌC TẬP HỆ THỐNG CÂY NỐI TIẾP) */}
+      {showOverviewModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
+          <div className="w-full max-w-4xl p-6 md:p-8 rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl space-y-6 text-white animate-scale-up my-8 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-4 flex-shrink-0">
+              <div>
+                <h3 className="text-xl md:text-2xl font-black flex items-center gap-2.5 text-amber-400">
+                  <Compass className="w-6 h-6 text-amber-400" />
+                  Sơ Đồ Đường Đi Lộ Trình Học Tập Cộng Đồng
+                </h3>
+                <p className="text-xs text-slate-400 font-medium">
+                  Bản đồ sơ đồ tiến trình kết nối các Lộ Trình & Chặng Bài Học nối tiếp trực tiếp với nhau
+                </p>
+              </div>
+
+              <button
+                onClick={() => setShowOverviewModal(false)}
+                className="w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* MAP GRAPH CANVAS */}
+            <div className="flex-1 overflow-y-auto p-6 rounded-2xl bg-slate-950 border border-slate-800/80 relative min-h-[400px]">
+              <div className="absolute inset-0 bg-[radial-gradient(#3b82f6_1px,transparent_1px)] [background-size:24px_24px] opacity-15 pointer-events-none"></div>
+
+              <div className="relative z-10 space-y-10 max-w-2xl mx-auto">
+                {/* START NODE */}
+                <div className="flex items-center justify-center">
+                  <div className="px-5 py-2.5 rounded-full bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/20 border-2 border-yellow-300 flex items-center gap-2">
+                    <Sparkles className="w-4 h-4" />
+                    🚩 Trạm Khởi Đầu ALS
+                  </div>
+                </div>
+
+                {/* IF NO ROADMAPS, SHOW DIRECT MISSIONS PATH */}
+                {roadmaps.length === 0 ? (
+                  <div className="space-y-8 relative">
+                    <div className="text-center text-xs text-slate-400 font-bold uppercase tracking-widest bg-slate-900/80 py-1.5 px-4 rounded-full w-fit mx-auto border border-slate-800">
+                      Lộ Trình Mặc Định Cộng Đồng
+                    </div>
+
+                    {missions.length === 0 ? (
+                      <p className="text-center text-slate-500 text-xs py-8">Chưa có chặng bài học nào được khởi tạo</p>
+                    ) : (
+                      <div className="space-y-6 relative before:absolute before:left-1/2 before:-translate-x-1/2 before:top-2 before:bottom-2 before:w-1 before:bg-gradient-to-b before:from-purple-500 before:to-indigo-500">
+                        {missions.map((m, idx) => (
+                          <div
+                            key={m.id}
+                            className={`flex items-center ${idx % 2 === 0 ? "flex-row-reverse text-right pl-12" : "pr-12"} justify-between relative`}
+                          >
+                            <div className="w-1/2 p-4 rounded-2xl bg-slate-900 border border-slate-800 hover:border-purple-500 transition-all shadow-md">
+                              <span className="text-[10px] font-extrabold text-purple-400">Chặng #{idx + 1}</span>
+                              <h4 className="font-bold text-sm text-white">{m.title}</h4>
+                              <span className="text-[10px] text-amber-400 font-black">+{getEffectiveMissionXP(m)} XP</span>
+                            </div>
+
+                            <div className="absolute left-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-purple-600 border-4 border-slate-950 flex items-center justify-center text-white text-xs font-black shadow-lg">
+                              {idx + 1}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  /* MULTI-ROADMAP TREE CONNECTOR GRAPH */
+                  (() => {
+                    const rootRoadmaps = roadmaps.filter((r) => !r.prerequisite_roadmap_id);
+                    const dependentRoadmaps = roadmaps.filter((r) => Boolean(r.prerequisite_roadmap_id));
+
+                    const renderRoadmapCard = (rm: any, isChild = false) => {
+                      const rmMissions = missions.filter((m) => m.roadmap_id === rm.id);
+                      const prereq = roadmaps.find((r) => r.id === rm.prerequisite_roadmap_id);
+                      const childRoadmaps = roadmaps.filter((r) => r.prerequisite_roadmap_id === rm.id);
+
+                      return (
+                        <div key={rm.id} className={`relative space-y-4 ${isChild ? "ml-6 md:ml-12 border-l-2 border-dashed border-amber-500/50 pl-4 md:pl-6 pt-2" : ""}`}>
+                          {/* CONNECTING LINK TO PARENT IF SEQUENTIAL */}
+                          {rm.unlock_type === "sequential" && prereq && (
+                            <div className="flex flex-col items-center justify-center relative -mt-5 mb-1 py-1">
+                              {/* Đường kẻ nối phát sáng liên tục 100% không đứt đoạn */}
+                              <div className="absolute top-0 bottom-0 w-1 bg-gradient-to-b from-purple-500 via-amber-400 to-amber-500 shadow-[0_0_12px_rgba(245,158,11,0.8)]"></div>
+
+                              <div className="px-4 py-1.5 rounded-full bg-slate-950 text-amber-300 border-2 border-amber-500 text-xs font-black flex items-center gap-2 shadow-xl shadow-amber-500/30 backdrop-blur-md z-10 my-1">
+                                <Lock className="w-4 h-4 text-amber-400" />
+                                <span>🔒 Nối Tiếp Trực Tiếp Sau: <strong className="text-amber-200 underline">{prereq.title}</strong></span>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* ROADMAP CARD */}
+                          <div
+                            onClick={() => {
+                              setSelectedRoadmapId(rm.id);
+                              setShowOverviewModal(false);
+                            }}
+                            className={`p-5 rounded-3xl border transition-all cursor-pointer shadow-xl relative group ${rm.unlock_type === "sequential"
+                              ? "bg-slate-900/95 border-amber-500/60 hover:border-amber-300 shadow-amber-500/10"
+                              : "bg-slate-900/95 border-purple-500/60 hover:border-purple-300 shadow-purple-500/10"
+                              }`}
+                          >
+                            <div className="flex items-center justify-between mb-2">
+                              <div className="flex items-center gap-2.5">
+                                <span className="w-8 h-8 rounded-2xl bg-purple-600/30 border border-purple-500/50 flex items-center justify-center text-purple-300 font-black text-xs">
+                                  🏰
+                                </span>
+                                <div>
+                                  <h4 className="text-base font-black text-white group-hover:text-purple-300 transition-colors">
+                                    {rm.title}
+                                  </h4>
+                                  {rm.description && (
+                                    <p className="text-xs text-slate-400 font-medium">{rm.description}</p>
+                                  )}
+                                </div>
+                              </div>
+
+                              {rm.unlock_type === "sequential" ? (
+                                <span className="px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-black flex items-center gap-1">
+                                  <Lock className="w-3.5 h-3.5" /> Tuần Tự
+                                </span>
+                              ) : (
+                                <span className="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-black flex items-center gap-1">
+                                  <Unlock className="w-3.5 h-3.5" /> Song Song
+                                </span>
+                              )}
+                            </div>
+
+                            {/* MISSIONS STEPS INSIDE THIS ROADMAP */}
+                            <div className="pt-3 border-t border-slate-800 space-y-2">
+                              <p className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                                <Layers className="w-3.5 h-3.5 text-purple-400" /> Các chặng bài học ({rmMissions.length}):
+                              </p>
+
+                              {rmMissions.length === 0 ? (
+                                <p className="text-xs text-slate-500 italic">Chưa có chặng bài học nào trong Lộ trình này</p>
+                              ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  {rmMissions.map((m, stepIdx) => (
+                                    <div key={m.id} className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between text-xs">
+                                      <div className="flex items-center gap-2 truncate">
+                                        <span className="w-5 h-5 rounded-full bg-purple-500/20 text-purple-300 font-black text-[10px] flex items-center justify-center flex-shrink-0">
+                                          {stepIdx + 1}
+                                        </span>
+                                        <span className="font-bold text-slate-200 truncate">{m.title}</span>
+                                      </div>
+                                      <span className="text-amber-400 font-black text-[10px] flex-shrink-0 ml-2">+{getEffectiveMissionXP(m)} XP</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* RECURSIVELY RENDER CHILD SEQUENTIAL ROADMAPS ATTACHED DIRECTLY TO THIS PARENT */}
+                          {childRoadmaps.length > 0 && (
+                            <div className="space-y-4 pt-2">
+                              {childRoadmaps.map((childRm) => renderRoadmapCard(childRm, true))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    };
+
+                    return (
+                      <div className="space-y-8">
+                        {rootRoadmaps.map((r) => renderRoadmapCard(r, false))}
+                        {dependentRoadmaps
+                          .filter((r) => !roadmaps.some((parent) => parent.id === r.prerequisite_roadmap_id))
+                          .map((r) => renderRoadmapCard(r, false))}
+                      </div>
+                    );
+                  })()
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowOverviewModal(false)}
+                className="px-6 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-sm cursor-pointer shadow-lg shadow-purple-600/30"
+              >
+                Đóng Sơ Đồ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GLOBAL REUSABLE CONFIRM MODAL */}
+      <ConfirmModal
+        isOpen={confirmModal.isOpen}
+        title={confirmModal.title}
+        message={confirmModal.message}
+        confirmText={confirmModal.confirmText}
+        variant={confirmModal.variant}
+        onConfirm={confirmModal.onConfirm}
+        onCancel={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
+      />
+    </div>
+  );
+}

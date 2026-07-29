@@ -2,10 +2,9 @@
 
 import { useState, Suspense } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Eye, EyeOff, LogIn, Loader2, CheckCircle, Activity } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
-import { useToast } from "@/components/ui/Toast";
+import { loginAction } from "@/app/actions/auth";
 import { useAnime } from "@/hooks/useAnime";
 
 /** Banner thông báo từ URL params */
@@ -38,8 +37,6 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const router = useRouter();
-  const { showToast } = useToast();
 
   // Áp dụng animation trượt tuần tự cho form đăng nhập
   const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 100 });
@@ -60,60 +57,17 @@ export default function LoginPage() {
     }
 
     try {
-      let email = identifier;
-      // 1. Nếu dùng Username, tra cứu Email siêu tốc qua API
-      if (!identifier.includes("@")) {
-        const res = await fetch(`/api/auth/lookup-email?username=${encodeURIComponent(identifier)}`);
-        const json = await res.json();
-        if (json.error) {
-          setError(json.error);
-          setLoading(false);
-          return;
-        }
-        email = json.email;
-      }
-
-      // 2. Client-side direct Supabase Sign In (Tốc độ tối đa < 150ms, 0 Cold Start)
-      const supabase = createClient();
-      const { data: signInData, error: authError } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-
-      if (authError) {
-        if (authError.message.includes("Invalid login credentials")) {
-          setError("Email/username hoặc mật khẩu không đúng.");
-        } else if (authError.message.includes("Email not confirmed")) {
-          setError("Email chưa được xác thực. Vui lòng kiểm tra hộp thư.");
-        } else {
-          setError(authError.message);
-        }
+      const res = await loginAction(formData);
+      if (res?.error) {
+        setError(res.error);
         setLoading(false);
+      }
+    } catch (err: any) {
+      // Next.js redirect() throws a digest error that handles navigation, do not count it as error
+      if (err?.message?.includes("NEXT_REDIRECT")) {
         return;
       }
-
-      // 3. Kiểm tra trạng thái tài khoản có bị khóa không
-      if (signInData?.user) {
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("is_active")
-          .eq("id", signInData.user.id)
-          .maybeSingle();
-
-        if (profile && !profile.is_active) {
-          await supabase.auth.signOut();
-          setError("Tài khoản của bạn đã bị vô hiệu hóa. Vui lòng liên hệ quản trị viên.");
-          setLoading(false);
-          return;
-        }
-      }
-
-      // 4. Đăng nhập thành công -> Chuyển hướng siêu tốc
-      showToast("success", "Đăng nhập thành công!");
-      router.push("/overview");
-      router.refresh();
-    } catch (err: any) {
-      setError(err.message || "Lỗi kết nối máy chủ đăng nhập.");
+      setError(err.message || "Lỗi đăng nhập.");
       setLoading(false);
     }
   }
@@ -160,6 +114,7 @@ export default function LoginPage() {
             id="login-identifier"
             name="identifier"
             type="text"
+            required
             className="w-full px-4 py-3.5 rounded-xl border border-white/10 bg-white/5 text-white text-sm
               focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 focus:bg-white/10
               transition-all placeholder:text-gray-500"

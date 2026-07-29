@@ -51,7 +51,7 @@ export default function AllQuizzesManager() {
   const [editAns3, setEditAns3] = useState("");
   const [editAns4, setEditAns4] = useState("");
   const [editCorrectIdx, setEditCorrectIdx] = useState(0);
-  const [editTimeSec, setEditTimeSec] = useState(30);
+  const [editTimeSec, setEditTimeSec] = useState<number | "">(30);
   const [isSaving, setIsSaving] = useState(false);
 
   const fetchQuizzes = useCallback(async () => {
@@ -426,7 +426,10 @@ export default function AllQuizzesManager() {
                   <input
                     type="number"
                     value={editTimeSec}
-                    onChange={(e) => setEditTimeSec(Number(e.target.value))}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditTimeSec(val === "" ? "" : Number(val));
+                    }}
                     className="w-full p-2 text-xs rounded-xl border border-gray-200 font-mono font-bold text-indigo-700 outline-none"
                   />
                 </div>

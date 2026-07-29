@@ -77,6 +77,9 @@ export default function AudioDetailUniqueStylePage() {
     getUser();
   }, [supabase]);
 
+  const [isCommunityMember, setIsCommunityMember] = useState<boolean>(true);
+  const [creatorCommunityId, setCreatorCommunityId] = useState<string | null>(null);
+
   const fetchLesson = useCallback(async () => {
     if (!id) return;
     setLoading(true);
@@ -89,7 +92,24 @@ export default function AudioDetailUniqueStylePage() {
     if (error || !data) {
       showToast("error", "Không tìm thấy Audio hoặc có lỗi xảy ra");
       router.push("/creator/my-lessons");
-    } else setLesson(data);
+    } else {
+      setLesson(data);
+      const { data: { user } } = await supabase.auth.getUser();
+      if (data.creator_id && user) {
+        if (user.id === data.creator_id) {
+          setIsCommunityMember(true);
+        } else {
+          const { data: comm } = await supabase.from("communities").select("id").eq("creator_id", data.creator_id).maybeSingle();
+          if (comm) {
+            setCreatorCommunityId(comm.id);
+            const { data: mem } = await supabase.from("community_members").select("id").eq("community_id", comm.id).eq("user_id", user.id).maybeSingle();
+            setIsCommunityMember(!!mem);
+          } else {
+            setIsCommunityMember(true);
+          }
+        }
+      }
+    }
     setLoading(false);
   }, [id, router]);
 
@@ -177,7 +197,31 @@ export default function AudioDetailUniqueStylePage() {
     };
   }, [fetchLesson, fetchComments, fetchQuiz, id]);
 
+  const handleJoinCommunity = async () => {
+    if (!creatorCommunityId) return;
+    try {
+      const res = await fetch("/api/communities/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ community_id: creatorCommunityId, action: "join" }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast("success", "Đã gia nhập Cộng đồng thành công! Bài đọc đã được mở khóa.");
+        setIsCommunityMember(true);
+      } else {
+        showToast("error", data.error || "Không thể tham gia");
+      }
+    } catch (e: any) {
+      showToast("error", e.message || "Lỗi tham gia");
+    }
+  };
+
   const handleSeek = (seconds: number) => {
+    if (lesson?.is_seek_disabled) {
+      showToast("warning", "🚫 Bài đọc này được Chủ Kênh thiết lập Không Cho Phép Tua.");
+      return;
+    }
     if (audioRef.current) {
       audioRef.current.currentTime = seconds;
       audioRef.current.play();
@@ -659,17 +703,40 @@ export default function AudioDetailUniqueStylePage() {
             </div>
           </div>
 
-          {/* Nền tảng Học tập Audio Tương tác: Phụ đề, Ghi chú Timestamp, AI Tutor & In-Audio Quiz Checkpoint */}
-          <InteractiveLearningSuite
-            lessonId={id}
-            lessonTitle={lesson?.title || ""}
-            lessonDescription={lesson?.description || ""}
-            currentTime={currentTime}
-            duration={duration}
-            audioRef={audioRef}
-            onSeek={handleSeek}
-            quizQuestions={quizQuestions}
-          />
+          {/* Nền tảng Học tập Audio Tương tác hoặc Khóa bài đọc dành riêng cho Hội viên */}
+          {lesson?.is_community_only && !isCommunityMember && currentUser?.id !== lesson?.creator_id ? (
+            <div className="p-10 rounded-3xl bg-gradient-to-br from-purple-900 via-indigo-950 to-slate-950 border border-purple-500/30 text-center space-y-5 shadow-2xl backdrop-blur-xl">
+              <div className="w-20 h-20 rounded-3xl bg-purple-500/20 border border-purple-400/30 flex items-center justify-center mx-auto text-4xl shadow-inner animate-pulse">
+                🔒
+              </div>
+              <div className="space-y-2 max-w-lg mx-auto">
+                <span className="px-3.5 py-1 rounded-full text-xs font-black bg-amber-500/20 text-amber-300 border border-amber-500/30 inline-block">
+                  🔒 Bài Đọc Dành Riêng Cho Hội Viên Cộng Đồng Kênh
+                </span>
+                <h3 className="text-2xl font-black text-white">Bạn Cần Gia Nhập Hội Viên Để Nghe Audio</h3>
+                <p className="text-sm text-purple-200">
+                  Bài đọc này được Chủ Kênh thiết lập dành riêng cho các Hội viên. Bạn vẫn có thể tìm thấy bài đọc này trong tìm kiếm, nhưng cần gia nhập Cộng đồng để lắng nghe trọn vẹn và tích điểm thi đua!
+                </p>
+              </div>
+              <button
+                onClick={handleJoinCommunity}
+                className="px-8 py-4 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-black font-black text-sm shadow-xl shadow-amber-400/20 hover:scale-105 transition-all cursor-pointer"
+              >
+                🤝 Gia Nhập Hội Viên Kênh Ngay Để Mở Khóa
+              </button>
+            </div>
+          ) : (
+            <InteractiveLearningSuite
+              lessonId={id}
+              lessonTitle={lesson?.title || ""}
+              lessonDescription={lesson?.description || ""}
+              currentTime={currentTime}
+              duration={duration}
+              audioRef={audioRef}
+              onSeek={handleSeek}
+              quizQuestions={quizQuestions}
+            />
+          )}
 
           {/* Biểu đồ phân tích chi tiết bài học */}
           <LessonDetailChart

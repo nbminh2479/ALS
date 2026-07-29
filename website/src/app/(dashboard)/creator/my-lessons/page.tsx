@@ -12,6 +12,8 @@ import PlaylistsManager from "./PlaylistsManager";
 import AllQuizzesManager from "@/components/creator/AllQuizzesManager";
 import AllCommentsManager from "@/components/creator/AllCommentsManager";
 
+import ConfirmModal from "@/components/ui/ConfirmModal";
+
 /**
  * Trang bài học của tôi — Creator xem/quản lý bài đã đăng (Giao diện Studio All-in-one)
  */
@@ -33,6 +35,41 @@ export default function MyLessonsPage() {
   const [appealLesson, setAppealLesson] = useState<any | null>(null);
   const [appealDescription, setAppealDescription] = useState<string>("");
   const [submittingAppeal, setSubmittingAppeal] = useState<boolean>(false);
+
+  // Confirm Modal State
+  const [confirmModal, setConfirmModal] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    confirmText?: string;
+    variant?: "danger" | "warning" | "info";
+    onConfirm: () => void;
+  }>({
+    isOpen: false,
+    title: "",
+    message: "",
+    onConfirm: () => {},
+  });
+
+  const openConfirm = (
+    title: string,
+    message: string,
+    onConfirm: () => void,
+    variant: "danger" | "warning" | "info" = "danger",
+    confirmText: string = "Xác Nhận Xóa"
+  ) => {
+    setConfirmModal({
+      isOpen: true,
+      title,
+      message,
+      variant,
+      confirmText,
+      onConfirm: () => {
+        onConfirm();
+        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+      },
+    });
+  };
 
   const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 50 });
 
@@ -158,35 +195,41 @@ export default function MyLessonsPage() {
     setSubmittingAppeal(false);
   };
 
-  async function deleteLesson(id: string, e?: React.MouseEvent) {
+  function deleteLesson(id: string, e?: React.MouseEvent) {
     if (e) e.stopPropagation();
-    if (!confirm("Bạn có chắc chắn muốn xóa bài học này? Thao tác không thể hoàn tác.")) return;
+    openConfirm(
+      "Xóa Bài Học Audio",
+      "Bạn có chắc chắn muốn xóa bài học này không? Thao tác này không thể hoàn tác.",
+      async () => {
+        try {
+          // 1. Xóa các câu hỏi trắc nghiệm liên quan
+          await supabase.from("quiz_questions").delete().eq("lesson_id", id);
 
-    try {
-      // 1. Xóa các câu hỏi trắc nghiệm liên quan
-      await supabase.from("quiz_questions").delete().eq("lesson_id", id);
+          // 2. Xóa các bình luận liên quan
+          await supabase.from("comments").delete().eq("lesson_id", id);
 
-      // 2. Xóa các bình luận liên quan
-      await supabase.from("comments").delete().eq("lesson_id", id);
+          // 3. GIỮ LẠI LỊCH SỬ KHIẾU NẠI (COMPLAINTS AUDIT LOG) CHUẨN YOUTUBE
+          // Không xóa bảng complaints để giữ nguyên nhật ký kiểm duyệt transparency audit log cho Admin/Reviewer
 
-      // 3. GIỮ LẠI LỊCH SỬ KHIẾU NẠI (COMPLAINTS AUDIT LOG) CHUẨN YOUTUBE
-      // Không xóa bảng complaints để giữ nguyên nhật ký kiểm duyệt transparency audit log cho Admin/Reviewer
+          // 4. Xóa bài học trong bảng lessons
+          const { error } = await supabase.from("lessons").delete().eq("id", id);
+          if (error) throw error;
 
-      // 4. Xóa bài học trong bảng lessons
-      const { error } = await supabase.from("lessons").delete().eq("id", id);
-      if (error) throw error;
+          // 5. Xóa mốc phân đoạn & ghi chú khỏi localStorage
+          try {
+            localStorage.removeItem(`als_segments_${id}`);
+            localStorage.removeItem(`als_notes_${id}`);
+          } catch (err) {}
 
-      // 5. Xóa mốc phân đoạn & ghi chú khỏi localStorage
-      try {
-        localStorage.removeItem(`als_segments_${id}`);
-        localStorage.removeItem(`als_notes_${id}`);
-      } catch (err) {}
-
-      showToast("success", "🎉 Đã xóa bài học! Lịch sử khiếu nại (nếu có) vẫn được lưu giữ trên nhật ký kiểm duyệt.");
-      fetchLessons();
-    } catch (err: any) {
-      showToast("error", "Lỗi khi xóa bài học: " + (err.message || ""));
-    }
+          showToast("success", "🎉 Đã xóa bài học!");
+          fetchLessons();
+        } catch (err: any) {
+          showToast("error", "Lỗi khi xóa bài học: " + (err.message || ""));
+        }
+      },
+      "danger",
+      "Xóa Bài Học"
+    );
   }
 
   if (selectedLesson) {
@@ -590,6 +633,17 @@ export default function MyLessonsPage() {
           </div>
         </div>
       )}
+
+      {/* GLOBAL REUSABLE CONFIRM MODAL */}
+      <ConfirmModal
+        isOpen={confirmModal.isOpen}
+        title={confirmModal.title}
+        message={confirmModal.message}
+        confirmText={confirmModal.confirmText}
+        variant={confirmModal.variant}
+        onConfirm={confirmModal.onConfirm}
+        onCancel={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
+      />
     </div>
   );
 }
