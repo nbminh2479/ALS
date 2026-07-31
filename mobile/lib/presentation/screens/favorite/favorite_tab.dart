@@ -619,12 +619,14 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
       child: Material(
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(16),
-        child: MergeSemantics(
-          child: Semantics(
-            container: true,
-            button: true,
-            label:
-                'Danh sách phát ${playlist.name}. ${isDefault ? "Mục yêu thích mặc định." : ""} ${playlist.itemCount ?? 0} audio. ${playlist.description ?? ""}. Chạm hai lần để xem chi tiết.',
+        child: Semantics(
+          container: true,
+          button: true,
+          label:
+              'Danh sách phát ${playlist.name}. ${isDefault ? "Mục yêu thích mặc định." : ""} Có ${playlist.itemCount ?? 0} bài audio. ${playlist.description ?? ""}.',
+          hint: 'Chạm đúp để xem chi tiết danh sách bài học này.',
+          onTap: () => _openPlaylistDetail(playlist),
+          child: ExcludeSemantics(
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
               onTap: () => _openPlaylistDetail(playlist),
@@ -703,13 +705,10 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
 
                     const SizedBox(width: 8),
 
-                    // Navigation Chevron Icon
-                    const ExcludeSemantics(
-                      child: Icon(
-                        Icons.chevron_right_rounded,
-                        color: _amberDark,
-                        size: 28,
-                      ),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      color: _amberDark,
+                      size: 24,
                     ),
                   ],
                 ),

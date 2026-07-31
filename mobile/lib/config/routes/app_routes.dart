@@ -9,8 +9,6 @@ class AppRoutes {
   static const String favorites = '/favorites';
   static const String lesson = '/lesson';
   static const String lessonDetail = '/lesson/:id';
-  static const String quiz = '/quiz';
-  static const String quizResult = '/quiz/result';
   static const String playlist = '/playlist';
   static const String playlistDetail = '/playlist/:id';
   static const String history = '/history';

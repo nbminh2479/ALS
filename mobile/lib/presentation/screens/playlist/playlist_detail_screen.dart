@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/services/supabase_service.dart';
+import '../../../core/utils/app_formatter.dart';
 import '../../../core/utils/app_navigator.dart';
 import '../audio/audio_screen.dart';
 
@@ -557,12 +558,14 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
             borderRadius: BorderRadius.circular(14),
             child: Material(
               color: Colors.transparent,
-              child: MergeSemantics(
-                child: Semantics(
-                  container: true,
-                  button: true,
-                  label:
-                      'Bài ${item.title}. ${item.creatorName != null ? "Kênh ${item.creatorName}." : ""} ${item.listenCount ?? 0} lượt nghe. ${item.likeCount ?? 0} lượt thích. Thời lượng ${_formatDuration(item.durationSeconds)}. Chạm hai lần để nghe bài học này.',
+              child: Semantics(
+                container: true,
+                button: true,
+                label:
+                    'Bài ${item.title}. ${item.creatorName != null ? "Kênh ${item.creatorName}." : ""} ${item.listenCount ?? 0} lượt nghe. ${item.likeCount ?? 0} lượt thích. Thời lượng ${formatDurationSpoken(item.durationSeconds)}.',
+                hint: 'Chạm đúp để nghe bài học này.',
+                onTap: () => _playLesson(item),
+                child: ExcludeSemantics(
                   child: InkWell(
                     borderRadius: BorderRadius.circular(14),
                     onTap: () => _playLesson(item),

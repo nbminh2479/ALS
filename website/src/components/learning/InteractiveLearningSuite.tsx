@@ -87,7 +87,7 @@ export default function InteractiveLearningSuite({
   const { showToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"transcript" | "notes" | "aitutor" | "quiz">("transcript");
+  const [activeTab, setActiveTab] = useState<"aitutor" | "quiz">("aitutor");
 
   // --- 1. STATE BÀI ĐỌC PHỤ ĐỀ TRANSCRIPT ---
   const [transcriptLines, setTranscriptLines] = useState<TranscriptLine[]>([]);
@@ -151,9 +151,9 @@ export default function InteractiveLearningSuite({
   const [creatorAgentResult, setCreatorAgentResult] = useState<any>(null);
   const [isAgentRunning, setIsAgentRunning] = useState(false);
 
-  // Cấu hình Chế độ Trả Lời Bình Luận Tự Động (Bật/Tắt & Mẫu câu sẵn)
+  // Cấu hình Chế độ Trả Lời Bình Luận Tự Động (Bật/Tắt, Delay & Mẫu câu sẵn)
   const [isAutoReplyEnabled, setIsAutoReplyEnabled] = useState(false);
-  const [autoReplyMode, setAutoReplyMode] = useState<"preset" | "ai_generated">("preset");
+  const [delayMinutes, setDelayMinutes] = useState<number>(2);
   const [presetReplies, setPresetReplies] = useState<string[]>([
     "Cảm ơn bạn rất nhiều vì đã lắng nghe bài đọc! Chúc bạn học tập thật tốt và tràn đầy cảm hứng nhé! ❤️",
     "Cảm ơn ý kiến đóng góp tuyệt vời của bạn! Đừng quên theo dõi kênh để không bỏ lỡ các bài audio mới nhất nhé!",
@@ -161,34 +161,67 @@ export default function InteractiveLearningSuite({
   ]);
   const [newPresetText, setNewPresetText] = useState("");
 
+  // Tải cấu hình Trả lời tự động riêng của Bài Audio này từ Supabase DB
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(`als_auto_reply_config_${lessonId}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (typeof parsed.isAutoReplyEnabled === "boolean") setIsAutoReplyEnabled(parsed.isAutoReplyEnabled);
-        if (parsed.autoReplyMode) setAutoReplyMode(parsed.autoReplyMode);
-        if (Array.isArray(parsed.presetReplies) && parsed.presetReplies.length > 0) setPresetReplies(parsed.presetReplies);
+    async function loadConfig() {
+      if (!lessonId) return;
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        const res = await fetch(`/api/creator/auto-reply-config?lesson_id=${lessonId}${user ? `&creator_id=${user.id}` : ""}`);
+        const data = await res.json();
+        if (data?.config) {
+          setIsAutoReplyEnabled(Boolean(data.config.isAutoReplyEnabled));
+          if (typeof data.config.delayMinutes === "number") setDelayMinutes(data.config.delayMinutes);
+          if (Array.isArray(data.config.presetReplies) && data.config.presetReplies.length > 0) {
+            setPresetReplies(data.config.presetReplies);
+          }
+        }
+      } catch (e) {
+        console.error("Lỗi tải cấu hình AutoReply của bài học từ DB:", e);
       }
-    } catch (e) {
-      console.error(e);
     }
-  }, [lessonId]);
+    loadConfig();
+  }, [lessonId, supabase]);
+
+  const saveAutoReplyConfigToDB = async (
+    enabled: boolean,
+    replies: string[],
+    delay: number
+  ) => {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      await fetch("/api/creator/auto-reply-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lesson_id: lessonId,
+          creator_id: user?.id,
+          isAutoReplyEnabled: enabled,
+          autoReplyMode: "preset",
+          presetReplies: replies,
+          delayMinutes: delay,
+        }),
+      });
+    } catch (e) {
+      console.error("Lỗi đồng bộ cấu hình AutoReply của bài học sang DB:", e);
+    }
+  };
 
   const handleToggleAutoReply = (enabled: boolean) => {
     setIsAutoReplyEnabled(enabled);
-    const config = { isAutoReplyEnabled: enabled, autoReplyMode, presetReplies };
-    try {
-      localStorage.setItem(`als_auto_reply_config_${lessonId}`, JSON.stringify(config));
-      showToast(
-        "success",
-        enabled
-          ? "🟢 Đã BẬT tính năng Trả Lời Bình Luận Tự Động!"
-          : "⚪ Đã TẮT tính năng Trả Lời Bình Luận Tự Động."
-      );
-    } catch (e) {
-      showToast("error", "Lỗi khi lưu cấu hình tự động trả lời");
-    }
+    saveAutoReplyConfigToDB(enabled, presetReplies, delayMinutes);
+    showToast(
+      "success",
+      enabled
+        ? "🟢 Đã BẬT tính năng Trả Lời Bình Luận Tự Động!"
+        : "⚪ Đã TẮT tính năng Trả Lời Bình Luận Tự Động."
+    );
+  };
+
+  const handleChangeDelay = (delay: number) => {
+    setDelayMinutes(delay);
+    saveAutoReplyConfigToDB(isAutoReplyEnabled, presetReplies, delay);
+    showToast("info", `⏱️ Đã chỉnh thời gian chờ phản hồi tự động thành ${delay} phút.`);
   };
 
   const handleAddPresetReply = () => {
@@ -196,16 +229,14 @@ export default function InteractiveLearningSuite({
     const updated = [...presetReplies, newPresetText.trim()];
     setPresetReplies(updated);
     setNewPresetText("");
-    const config = { isAutoReplyEnabled, autoReplyMode, presetReplies: updated };
-    localStorage.setItem(`als_auto_reply_config_${lessonId}`, JSON.stringify(config));
+    saveAutoReplyConfigToDB(isAutoReplyEnabled, updated, delayMinutes);
     showToast("success", "➕ Đã thêm mẫu câu trả lời tự động mới!");
   };
 
   const handleDeletePresetReply = (idx: number) => {
     const updated = presetReplies.filter((_, i) => i !== idx);
     setPresetReplies(updated);
-    const config = { isAutoReplyEnabled, autoReplyMode, presetReplies: updated };
-    localStorage.setItem(`als_auto_reply_config_${lessonId}`, JSON.stringify(config));
+    saveAutoReplyConfigToDB(isAutoReplyEnabled, updated, delayMinutes);
     showToast("success", "🗑️ Đã xóa mẫu câu trả lời!");
   };
 
@@ -216,9 +247,9 @@ export default function InteractiveLearningSuite({
     rating: number;
     comments: string[];
   }>({
-    views: 32,
+    views: 0,
     commentsCount: 0,
-    rating: 5.0,
+    rating: 0,
     comments: [],
   });
 
@@ -240,10 +271,22 @@ export default function InteractiveLearningSuite({
           .select("id", { count: "exact", head: true })
           .eq("lesson_id", lessonId);
 
+        // 3. Lấy lượt nghe & đánh giá trung bình từ bảng lessons
+        const { data: lessonData } = await supabase
+          .from("lessons")
+          .select("listen_count, avg_rating")
+          .eq("id", lessonId)
+          .maybeSingle();
+
+        const historyCount = typeof realViewsCount === "number" ? realViewsCount : 0;
+        const columnListenCount = lessonData?.listen_count || 0;
+        const finalViews = Math.max(historyCount, columnListenCount);
+        const finalRating = lessonData?.avg_rating || 0;
+
         setRealMetadata({
-          views: typeof realViewsCount === "number" && realViewsCount > 0 ? realViewsCount : 32,
+          views: finalViews,
           commentsCount: realComments.length,
-          rating: 5.0,
+          rating: finalRating,
           comments: realComments,
         });
       } catch (e) {
@@ -298,9 +341,9 @@ export default function InteractiveLearningSuite({
   const [singleCheckpointSec, setSingleCheckpointSec] = useState<number>(30);
 
   // Cấu hình Bỏ qua câu hỏi (Allow Skip Quiz) & Mốc đã hoàn thành (Completed Checkpoints)
-  const [allowSkipQuiz, setAllowSkipQuiz] = useState<boolean>(true);
+  const [allowSkipQuiz, setAllowSkipQuiz] = useState<boolean>(false);
   const [completedCheckpoints, setCompletedCheckpoints] = useState<number[]>([]);
-  const [skipCountdown, setSkipCountdown] = useState<number>(3);
+  const [skipCountdown, setSkipCountdown] = useState<number>(30);
   const lastTimeRef = useRef<number>(0);
 
   // State Trải nghiệm Quiz Nối Tiếp Trong Phân Đoạn
@@ -409,7 +452,7 @@ export default function InteractiveLearningSuite({
     for (const seg of segments) {
       const targetSec = seg.startTime;
       const questionsInSeg = quizQuestions.filter(
-        (q) => typeof q.timestamp_seconds === "number" && Math.abs(q.timestamp_seconds - targetSec) <= 10
+        (q) => typeof q.timestamp_seconds === "number" && q.timestamp_seconds === targetSec
       );
 
       if (questionsInSeg.length === 0) continue;
@@ -454,54 +497,109 @@ export default function InteractiveLearningSuite({
     setQuizQuestions(initialQuizQuestions || []);
   }, [initialQuizQuestions]);
 
-  // Load danh sách mốc phân đoạn từ localStorage khi khởi tạo
+  // TỰ ĐỘNG ĐỒNG BỘ PHÂN ĐOẠN MỐC THỜI GIAN TỪ CSDL SUPABASE & DỌN DẸP MỐC CŨ MA
   useEffect(() => {
-    try {
-      const storedKey = `als_segments_${lessonId}`;
-      const saved = localStorage.getItem(storedKey);
-      if (saved) {
-        setSegments(JSON.parse(saved));
-      }
-    } catch (e) { }
-  }, [lessonId]);
-
-  // TỰ ĐỘNG PHỤC HỒI PHÂN ĐOẠN TỪ CSDL SUPABASE CHO CÁC CÂU HỎI MỒ CÔI (CHƯA THUỘC MỐC NÀO)
-  useEffect(() => {
-    if (!quizQuestions || quizQuestions.length === 0) return;
-
-    // Chỉ lọc các câu hỏi chưa thuộc bất kỳ mốc phân đoạn nào đã được tạo
-    const orphanQuestions = quizQuestions.filter((q) => {
-      if (typeof q.timestamp_seconds !== "number" || q.timestamp_seconds < 0) return false;
-      const t = q.timestamp_seconds;
-      const isAlreadyCovered = segments.some((s) => t >= s.startTime && t <= s.endTime);
-      return !isAlreadyCovered;
-    });
-
-    if (orphanQuestions.length === 0) return;
-
-    const sorted = [...orphanQuestions].sort((a, b) => a.timestamp_seconds! - b.timestamp_seconds!);
-    const dbSegments: AudioSegmentSlot[] = sorted.map((q) => {
-      const t = q.timestamp_seconds!;
-      return {
-        id: `seg_${t}`,
-        title: `Mốc thời gian (${formatSec(t)})`,
-        startTime: t,
-        endTime: t + 5,
-      };
-    });
+    // 1. Tìm tất cả các mốc thời gian hợp lệ (> 0) của danh sách câu hỏi thực tế từ CSDL
+    const validTimestamps = new Set(
+      (quizQuestions || [])
+        .map((q) => q.timestamp_seconds)
+        .filter((t): t is number => typeof t === "number" && t > 0)
+    );
 
     setSegments((prev) => {
-      const existingMap = new Set(prev.map((s) => `${s.startTime}`));
-      const newFromDb = dbSegments.filter((s) => !existingMap.has(`${s.startTime}`));
-      if (newFromDb.length === 0) return prev;
+      // 2. Tạo Map các mốc chính thức dựa trên câu hỏi CSDL
+      const dbMap = new Map<number, AudioSegmentSlot>();
+      validTimestamps.forEach((t) => {
+        dbMap.set(t, {
+          id: `seg_${t}`,
+          title: `Mốc thời gian (${formatSec(t)})`,
+          startTime: t,
+          endTime: t + 5,
+        });
+      });
 
-      const merged = [...prev, ...newFromDb];
+      // 3. Lọc bỏ các mốc ma (stale segments) không còn chứa câu hỏi nào trong CSDL
+      const validPrev = prev.filter((s) => validTimestamps.has(s.startTime));
+
+      validTimestamps.forEach((t) => {
+        if (!validPrev.some((s) => s.startTime === t)) {
+          validPrev.push(dbMap.get(t)!);
+        }
+      });
+
+      const result = validPrev.sort((a, b) => a.startTime - b.startTime);
       try {
-        localStorage.setItem(`als_segments_${lessonId}`, JSON.stringify(merged));
+        localStorage.setItem(`als_segments_${lessonId}`, JSON.stringify(result));
       } catch (e) { }
-      return merged;
+      return result;
     });
-  }, [quizQuestions, lessonId, segments.length]);
+  }, [quizQuestions, lessonId]);
+
+  // TỰ ĐỘNG PHÂN BỔ CÁC CÂU HỎI CHƯA GẮN MỐC THỜI GIAN THEO THỜI LƯỢNG AUDIO
+  const handleAutoDistributeQuestions = async () => {
+    const unassigned = quizQuestions.filter(
+      (q) => typeof q.timestamp_seconds !== "number" || q.timestamp_seconds <= 0
+    );
+
+    if (unassigned.length === 0) {
+      showToast("info", "Tất cả câu hỏi đã được gắn mốc thời gian!");
+      return;
+    }
+
+    const audioLen = totalAudioSec > 0 ? totalAudioSec : 180;
+    const count = unassigned.length;
+    const step = Math.floor(audioLen / (count + 1));
+
+    try {
+      const updatedQuestions = [...quizQuestions];
+      const newSegmentsMap = new Map<number, AudioSegmentSlot>();
+
+      for (let i = 0; i < unassigned.length; i++) {
+        const q = unassigned[i];
+        const assignedSec = Math.max(5, (i + 1) * step);
+
+        if (isValidUUID(q.id)) {
+          await supabase
+            .from("quiz_questions")
+            .update({ timestamp_seconds: assignedSec })
+            .eq("id", q.id);
+        }
+
+        const idx = updatedQuestions.findIndex((item) => item.id === q.id);
+        if (idx !== -1) {
+          updatedQuestions[idx] = { ...updatedQuestions[idx], timestamp_seconds: assignedSec };
+        }
+
+        if (!newSegmentsMap.has(assignedSec)) {
+          newSegmentsMap.set(assignedSec, {
+            id: `seg_${assignedSec}`,
+            title: `Mốc thời gian (${formatSec(assignedSec)})`,
+            startTime: assignedSec,
+            endTime: assignedSec + 5,
+          });
+        }
+      }
+
+      setQuizQuestions(updatedQuestions);
+
+      setSegments((prev) => {
+        const existingTimes = new Set(prev.map((s) => s.startTime));
+        const added = Array.from(newSegmentsMap.values()).filter((s) => !existingTimes.has(s.startTime));
+        const merged = [...prev, ...added].sort((a, b) => a.startTime - b.startTime);
+        try {
+          localStorage.setItem(`als_segments_${lessonId}`, JSON.stringify(merged));
+        } catch (e) { }
+        return merged;
+      });
+
+      showToast(
+        "success",
+        `🎉 Đã tự động phân bổ đều ${unassigned.length} câu hỏi theo thời lượng audio (${formatSec(audioLen)})!`
+      );
+    } catch (err: any) {
+      showToast("error", "Lỗi phân bổ mốc câu hỏi: " + (err.message || ""));
+    }
+  };
 
   // Modal Soạn / Chỉnh sửa câu hỏi đơn lẻ
   const [showAddQuestionModal, setShowAddQuestionModal] = useState(false);
@@ -551,54 +649,57 @@ export default function InteractiveLearningSuite({
     showToast("success", `🎉 Đã tạo mốc thời gian hiển thị câu hỏi tại ${formatSec(targetSec)}!`);
   };
 
-  // XÓA PHÂN ĐOẠN MỐC VÀ TỰ ĐỘNG XÓA TẤT CẢ CÂU HỎI THUỘC MỐC NÀY
-  const handleDeleteSegment = async (segId: string) => {
-    const targetSeg = segments.find((s) => s.id === segId);
-    if (!targetSeg) return;
+  // XÓA MỐC THỜI GIAN VÀ CẬP NHẬT GIAO DIỆN LẬP TỨC VỚI MODAL CAO CẤP
+  const [segmentToDelete, setSegmentToDelete] = useState<AudioSegmentSlot | null>(null);
+  const [isDeletingSegment, setIsDeletingSegment] = useState<boolean>(false);
 
-    if (
-      !confirm(
-        `Bạn có chắc chắn muốn xóa Phân đoạn (${formatSec(targetSeg.startTime)} - ${formatSec(targetSeg.endTime)}) cùng tất cả các câu hỏi thuộc mốc này?`
-      )
-    )
-      return;
+  const confirmDeleteSegment = async () => {
+    if (!segmentToDelete) return;
+    setIsDeletingSegment(true);
 
-    const questionsInSeg = quizQuestions.filter(
-      (q) =>
-        typeof q.timestamp_seconds === "number" &&
-        q.timestamp_seconds >= targetSeg.startTime &&
-        q.timestamp_seconds <= targetSeg.endTime
-    );
-
-    const questionIdsToDelete = questionsInSeg.map((q) => q.id);
-    const validUuidsToDelete = questionIdsToDelete.filter((id) => isValidUUID(id));
+    const targetSeg = segmentToDelete;
+    const targetTime = targetSeg.startTime;
 
     try {
-      if (validUuidsToDelete.length > 0) {
-        const { error } = await supabase.from("quiz_questions").delete().in("id", validUuidsToDelete);
-        if (error) console.error("Lỗi xóa câu hỏi trong mốc từ Supabase:", error);
+      // 1. Xóa vĩnh viễn tất cả câu hỏi thuộc mốc này khỏi Supabase
+      const questionsInSeg = quizQuestions.filter((q) => q.timestamp_seconds === targetTime);
+      const questionIdsToDelete = questionsInSeg.map((q) => q.id).filter(isValidUUID);
+
+      if (questionIdsToDelete.length > 0) {
+        const { error } = await supabase
+          .from("quiz_questions")
+          .delete()
+          .in("id", questionIdsToDelete);
+        if (error) console.warn("Lỗi xóa câu hỏi trong Supabase:", error);
       }
 
-      setQuizQuestions((prev) => prev.filter((q) => !questionIdsToDelete.includes(q.id)));
+      // 2. Cập nhật local state quizQuestions (xóa bỏ hoàn toàn các câu hỏi thuộc mốc này)
+      setQuizQuestions((prev) =>
+        prev.filter((q) => q.timestamp_seconds !== targetTime)
+      );
 
+      // 3. Xóa mốc khỏi state segments và localStorage lập tức!
       setSegments((prev) => {
-        const updated = prev.filter((s) => s.id !== segId);
+        const updated = prev.filter((s) => s.id !== targetSeg.id && s.startTime !== targetTime);
         try {
           localStorage.setItem(`als_segments_${lessonId}`, JSON.stringify(updated));
         } catch (e) { }
         return updated;
       });
 
-      if (activeTargetSegment?.id === segId) {
+      if (activeTargetSegment?.id === targetSeg.id) {
         setActiveTargetSegment(null);
       }
 
       showToast(
         "success",
-        `🗑️ Đã xóa mốc (${formatSec(targetSeg.startTime)} - ${formatSec(targetSeg.endTime)}) cùng ${questionIdsToDelete.length} câu hỏi!`
+        `🗑️ Đã xóa mốc (${formatSec(targetTime)}) và ${questionIdsToDelete.length} câu hỏi thuộc mốc thành công!`
       );
     } catch (err: any) {
-      showToast("error", "Lỗi khi xóa phân đoạn: " + (err.message || ""));
+      showToast("error", "Lỗi khi xóa mốc thời gian: " + (err.message || ""));
+    } finally {
+      setIsDeletingSegment(false);
+      setSegmentToDelete(null);
     }
   };
 
@@ -699,11 +800,9 @@ export default function InteractiveLearningSuite({
           return;
         }
 
-        const count = parsedQuestions.length;
-        const step = count > 1 ? (seg.endTime - seg.startTime) / (count - 1) : 0;
+        const targetSec = seg.startTime;
 
         const payload = parsedQuestions.map((q, i) => {
-          const targetSec = count > 1 ? Math.floor(seg.startTime + i * step) : Math.floor((seg.startTime + seg.endTime) / 2);
           return {
             id: `temp_${Date.now()}_${i}`,
             lesson_id: lessonId,
@@ -823,7 +922,7 @@ export default function InteractiveLearningSuite({
       } else {
         // TẠO CÂU HỎI MỚI
         const targetSec = activeTargetSegment
-          ? Math.floor((activeTargetSegment.startTime + activeTargetSegment.endTime) / 2)
+          ? activeTargetSegment.startTime
           : Math.floor(currentTime);
 
         let { data, error } = await supabase
@@ -900,20 +999,27 @@ export default function InteractiveLearningSuite({
     }
   };
 
-  // Xóa câu hỏi khỏi CSDL Supabase
-  const handleDeleteQuestion = async (questionId: string) => {
-    if (!confirm("Bạn có chắc chắn muốn xóa câu hỏi này?")) return;
+  // XÓA CÂU HỎI ĐƠN LẺ VỚI MODAL XÁC NHẬN CAO CẤP
+  const [questionToDelete, setQuestionToDelete] = useState<QuizQuestion | null>(null);
+  const [isDeletingQuestion, setIsDeletingQuestion] = useState<boolean>(false);
+
+  const confirmDeleteQuestion = async () => {
+    if (!questionToDelete) return;
+    setIsDeletingQuestion(true);
 
     try {
-      if (isValidUUID(questionId)) {
-        const { error } = await supabase.from("quiz_questions").delete().eq("id", questionId);
+      if (isValidUUID(questionToDelete.id)) {
+        const { error } = await supabase.from("quiz_questions").delete().eq("id", questionToDelete.id);
         if (error) throw error;
       }
 
-      setQuizQuestions((prev) => prev.filter((q) => q.id !== questionId));
-      showToast("success", "Đã xóa câu hỏi.");
+      setQuizQuestions((prev) => prev.filter((q) => q.id !== questionToDelete.id));
+      showToast("success", "🗑️ Đã xóa câu hỏi khỏi CSDL thành công!");
     } catch (err: any) {
       showToast("error", err.message || "Lỗi xóa câu hỏi: " + err.message);
+    } finally {
+      setIsDeletingQuestion(false);
+      setQuestionToDelete(null);
     }
   };
 
@@ -973,28 +1079,8 @@ export default function InteractiveLearningSuite({
       {/* Tab Controls */}
       <div className="flex border-b border-gray-100 bg-gray-50/60 p-2 gap-1 overflow-x-auto scrollbar-none">
         <button
-          onClick={() => setActiveTab("transcript")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${activeTab === "transcript"
-            ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
-            : "text-gray-500 hover:text-gray-900"
-            }`}
-        >
-          <BookOpen className="w-4 h-4 text-indigo-500" /> Phụ đề Tương tác
-        </button>
-
-        <button
-          onClick={() => setActiveTab("notes")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${activeTab === "notes"
-            ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
-            : "text-gray-500 hover:text-gray-900"
-            }`}
-        >
-          <Bookmark className="w-4 h-4 text-indigo-500" /> Sổ tay Ghi chú ({notes.length})
-        </button>
-
-        <button
           onClick={() => setActiveTab("aitutor")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${activeTab === "aitutor"
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${activeTab === "aitutor"
             ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
             : "text-gray-500 hover:text-gray-900"
             }`}
@@ -1004,7 +1090,7 @@ export default function InteractiveLearningSuite({
 
         <button
           onClick={() => setActiveTab("quiz")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap ${activeTab === "quiz"
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${activeTab === "quiz"
             ? "bg-white text-indigo-600 shadow-sm border border-gray-100"
             : "text-gray-500 hover:text-gray-900"
             }`}
@@ -1012,105 +1098,6 @@ export default function InteractiveLearningSuite({
           <Target className="w-4 h-4 text-emerald-500" /> Quản Lý Phân Đoạn Mốc ({segments.length})
         </button>
       </div>
-
-      {/* TAB 1: PHỤ ĐỀ TƯƠNG TÁC */}
-      {activeTab === "transcript" && (
-        <div className="p-6 space-y-4 max-h-[420px] overflow-y-auto scrollbar-thin">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-gray-500 flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-indigo-500" /> Click vào bất kỳ câu nào để chuyển nhanh audio tới đoạn đó
-            </p>
-          </div>
-
-          {transcriptLines.length === 0 ? (
-            <p className="text-xs text-gray-400 italic py-8 text-center">Chưa có bài văn bản phụ đề.</p>
-          ) : (
-            <div className="space-y-2.5">
-              {transcriptLines.map((line, idx) => {
-                const isActive =
-                  currentTime >= line.time &&
-                  (idx === transcriptLines.length - 1 || currentTime < transcriptLines[idx + 1].time);
-
-                return (
-                  <div
-                    key={idx}
-                    onClick={() => onSeek(line.time)}
-                    className={`p-3.5 rounded-2xl cursor-pointer transition-all flex items-start gap-3 border ${isActive
-                      ? "bg-indigo-50 border-indigo-200 text-indigo-950 font-bold shadow-xs scale-[1.01]"
-                      : "bg-white border-gray-100 hover:bg-gray-50 text-gray-700"
-                      }`}
-                  >
-                    <span
-                      className={`text-[11px] font-mono px-2 py-0.5 rounded-md flex-shrink-0 mt-0.5 ${isActive ? "bg-indigo-600 text-white font-bold" : "bg-gray-100 text-gray-500"
-                        }`}
-                    >
-                      {formatSec(line.time)}
-                    </span>
-                    <p className="text-xs leading-relaxed">{line.text}</p>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 2: SỔ TAY GHI CHÚ */}
-      {activeTab === "notes" && (
-        <div className="p-6 space-y-4 max-h-[420px] overflow-y-auto scrollbar-thin">
-          <div className="flex gap-2 p-3 bg-indigo-50/50 rounded-2xl border border-indigo-100">
-            <input
-              type="text"
-              value={newNoteText}
-              onChange={(e) => setNewNoteText(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && saveNote()}
-              placeholder={`Thêm ghi chú tại mốc ${formatSec(currentTime)}...`}
-              className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-gray-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-            <button
-              onClick={saveNote}
-              disabled={!newNoteText.trim()}
-              className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 disabled:opacity-50 transition-all flex items-center gap-1 shadow-xs"
-            >
-              <Plus className="w-4 h-4" /> 📌 Đánh dấu ({formatSec(currentTime)})
-            </button>
-          </div>
-
-          {notes.length === 0 ? (
-            <div className="text-center py-8 text-gray-400 text-xs">
-              <Bookmark className="w-8 h-8 text-gray-200 mx-auto mb-2" />
-              Chưa có ghi chú nào. Bấm "📌 Đánh dấu" để ghi lại thời điểm ý tưởng trong bài đọc.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {notes.map((n) => (
-                <div
-                  key={n.id}
-                  className="p-3.5 rounded-2xl bg-white border border-gray-100 shadow-xs flex items-start justify-between gap-3 hover:border-indigo-100 transition-all"
-                >
-                  <div className="space-y-1">
-                    <button
-                      onClick={() => onSeek(n.time)}
-                      className="text-xs font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-lg inline-flex items-center gap-1 transition-colors"
-                    >
-                      <Clock className="w-3 h-3" /> {n.timeStr}
-                    </button>
-                    <p className="text-xs text-gray-800 font-medium">{n.text}</p>
-                    <p className="text-[10px] text-gray-400">{n.createdAt}</p>
-                  </div>
-                  <button
-                    onClick={() => deleteNote(n.id)}
-                    className="p-1.5 text-gray-400 hover:text-red-500 transition-colors"
-                    title="Xóa ghi chú"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* TAB 3: TRỢ LÝ AI CREATOR AGENT CO-PILOT (STUDIO TÁC GIẢ) */}
       {activeTab === "aitutor" && (
@@ -1207,7 +1194,7 @@ export default function InteractiveLearningSuite({
                       Trả Lời Bình Luận Tự Động
                     </h4>
                     <p className="text-[11px] text-gray-500">
-                      Khi học viên gửi bình luận mới, hệ thống tự động trả lời theo thiết lập của bạn.
+                      Khi người nghe gửi bình luận mới, hệ thống tự động trả lời theo thiết lập của bạn.
                     </p>
                   </div>
                 </div>
@@ -1234,115 +1221,77 @@ export default function InteractiveLearningSuite({
                 </div>
               </div>
 
-              {/* Chọn Chế độ Phản hồi */}
-              <div className="space-y-2">
-                <label className="block text-[11px] font-extrabold text-gray-700 uppercase tracking-wider">
-                  Chế độ tự động phản hồi:
+              {/* Chọn Thời gian trễ Delay (Facebook / TikTok Style) */}
+              <div className="space-y-2 pt-1">
+                <label className="block text-[11px] font-extrabold text-gray-700 uppercase tracking-wider flex items-center justify-between">
+                  <span>⏱️ Thời gian trễ trước khi tự động rep:</span>
+                  <span className="text-indigo-600 font-bold lowercase">({delayMinutes} phút)</span>
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAutoReplyMode("preset")}
-                    className={`p-2.5 rounded-xl border text-xs font-bold text-left transition-all ${autoReplyMode === "preset"
-                      ? "bg-indigo-50 border-indigo-300 text-indigo-950 ring-2 ring-indigo-500/20"
-                      : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100"
-                      }`}
-                  >
-                    📝 Dùng danh sách mẫu câu sẵn của bạn ({presetReplies.length} mẫu)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAutoReplyMode("ai_generated")}
-                    className={`p-2.5 rounded-xl border text-xs font-bold text-left transition-all ${autoReplyMode === "ai_generated"
-                      ? "bg-purple-50 border-purple-300 text-purple-950 ring-2 ring-purple-500/20"
-                      : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100"
-                      }`}
-                  >
-                    🤖 AI Tự động sinh phản hồi thông minh bám sát bài đọc
-                  </button>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { label: "Lập tức (0 phút)", val: 0 },
+                    { label: "1 phút", val: 1 },
+                    { label: "2 phút", val: 2 },
+                    { label: "5 phút", val: 5 },
+                  ].map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() => handleChangeDelay(opt.val)}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer ${delayMinutes === opt.val
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-900 ring-2 ring-emerald-500/20"
+                        : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100"
+                        }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
               {/* Quản lý Danh sách Mẫu câu trả lời sẵn */}
-              {autoReplyMode === "preset" && (
-                <div className="space-y-3 pt-2">
-                  <label className="block text-[11px] font-extrabold text-gray-700 uppercase tracking-wider">
-                    Danh sách câu trả lời sẵn (Sẽ ngẫu nhiên chọn 1 mẫu để phản hồi học viên):
-                  </label>
+              <div className="space-y-3 pt-2">
+                <label className="block text-[11px] font-extrabold text-gray-700 uppercase tracking-wider">
+                  Danh sách câu trả lời sẵn (Sẽ ngẫu nhiên chọn 1 mẫu để phản hồi học viên):
+                </label>
 
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newPresetText}
-                      onChange={(e) => setNewPresetText(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && handleAddPresetReply()}
-                      placeholder="Nhập câu trả lời sẵn mới của bạn tại đây..."
-                      className="flex-1 p-2.5 rounded-xl text-xs bg-gray-50 border border-gray-200 focus:bg-white focus:border-indigo-500 outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddPresetReply}
-                      className="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold transition-all whitespace-nowrap"
-                    >
-                      + Thêm Mẫu
-                    </button>
-                  </div>
-
-                  <div className="space-y-2 max-h-[160px] overflow-y-auto pr-1">
-                    {presetReplies.map((reply, rIdx) => (
-                      <div
-                        key={rIdx}
-                        className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 text-xs flex items-center justify-between gap-2 hover:border-indigo-200 transition-all"
-                      >
-                        <span className="text-gray-800 font-medium leading-tight">
-                          {rIdx + 1}. {reply}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleDeletePresetReply(rIdx)}
-                          className="p-1 text-gray-400 hover:text-red-600 transition-colors flex-shrink-0"
-                          title="Xóa mẫu câu này"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* CẤU HÌNH TỰ ĐỘNG PHÁT AUDIO KHÔNG TỰ PHÁT KHI MỞ TRANG */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-gray-100 pt-3">
-                <div className="flex items-center gap-2">
-                  <Volume2 className="w-5 h-5 text-indigo-600" />
-                  <div>
-                    <h4 className="text-xs font-extrabold text-gray-900 uppercase tracking-wider">
-                      Tự Động Phát Audio Khi Mở Trang Chi Tiết
-                    </h4>
-                    <p className="text-[11px] text-gray-500">
-                      Tắt tùy chọn này để không tự động phát âm thanh ngay khi bấm vào trang bài đọc.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2.5 bg-gray-50 px-3 py-1.5 rounded-xl border border-gray-200">
-                  <span className="text-xs font-bold text-gray-700">
-                    {isAutoplayOnOpen ? "🟢 Bật Tự Phát" : "⚪ Đã Tắt (Không tự phát)"}
-                  </span>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newPresetText}
+                    onChange={(e) => setNewPresetText(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && handleAddPresetReply()}
+                    placeholder="Nhập câu trả lời sẵn mới của bạn tại đây..."
+                    className="flex-1 p-2.5 rounded-xl text-xs bg-gray-50 border border-gray-200 focus:bg-white focus:border-indigo-500 outline-none"
+                  />
                   <button
                     type="button"
-                    onClick={() => handleToggleAutoplayOnOpen(!isAutoplayOnOpen)}
-                    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${isAutoplayOnOpen ? "bg-emerald-500" : "bg-gray-300"
-                      }`}
-                    role="switch"
-                    aria-checked={isAutoplayOnOpen}
+                    onClick={handleAddPresetReply}
+                    className="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold transition-all whitespace-nowrap cursor-pointer"
                   >
-                    <span
-                      aria-hidden="true"
-                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${isAutoplayOnOpen ? "translate-x-5" : "translate-x-0"
-                        }`}
-                    />
+                    + Thêm Mẫu
                   </button>
+                </div>
+
+                <div className="space-y-2 max-h-[160px] overflow-y-auto pr-1">
+                  {presetReplies.map((reply, rIdx) => (
+                    <div
+                      key={rIdx}
+                      className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 text-xs flex items-center justify-between gap-2 hover:border-indigo-200 transition-all"
+                    >
+                      <span className="text-gray-800 font-medium leading-tight">
+                        {rIdx + 1}. {reply}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePresetReply(rIdx)}
+                        className="p-1 text-gray-400 hover:text-red-600 transition-colors flex-shrink-0 cursor-pointer"
+                        title="Xóa mẫu câu này"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -1353,7 +1302,7 @@ export default function InteractiveLearningSuite({
             <div className="p-8 text-center bg-gray-50 rounded-3xl border border-dashed border-gray-200 space-y-2">
               <Loader2 className="w-8 h-8 text-amber-500 animate-spin mx-auto" />
               <p className="text-xs font-bold text-gray-700">AI hỗ trợ đang xử lý...</p>
-              <p className="text-[11px] text-gray-400">Đang tổng hợp dữ liệu Metadata audio & trích xuất báo cáo JSON.</p>
+              <p className="text-[11px] text-gray-400">Đang tổng hợp dữ liệu Metadata audio</p>
             </div>
           )}
 
@@ -1523,8 +1472,8 @@ export default function InteractiveLearningSuite({
             {/* THANH GẠT CHO PHÉP BỎ QUA CÂU HỎI & TỰ ĐỘNG BỎ QUA SAU 3S DÀNH CHO NGƯỜI KHIẾM THỊ */}
             <div className="flex items-center justify-between p-3.5 bg-white/10 rounded-2xl border border-white/10">
               <div>
-                <p className="text-xs font-extrabold text-white">Nút "Bỏ qua câu hỏi" & Tự động bỏ qua sau 3s</p>
-                <p className="text-[11px] text-amber-200">Tối ưu đặc biệt cho độc giả Khiếm thị (Tự động ngắt & phát tiếp sau 3s nếu không bấm)</p>
+                <p className="text-xs font-extrabold text-white">Nút "Bỏ qua câu hỏi" & Tự động bỏ qua sau 30s</p>
+                <p className="text-[11px] text-amber-200">Tối ưu đặc biệt cho độc giả Khiếm thị (Tự động ngắt & phát tiếp sau 30s nếu không bấm)</p>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-amber-300">
@@ -1533,17 +1482,15 @@ export default function InteractiveLearningSuite({
                 <button
                   type="button"
                   onClick={() => handleToggleAllowSkipQuiz(!allowSkipQuiz)}
-                  className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                    allowSkipQuiz ? "bg-emerald-500" : "bg-gray-400"
-                  }`}
+                  className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${allowSkipQuiz ? "bg-emerald-500" : "bg-gray-400"
+                    }`}
                   role="switch"
                   aria-checked={allowSkipQuiz}
                 >
                   <span
                     aria-hidden="true"
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                      allowSkipQuiz ? "translate-x-5" : "translate-x-0"
-                    }`}
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${allowSkipQuiz ? "translate-x-5" : "translate-x-0"
+                      }`}
                   />
                 </button>
               </div>
@@ -1556,10 +1503,65 @@ export default function InteractiveLearningSuite({
                 onClick={handleAddSegmentSlot}
                 className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold rounded-2xl text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer"
               >
-                <FolderPlus className="w-4 h-4" /> 📌 Lưu Mốc Thời Gian {formatSec(singleCheckpointSec)} Vào CSDL
+                <FolderPlus className="w-4 h-4" />Lưu Mốc Thời Gian {formatSec(singleCheckpointSec)}
               </button>
             </div>
           </div>
+
+          {/* HỘP CÂU HỎI CHƯA GẮN MỐC THỜI GIAN & NÚT PHÂN BỔ TỰ ĐỘNG */}
+          {(() => {
+            const unassigned = quizQuestions.filter(
+              (q) => typeof q.timestamp_seconds !== "number" || q.timestamp_seconds <= 0
+            );
+
+            if (unassigned.length === 0) return null;
+
+            return (
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <HelpCircle className="w-5 h-5 text-amber-500 flex-shrink-0" />
+                    <div>
+                      <h4 className="text-xs font-extrabold text-amber-900 uppercase tracking-wider">
+                        Có {unassigned.length} câu hỏi chưa gán mốc thời gian
+                      </h4>
+                      <p className="text-[11px] text-amber-800/80">
+                        Các câu hỏi này chưa hiển thị trên thanh audio. Hãy gán mốc thời gian để học viên làm trắc nghiệm khi nghe.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAutoDistributeQuestions}
+                    className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold rounded-xl transition-all shadow-md flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" /> 🪄 AI Auto Phân Bổ Mốc Tự Động
+                  </button>
+                </div>
+
+                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                  {unassigned.map((q, idx) => (
+                    <div
+                      key={q.id}
+                      className="p-2.5 rounded-xl bg-white border border-amber-200/60 shadow-xs flex items-center justify-between text-xs gap-2"
+                    >
+                      <span className="truncate font-semibold text-gray-800 flex-1">
+                        {idx + 1}. {q.question_text}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleAssignQuestionTimestamp(q.id, Math.floor(currentTime))}
+                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold rounded-lg transition-all flex items-center gap-1 whitespace-nowrap"
+                      >
+                        📍 Gán mốc {formatSec(currentTime)}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* BƯỚC 3 & 3B: GIAO DIỆN CHỨA CÁC ĐIỂM MỐC ĐÃ CẮT (DANH SÁCH CÁC PHÂN ĐOẠN) */}
           <div className="space-y-4">
@@ -1588,7 +1590,7 @@ export default function InteractiveLearningSuite({
                   const questionsInSeg = quizQuestions.filter(
                     (q) =>
                       typeof q.timestamp_seconds === "number" &&
-                      Math.abs(q.timestamp_seconds - seg.startTime) <= 10
+                      q.timestamp_seconds === seg.startTime
                   );
 
                   const isTargeting = activeTargetSegment?.id === seg.id;
@@ -1603,11 +1605,28 @@ export default function InteractiveLearningSuite({
                     >
                       <div className="flex items-start justify-between gap-2 border-b border-gray-100 pb-2.5">
                         <div>
-                          <span className="text-[10px] font-bold px-2 py-0.5 bg-indigo-600 text-white rounded-md">
-                            Mốc #{idx + 1}
-                          </span>
-                          <h5 className="text-xs font-extrabold text-gray-900 mt-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-bold px-2 py-0.5 bg-indigo-600 text-white rounded-md">
+                              Mốc #{idx + 1}
+                            </span>
+                            {totalAudioSec > 0 && seg.startTime > totalAudioSec && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 bg-red-100 text-red-700 rounded-md border border-red-200">
+                                ⚠️ Vượt quá thời lượng bài audio ({formatSec(seg.startTime)} &gt; {formatSec(totalAudioSec)})
+                              </span>
+                            )}
+                          </div>
+                          <h5 className="text-xs font-extrabold text-gray-900 mt-1 flex items-center gap-2">
                             ⏱️ Hiển thị tại mốc: {formatSec(seg.startTime)}
+                            {totalAudioSec > 0 && seg.startTime > totalAudioSec && (
+                              <button
+                                type="button"
+                                onClick={() => handleAssignQuestionTimestamp(questionsInSeg[0]?.id || "", totalAudioSec)}
+                                className="text-[10px] bg-red-600 hover:bg-red-700 text-white font-bold px-2 py-0.5 rounded-lg transition-all"
+                                title="Bấm để điều chỉnh mốc thời gian bằng đúng thời lượng bài audio"
+                              >
+                                📍 Chỉnh về {formatSec(totalAudioSec)}
+                              </button>
+                            )}
                           </h5>
                           <p className="text-[11px] text-gray-500 mt-0.5">
                             Đã lưu CSDL: <strong className="text-indigo-600 font-bold">{questionsInSeg.length} câu hỏi</strong>
@@ -1626,8 +1645,8 @@ export default function InteractiveLearningSuite({
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDeleteSegment(seg.id)}
-                            className="p-1.5 text-gray-400 hover:text-red-600 transition-colors"
+                            onClick={() => setSegmentToDelete(seg)}
+                            className="p-1.5 text-gray-400 hover:text-red-600 transition-colors cursor-pointer"
                             title="Xóa mốc phân đoạn và tất cả câu hỏi thuộc mốc này"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1671,8 +1690,8 @@ export default function InteractiveLearningSuite({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => handleDeleteQuestion(q.id)}
-                                    className="p-1 text-gray-400 hover:text-red-600 rounded-md transition-colors"
+                                    onClick={() => setQuestionToDelete(q)}
+                                    className="p-1 text-gray-400 hover:text-red-600 rounded-md transition-colors cursor-pointer"
                                     title="Xóa câu hỏi này"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -1766,8 +1785,8 @@ export default function InteractiveLearningSuite({
 
                           <button
                             type="button"
-                            onClick={() => handleDeleteQuestion(q.id)}
-                            className="p-1.5 text-gray-400 hover:text-red-600 transition-colors"
+                            onClick={() => setQuestionToDelete(q)}
+                            className="p-1.5 text-gray-400 hover:text-red-600 transition-colors cursor-pointer"
                             title="Xóa câu hỏi này khỏi CSDL"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1810,7 +1829,7 @@ export default function InteractiveLearningSuite({
             <div className="flex items-center justify-between border-b pb-3 border-gray-100">
               <div>
                 <span className="text-[10px] font-bold bg-indigo-600 text-white px-2.5 py-0.5 rounded-md">
-                  Luyện tập nối tiếp Phân đoạn ({formatSec(activeSegPractice.segment.startTime)} - {formatSec(activeSegPractice.segment.endTime)})
+                  Luyện tập trắc nghiệm Mốc thời gian ({formatSec(activeSegPractice.segment.startTime)})
                 </span>
                 <h3 className="text-base font-extrabold text-gray-900 mt-1">
                   Câu hỏi {activeSegPractice.currentIndex + 1} / {activeSegPractice.questions.length}
@@ -2065,6 +2084,120 @@ export default function InteractiveLearningSuite({
               >
                 {isSavingQuestion ? <Loader2 className="w-4 h-4 animate-spin" /> : editingQuestion ? <Edit3 className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
                 {editingQuestion ? "Lưu chỉnh sửa" : "Lưu vào CSDL"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL XÁC NHẬN XÓA MỐC THỜI GIAN THEO DẠNG GLASSMORPHISM CAO CẤP */}
+      {segmentToDelete && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-red-100 space-y-4 text-left transform transition-all scale-100">
+            <div className="flex items-start gap-3.5">
+              <div className="p-3 bg-red-100 text-red-600 rounded-2xl flex-shrink-0 mt-0.5">
+                <Trash2 className="w-6 h-6 text-red-600" />
+              </div>
+              <div>
+                <h4 className="text-sm font-extrabold text-gray-900">
+                  Xác nhận xóa mốc thời gian ({formatSec(segmentToDelete.startTime)})
+                </h4>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Thao tác này sẽ dọn dẹp mốc khỏi danh sách hiển thị.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-red-50/70 border border-red-100 rounded-2xl text-xs text-red-900 leading-relaxed font-medium">
+              ⚠️ Mốc thời gian <strong>{formatSec(segmentToDelete.startTime)}</strong> và tất cả <strong>{quizQuestions.filter((q) => q.timestamp_seconds === segmentToDelete.startTime).length} câu hỏi</strong> thuộc mốc này sẽ bị <strong>xóa vĩnh viễn khỏi CSDL</strong>.
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setSegmentToDelete(null)}
+                disabled={isDeletingSegment}
+                className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition-all cursor-pointer"
+              >
+                Hủy bỏ
+              </button>
+
+              <button
+                type="button"
+                onClick={confirmDeleteSegment}
+                disabled={isDeletingSegment}
+                className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold rounded-xl shadow-md shadow-red-600/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingSegment ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" /> Đang xóa...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4" /> Đồng ý xóa mốc
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL XÁC NHẬN XÓA CÂU HỎI ĐƠN LẺ DẠNG GLASSMORPHISM CAO CẤP */}
+      {questionToDelete && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-red-100 space-y-4 text-left transform transition-all scale-100">
+            <div className="flex items-start gap-3.5">
+              <div className="p-3 bg-red-100 text-red-600 rounded-2xl flex-shrink-0 mt-0.5">
+                <Trash2 className="w-6 h-6 text-red-600" />
+              </div>
+              <div>
+                <h4 className="text-sm font-extrabold text-gray-900">
+                  Xác nhận xóa câu hỏi trắc nghiệm
+                </h4>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Thao tác này sẽ xóa câu hỏi vĩnh viễn khỏi CSDL bài học.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-gray-50 border border-gray-200/80 rounded-2xl space-y-1.5">
+              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Nội dung câu hỏi:</p>
+              <p className="text-xs font-bold text-gray-900 leading-snug">
+                "{questionToDelete.question_text}"
+              </p>
+              {typeof questionToDelete.timestamp_seconds === "number" && questionToDelete.timestamp_seconds > 0 && (
+                <span className="inline-block text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md mt-1">
+                  ⏱️ Mốc thời gian: {formatSec(questionToDelete.timestamp_seconds)}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setQuestionToDelete(null)}
+                disabled={isDeletingQuestion}
+                className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition-all cursor-pointer"
+              >
+                Hủy bỏ
+              </button>
+
+              <button
+                type="button"
+                onClick={confirmDeleteQuestion}
+                disabled={isDeletingQuestion}
+                className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold rounded-xl shadow-md shadow-red-600/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingQuestion ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" /> Đang xóa...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4" /> Đồng ý xóa câu hỏi
+                  </>
+                )}
               </button>
             </div>
           </div>

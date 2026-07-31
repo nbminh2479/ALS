@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/supabase_service.dart';
+import '../../../core/utils/app_formatter.dart';
 import '../../../core/utils/app_navigator.dart';
 import '../../widgets/accessible_action_button.dart';
 import '../audio/audio_screen.dart';
@@ -514,12 +515,14 @@ class _FavorieItemsWidgetState extends State<FavorieItemsWidget> {
                                                   borderRadius: BorderRadius.circular(12),
                                                   child: Material(
                                                     color: Colors.transparent,
-                                                    child: MergeSemantics(
-                                                      child: Semantics(
-                                                        container: true,
-                                                        button: true,
-                                                        label:
-                                                            'Bài học ${item.title}. ${item.creatorName != null ? "Kênh: ${item.creatorName}." : ""} Nhấn hai lần để nghe bài học này.',
+                                                    child: Semantics(
+                                                      container: true,
+                                                      button: true,
+                                                      label:
+                                                          'Bài học ${item.title}. ${item.creatorName != null ? "Kênh: ${item.creatorName}." : ""} ${item.listenCount ?? 0} lượt nghe. ${item.likeCount ?? 0} lượt thích. Thời lượng ${formatDurationSpoken(item.durationSeconds)}.',
+                                                      hint: 'Chạm đúp để nghe bài học này.',
+                                                      onTap: () => _playLesson(item),
+                                                      child: ExcludeSemantics(
                                                         child: InkWell(
                                                           onTap: () => _playLesson(item),
                                                           borderRadius: BorderRadius.circular(12),
@@ -576,7 +579,7 @@ class _FavorieItemsWidgetState extends State<FavorieItemsWidget> {
                                                                             '${item.listenCount ?? 0}',
                                                                             style: GoogleFonts.inter(
                                                                               fontSize: 12,
-                                                                              color: const Color(0xFF6B7280),
+                                                                              color: Color(0xFF6B7280),
                                                                               fontWeight: FontWeight.w600,
                                                                             ),
                                                                           ),
@@ -591,7 +594,7 @@ class _FavorieItemsWidgetState extends State<FavorieItemsWidget> {
                                                                             '${item.likeCount ?? 0}',
                                                                             style: GoogleFonts.inter(
                                                                               fontSize: 12,
-                                                                              color: const Color(0xFF6B7280),
+                                                                              color: Color(0xFF6B7280),
                                                                               fontWeight: FontWeight.w600,
                                                                             ),
                                                                           ),

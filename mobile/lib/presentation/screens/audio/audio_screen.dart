@@ -12,9 +12,13 @@ import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 
 import '../../../core/services/supabase_service.dart';
+import '../../../core/utils/app_formatter.dart';
 import '../../../data/models/comment_model.dart';
 import '../../../data/models/lesson_model.dart';
+import '../../../data/models/quiz_question_model.dart';
 import '../../../data/repositories/lesson_repository.dart';
+import '../../../data/repositories/quiz_repository.dart';
+import '../../widgets/interactive_quiz_dialog.dart';
 import '../channel/channel_detail_screen.dart';
 import '../../../accessibility/voice_command_controller.dart';
 import '../../../core/services/voice_command_service.dart';
@@ -54,9 +58,14 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   static const Duration _recommendTimeout = Duration(milliseconds: 1800);
 
   final LessonRepository _lessonRepository = LessonRepository();
+  final QuizRepository _quizRepository = QuizRepository();
   final AudioPlayer _audioPlayer = AudioPlayer();
   final TextEditingController _commentController = TextEditingController();
   final FocusNode _commentFocusNode = FocusNode();
+
+  List<QuizQuestionModel> _quizQuestions = <QuizQuestionModel>[];
+  final Set<String> _triggeredQuizQuestionIds = <String>{};
+  bool _isQuizDialogShowing = false;
 
   late final TabController _tabController;
   late final VoiceCommandController _voiceController;
@@ -173,6 +182,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
     _positionSubscription = _audioPlayer.positionStream.listen((position) {
       _position = position;
+      _checkAndTriggerQuizAtPosition(position);
     });
 
     _durationSubscription = _audioPlayer.durationStream.listen((duration) {
@@ -360,6 +370,8 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       _currentLessonId = lessonId;
       _position = Duration.zero;
       _duration = Duration.zero;
+      _quizQuestions = <QuizQuestionModel>[];
+      _triggeredQuizQuestionIds.clear();
     });
 
     try {
@@ -434,6 +446,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         _loadLikeState(),
         _loadComments(),
         _loadRelatedLessons(),
+        _loadQuizQuestions(),
       ]);
     } catch (error) {
       debugPrint('Load auxiliary data error: $error');
@@ -441,6 +454,82 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (requestId == _activeLoadRequestId && mounted) {
         setState(() {});
       }
+    }
+  }
+
+  Future<void> _loadQuizQuestions() async {
+    if (_lesson == null) return;
+
+    try {
+      final questions = await _quizRepository.getQuizQuestionsForLesson(_lesson!.id);
+      if (mounted) {
+        setState(() {
+          _quizQuestions = questions;
+        });
+      }
+    } catch (error) {
+      debugPrint('Load quiz questions error: $error');
+    }
+  }
+
+  void _checkAndTriggerQuizAtPosition(Duration position) {
+    if (_quizQuestions.isEmpty || _isQuizDialogShowing || !_isPlaying) return;
+
+    final currentSec = position.inSeconds;
+
+    // Tìm tất cả các câu hỏi đính kèm mốc thời gian này mà chưa hiển thị
+    final pendingQuestions = _quizQuestions.where((q) {
+      final targetSec = q.timestampSeconds;
+      return targetSec != null &&
+          targetSec > 0 &&
+          currentSec >= targetSec &&
+          !_triggeredQuizQuestionIds.contains(q.id);
+    }).toList();
+
+    if (pendingQuestions.isNotEmpty) {
+      for (final q in pendingQuestions) {
+        _triggeredQuizQuestionIds.add(q.id);
+      }
+      unawaited(_triggerQuizDialogSequence(pendingQuestions));
+    }
+  }
+
+  Future<void> _triggerQuizDialogSequence(List<QuizQuestionModel> questions) async {
+    _isQuizDialogShowing = true;
+    await _audioPlayer.pause();
+    await _saveCurrentProgress();
+    if (!mounted) return;
+
+    for (int i = 0; i < questions.length; i++) {
+      if (!mounted) break;
+      final question = questions[i];
+
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) {
+          return InteractiveQuizDialog(
+            question: question,
+            currentPositionSeconds: _position.inSeconds,
+            allowSkip: false, // Bắt buộc trả lời câu hỏi theo cấu hình bài học
+            onSubmitted: (selectedIndex, isCorrect) {
+              unawaited(_quizRepository.submitQuizAttempt(
+                questionId: question.id,
+                lessonId: _lesson?.id ?? widget.lessonId,
+                selectedOptionIndex: selectedIndex,
+                isCorrect: isCorrect,
+              ));
+            },
+            onSkipped: () {},
+          );
+        },
+      );
+    }
+
+    _isQuizDialogShowing = false;
+    await _saveCurrentProgress();
+    if (mounted && !_isCompleted) {
+      await _audioPlayer.play();
     }
   }
 
@@ -659,7 +748,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         unawaited(SupabaseService.client.from('listening_history').insert({
           'user_id': userId,
           'lesson_id': lessonId,
-          'listened_at': DateTime.now().toIso8601String(),
+          'listened_at': DateTime.now().toUtc().toIso8601String(),
         }));
       }
 
@@ -2144,7 +2233,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                     children: [
                       Semantics(
                         slider: true,
-                        value: '${_formatDuration(currentPos)} trên ${_formatDuration(_duration)}',
+                        value: '${formatDurationSpoken(currentPos.inSeconds)} trên ${formatDurationSpoken(_duration.inSeconds)}',
                         hint: 'Vuốt lên hoặc xuống để tua bài học',
                         child: SliderTheme(
                           data: SliderThemeData(
@@ -2930,12 +3019,17 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
             borderRadius: BorderRadius.circular(14),
             child: Material(
               color: Colors.transparent,
-              child: MergeSemantics(
-                child: Semantics(
-                  container: true,
-                  button: true,
-                  label:
-                      'Audio gợi ý ${lesson.title}. ${lesson.creatorName != null ? "Kênh ${lesson.creatorName}." : ""} ${lesson.listenCount} lượt nghe. ${lesson.ratingCount} lượt thích. Thời lượng ${_formatDuration(Duration(seconds: lesson.durationSeconds))}. Chạm hai lần để nghe.',
+              child: Semantics(
+                container: true,
+                button: true,
+                label:
+                    'Audio gợi ý ${lesson.title}. ${lesson.creatorName != null ? "Kênh ${lesson.creatorName}." : ""} ${lesson.listenCount} lượt nghe. ${lesson.ratingCount} lượt thích. Thời lượng ${formatDurationSpoken(lesson.durationSeconds)}.',
+                hint: 'Chạm đúp để nghe bài học này.',
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  _openRelatedLesson(lesson.id);
+                },
+                child: ExcludeSemantics(
                   child: InkWell(
                     borderRadius: BorderRadius.circular(14),
                     onTap: () {

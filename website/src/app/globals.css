@@ -149,6 +149,27 @@ body {
   animation: pulse 2s ease-in-out infinite;
 }
 
+@keyframes wavePulse {
+  0%, 100% { transform: scaleY(0.15); opacity: 0.3; }
+  50% { transform: scaleY(2.2); opacity: 0.9; }
+}
+
+.animate-wave-bar {
+  animation: wavePulse 1.4s ease-in-out infinite;
+  transform-origin: bottom center;
+  will-change: transform, opacity;
+}
+
+@keyframes floatParticle {
+  0%, 100% { transform: translateY(0px) translateX(0px) scale(0.8); opacity: 0.1; }
+  50% { transform: translateY(-40px) translateX(25px) scale(1.4); opacity: 0.6; }
+}
+
+.animate-float-particle {
+  animation: floatParticle 7s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
 /* Skeleton loading shimmer */
 .skeleton {
   background: linear-gradient(90deg, var(--border-light) 25%, var(--border) 50%, var(--border-light) 75%);

@@ -456,30 +456,38 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
   Widget _buildNavItem(int index, IconData icon, String label) {
     final isSelected = _currentTabIndex == index;
+    final tabLabel = label == 'Kênh follow' ? 'Kênh nội dung' : label;
+
+    void selectTab() {
+      if (_currentTabIndex == index) return;
+      HapticFeedback.lightImpact();
+      setState(() {
+        _currentTabIndex = index;
+        _lastAnnouncedTabIndex = index;
+        _tabController.animateTo(index);
+      });
+      _announceCurrentTab();
+    }
+
     return Semantics(
+      container: true,
       button: true,
       selected: isSelected,
-      label: 'Tab $label',
-      hint: isSelected ? 'Đang ở tab này' : 'Chạm đúp để chuyển sang tab $label',
-      child: InkWell(
-        onTap: () {
-          if (_currentTabIndex == index) return;
-          HapticFeedback.lightImpact();
-          setState(() {
-            _currentTabIndex = index;
-            _lastAnnouncedTabIndex = index;
-            _tabController.animateTo(index);
-          });
-          _announceCurrentTab();
-        },
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Center(
-            child: Icon(
-              icon,
-              color: isSelected ? const Color(0xFFFACC15) : Colors.grey.shade600,
-              size: 30,
+      label: 'Tab $tabLabel',
+      hint: isSelected ? 'Đang ở tab này' : 'Chạm đúp để chuyển sang tab $tabLabel',
+      onTap: selectTab,
+      child: ExcludeSemantics(
+        child: InkWell(
+          onTap: selectTab,
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Center(
+              child: Icon(
+                icon,
+                color: isSelected ? const Color(0xFFFACC15) : Colors.grey.shade600,
+                size: 30,
+              ),
             ),
           ),
         ),

@@ -180,21 +180,44 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
       final historyResponse = await SupabaseService.client
           .from('listening_history')
           .select(
-            'lesson_id, listened_at, '
+            'lesson_id, listened_at, completed, '
             'lessons(id, title, description, duration_seconds, listen_count, topic_id, creator_id, '
             'profiles!lessons_creator_id_fkey(full_name))',
           )
           .eq('user_id', userId)
           .order('listened_at', ascending: false)
-          .limit(1);
+          .limit(10);
 
-      if (historyResponse.isNotEmpty && historyResponse[0]['lessons'] != null) {
-        final lessonData = historyResponse[0]['lessons'] as Map<String, dynamic>;
-        if (mounted) {
+      if (historyResponse.isNotEmpty) {
+        Map<String, dynamic>? selectedLessonData;
+        // Ưu tiên chọn bài học chưa hoàn thành gần nhất
+        for (final item in historyResponse) {
+          final lessonData = item['lessons'];
+          if (lessonData is Map<String, dynamic>) {
+            final isCompleted = item['completed'] == true;
+            if (!isCompleted) {
+              selectedLessonData = lessonData;
+              break;
+            }
+          }
+        }
+
+        // Nếu tất cả các bài đều đã nghe xong, lấy bài nghe gần đây nhất
+        if (selectedLessonData == null) {
+          for (final item in historyResponse) {
+            final lessonData = item['lessons'];
+            if (lessonData is Map<String, dynamic>) {
+              selectedLessonData = lessonData;
+              break;
+            }
+          }
+        }
+
+        if (selectedLessonData != null && mounted) {
           setState(() {
-            _continueListeningLesson = lessonData;
+            _continueListeningLesson = selectedLessonData;
           });
-          unawaited(_fetchLikeCountsForLessons([lessonData]));
+          unawaited(_fetchLikeCountsForLessons([selectedLessonData]));
         }
       }
     } catch (e) {

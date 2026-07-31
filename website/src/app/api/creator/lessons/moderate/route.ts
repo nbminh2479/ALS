@@ -13,7 +13,15 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { lesson_id, title, description, topic_id } = body;
+    const {
+      lesson_id,
+      file_path,
+      title,
+      description,
+      topic_id,
+      has_quiz,
+      unassigned_questions_count,
+    } = body;
 
     if (!lesson_id || !title || typeof title !== "string") {
       return NextResponse.json({ error: "Thiếu thông tin bài học" }, { status: 400 });
@@ -33,8 +41,36 @@ export async function POST(request: Request) {
       }
     }
 
-    // Gọi AI kiểm duyệt chạy ngầm
-    const moderationResult = await moderateLessonWithAI(title, description, topicName);
+    // Tải tệp audio từ Supabase Storage (nếu có file_path)
+    let audioBuffer: Buffer | null = null;
+    let audioMimeType = "audio/mp3";
+
+    if (file_path) {
+      try {
+        const { data: audioBlob, error: downloadError } = await adminClient.storage
+          .from("audio-lessons")
+          .download(file_path);
+
+        if (!downloadError && audioBlob) {
+          const arrayBuffer = await audioBlob.arrayBuffer();
+          audioBuffer = Buffer.from(arrayBuffer);
+          if (audioBlob.type) {
+            audioMimeType = audioBlob.type;
+          }
+        }
+      } catch (err) {
+        console.warn("[Lesson Moderation] Could not download audio buffer:", err);
+      }
+    }
+
+    // Gọi AI kiểm duyệt Multimodal chạy ngầm
+    const moderationResult = await moderateLessonWithAI({
+      title,
+      description,
+      topicName,
+      audioBuffer,
+      audioMimeType,
+    });
 
     if (moderationResult) {
       const { score, status, reason } = moderationResult;

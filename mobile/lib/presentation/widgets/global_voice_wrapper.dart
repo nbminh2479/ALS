@@ -110,7 +110,7 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
       if (tabIndex != null) {
         AppNavigator.homeTabIndexNotifier.value = tabIndex;
 
-        // Pop các màn hình con (AudioScreen, QuizScreen...) để trở về HomePage ngay lập tức
+        // Pop các màn hình con (AudioScreen...) để trở về HomePage ngay lập tức
         if (navState != null && navState.canPop()) {
           navState.popUntil((route) => route.settings.name == AppRoutes.home || route.isFirst);
         }
@@ -179,46 +179,54 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
                   builder: (context, _) {
                     final isListening = _voiceController.isListening;
                     return Semantics(
+                      container: true,
                       button: true,
+                      enabled: true,
                       label: isListening
                           ? 'Dừng thu âm giọng nói AI'
                           : 'Nút trợ lý AI bằng giọng nói',
                       hint: 'Chạm đúp để ${isListening ? "dừng thu âm và gửi câu hỏi" : "bật thu âm nhận diện giọng nói"}',
-                      child: Container(
-                        width: 72,
-                        height: 72,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: isListening
-                              ? const Color(0xFFFF4B4B)
-                              : const Color(0xFFFACC15),
-                          boxShadow: [
-                            BoxShadow(
-                              color: (isListening
-                                      ? const Color(0xFFFF4B4B)
-                                      : const Color(0xFFFACC15))
-                                  .withValues(alpha: 0.45),
-                              blurRadius: 16,
-                              spreadRadius: 3,
-                            ),
-                          ],
-                        ),
-                        child: Material(
-                          color: Colors.transparent,
-                          shape: const CircleBorder(),
-                          child: InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: () {
-                              HapticFeedback.heavyImpact();
-                              _voiceController.toggleRecording();
-                            },
-                            child: Center(
-                              child: Icon(
-                                isListening
-                                    ? Icons.mic_off_rounded
-                                    : Icons.mic_rounded,
-                                color: isListening ? Colors.white : const Color(0xFF111827),
-                                size: 40,
+                      onTap: () {
+                        HapticFeedback.heavyImpact();
+                        _voiceController.toggleRecording();
+                      },
+                      child: ExcludeSemantics(
+                        child: Container(
+                          width: 72,
+                          height: 72,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: isListening
+                                ? const Color(0xFFFF4B4B)
+                                : const Color(0xFFFACC15),
+                            boxShadow: [
+                              BoxShadow(
+                                color: (isListening
+                                        ? const Color(0xFFFF4B4B)
+                                        : const Color(0xFFFACC15))
+                                    .withValues(alpha: 0.45),
+                                blurRadius: 16,
+                                spreadRadius: 3,
+                              ),
+                            ],
+                          ),
+                          child: Material(
+                            color: Colors.transparent,
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () {
+                                HapticFeedback.heavyImpact();
+                                _voiceController.toggleRecording();
+                              },
+                              child: Center(
+                                child: Icon(
+                                  isListening
+                                      ? Icons.mic_off_rounded
+                                      : Icons.mic_rounded,
+                                  color: isListening ? Colors.white : const Color(0xFF111827),
+                                  size: 40,
+                                ),
                               ),
                             ),
                           ),

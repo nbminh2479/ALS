@@ -107,7 +107,22 @@ export default function AllCommentsManager() {
 
   useEffect(() => {
     fetchComments();
-  }, [fetchComments]);
+
+    const channel = supabase
+      .channel("realtime_all_comments_manager")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "comments" },
+        () => {
+          fetchComments();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchComments, supabase]);
 
   // Xóa bình luận
   const handleDeleteComment = async (id: string) => {

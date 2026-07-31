@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/services/supabase_service.dart';
+import '../../../core/utils/app_formatter.dart';
 import '../audio/audio_screen.dart';
 import '../playlist/playlist_detail_screen.dart';
 import 'channel_tab.dart';
@@ -750,13 +751,15 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                   borderRadius: BorderRadius.circular(14),
                   child: Material(
                     color: Colors.transparent,
-                    child: MergeSemantics(
-                      child: Semantics(
-                        container: true,
-                        button: true,
-                        selected: isCurrent,
-                        label:
-                            'Bài audio ${lesson.title}. ${isCurrent ? "Đang phát bài này." : ""} ${lesson.topicName != null ? "Chủ đề ${lesson.topicName}." : ""} ${lesson.listenCount} lượt nghe. ${lesson.likeCount} lượt thích. Thời lượng ${_formatDuration(lesson.durationSeconds)}. Đăng ngày ${_formatDate(lesson.createdAt)}. Chạm hai lần để nghe.',
+                    child: Semantics(
+                      container: true,
+                      button: true,
+                      selected: isCurrent,
+                      label:
+                          'Bài audio ${lesson.title}. ${isCurrent ? "Đang phát bài này." : ""} ${lesson.topicName != null ? "Chủ đề ${lesson.topicName}." : ""} ${lesson.listenCount} lượt nghe. ${lesson.likeCount} lượt thích. Thời lượng ${formatDurationSpoken(lesson.durationSeconds)}. Đăng ngày ${_formatDate(lesson.createdAt)}.',
+                      hint: 'Chạm đúp để nghe bài audio này.',
+                      onTap: () => _onPlayAudio(lesson),
+                      child: ExcludeSemantics(
                         child: InkWell(
                           borderRadius: BorderRadius.circular(14),
                           onTap: () => _onPlayAudio(lesson),

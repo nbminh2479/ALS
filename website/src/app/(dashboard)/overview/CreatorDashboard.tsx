@@ -273,7 +273,7 @@ export default async function CreatorDashboard({ user }: { user: User }) {
           )}
 
           <div className="mt-6 pt-3 border-t border-gray-100">
-            <Link href="/creator/comments" className="block text-center text-sm font-bold text-indigo-600 hover:text-indigo-800 transition-colors">
+            <Link href="/creator/my-lessons" className="block text-center text-sm font-bold text-indigo-600 hover:text-indigo-800 transition-colors">
               QUẢN LÝ TẤT CẢ BÌNH LUẬN →
             </Link>
           </div>

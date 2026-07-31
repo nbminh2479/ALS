@@ -2,10 +2,9 @@
 
 import { useState, Suspense } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Eye, EyeOff, LogIn, Loader2, CheckCircle, Activity } from "lucide-react";
 import { loginAction } from "@/app/actions/auth";
-import { useToast } from "@/components/ui/Toast";
 import { useAnime } from "@/hooks/useAnime";
 
 /** Banner thông báo từ URL params */
@@ -34,17 +33,11 @@ function AuthBanner() {
   return null;
 }
 
-/**
- * Trang đăng nhập — form email/username + password
- * Hiện thông báo xác thực thành công khi redirect từ callback
- */
 export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const router = useRouter();
-  const { showToast } = useToast();
-  
+
   // Áp dụng animation trượt tuần tự cho form đăng nhập
   const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 100 });
 
@@ -54,13 +47,28 @@ export default function LoginPage() {
     setError("");
 
     const formData = new FormData(e.currentTarget);
-    const result = await loginAction(formData);
+    const identifier = (formData.get("identifier") as string)?.trim();
+    const password = formData.get("password") as string;
 
-    if (result?.error) {
-      setError(result.error);
+    if (!identifier || !password) {
+      setError("Vui lòng nhập email/username và mật khẩu.");
       setLoading(false);
-    } else {
-      showToast("success", "Đăng nhập thành công!");
+      return;
+    }
+
+    try {
+      const res = await loginAction(formData);
+      if (res?.error) {
+        setError(res.error);
+        setLoading(false);
+      }
+    } catch (err: any) {
+      // Next.js redirect() throws a digest error that handles navigation, do not count it as error
+      if (err?.message?.includes("NEXT_REDIRECT")) {
+        return;
+      }
+      setError(err.message || "Lỗi đăng nhập.");
+      setLoading(false);
     }
   }
 
@@ -68,13 +76,13 @@ export default function LoginPage() {
     <div ref={containerRef} className="p-8 bg-[#0a0a0a]/90 backdrop-blur-xl rounded-3xl border border-white/10 shadow-[0_0_40px_rgba(8,145,178,0.15)] relative overflow-hidden">
       {/* Decorative top border */}
       <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-cyan-500 to-blue-500"></div>
-      
+
       <div className="flex justify-center mb-6">
         <div className="w-12 h-12 bg-cyan-900/40 rounded-xl flex items-center justify-center border border-cyan-500/20 shadow-[0_0_15px_rgba(8,145,178,0.3)]">
           <Activity className="w-7 h-7 text-cyan-400" />
         </div>
       </div>
-      
+
       <h2 className="text-3xl font-bold text-center text-white mb-2">
         Đăng nhập
       </h2>
@@ -106,6 +114,7 @@ export default function LoginPage() {
             id="login-identifier"
             name="identifier"
             type="text"
+            required
             className="w-full px-4 py-3.5 rounded-xl border border-white/10 bg-white/5 text-white text-sm
               focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 focus:bg-white/10
               transition-all placeholder:text-gray-500"

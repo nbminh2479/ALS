@@ -5,6 +5,5 @@ class TtsService {
   // - Đọc tên màn hình khi navigate
   // - Đọc nội dung button khi focus
   // - Đọc thông báo mới
-  // - Đọc kết quả quiz
   // - Hỗ trợ tiếng Việt
 }
