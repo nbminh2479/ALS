@@ -307,7 +307,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
         setState(() {
           _currentTabIndex = roundIndex;
         });
-        _announceCurrentTab();
       }
     }
   }
@@ -320,20 +319,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
     _lastAnnouncedTabIndex = currentIndex;
     setState(() {
       _currentTabIndex = currentIndex;
-    });
-
-    _announceCurrentTab();
-  }
-
-  void _announceCurrentTab() {
-    if (!mounted) return;
-    final textDirection = Directionality.maybeOf(context) ?? TextDirection.ltr;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      SemanticsService.announce(
-        'Đang ở tab ${_tabLabels[_currentTabIndex]}',
-        textDirection,
-      );
     });
   }
 
@@ -466,7 +451,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
         _lastAnnouncedTabIndex = index;
         _tabController.animateTo(index);
       });
-      _announceCurrentTab();
     }
 
     return Semantics(
@@ -474,7 +458,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
       button: true,
       selected: isSelected,
       label: 'Tab $tabLabel',
-      hint: isSelected ? 'Đang ở tab này' : 'Chạm đúp để chuyển sang tab $tabLabel',
       onTap: selectTab,
       child: ExcludeSemantics(
         child: InkWell(

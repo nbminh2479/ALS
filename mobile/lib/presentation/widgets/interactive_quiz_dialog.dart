@@ -249,7 +249,6 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
                     Semantics(
                       button: true,
                       label: 'Bỏ qua câu hỏi ($_autoSkipCountdown giây)',
-                      hint: 'Chạm đúp để bỏ qua câu hỏi kiểm tra và tiếp tục nghe nhạc',
                       child: TextButton.icon(
                         onPressed: _handleSkip,
                         icon: const Icon(Icons.close_rounded, color: Colors.grey, size: 20),

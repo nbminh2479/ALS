@@ -500,6 +500,18 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     await _saveCurrentProgress();
     if (!mounted) return;
 
+    // Tải thông tin bài học mới nhất để lấy đúng trạng thái allow_skip_quiz cấu hình bởi người đăng
+    bool allowSkip = _lesson?.allowSkipQuiz ?? false;
+    try {
+      final updatedLesson = await _lessonRepository.getLessonById(_lesson?.id ?? widget.lessonId);
+      if (updatedLesson != null) {
+        _lesson = updatedLesson;
+        allowSkip = updatedLesson.allowSkipQuiz;
+      }
+    } catch (e) {
+      debugPrint('Error refreshing lesson skip settings: $e');
+    }
+
     for (int i = 0; i < questions.length; i++) {
       if (!mounted) break;
       final question = questions[i];
@@ -511,7 +523,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           return InteractiveQuizDialog(
             question: question,
             currentPositionSeconds: _position.inSeconds,
-            allowSkip: false, // Bắt buộc trả lời câu hỏi theo cấu hình bài học
+            allowSkip: allowSkip, // Tự động đồng bộ trạng thái Bắt buộc / Cho phép bỏ qua từ CSDL
             onSubmitted: (selectedIndex, isCorrect) {
               unawaited(_quizRepository.submitQuizAttempt(
                 questionId: question.id,
@@ -2255,28 +2267,30 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                           ),
                         ),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              _formatDuration(currentPos),
-                              style: GoogleFonts.inter(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: const Color(0xFF374151),
+                      ExcludeSemantics(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                _formatDuration(currentPos),
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF374151),
+                                ),
                               ),
-                            ),
-                            Text(
-                              _formatDuration(_duration),
-                              style: GoogleFonts.inter(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: const Color(0xFF374151),
+                              Text(
+                                _formatDuration(_duration),
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF374151),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ],

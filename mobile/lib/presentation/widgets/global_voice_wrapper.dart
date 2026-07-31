@@ -92,7 +92,6 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
 
     if (result.isNotExists) {
       await _tts.stop();
-      await _tts.speak('Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.');
       SemanticsService.announce('Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.', TextDirection.ltr);
       return;
     }
@@ -115,8 +114,7 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
           navState.popUntil((route) => route.settings.name == AppRoutes.home || route.isFirst);
         }
 
-        // Phát giọng nói thông báo thành công và thông báo TalkBack/VoiceOver
-        await _tts.speak('Đã chuyển đến trang $targetName thành công.');
+        // Thông báo TalkBack/VoiceOver chuẩn xác 1 lần duy nhất
         SemanticsService.announce('Đã chuyển đến trang $targetName thành công.', TextDirection.ltr);
       } else {
         final routeMap = <String, String>{
@@ -130,10 +128,8 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
           if (navState != null) {
             navState.pushNamed(routeMap[target]!);
           }
-          await _tts.speak('Đã chuyển đến trang $targetName thành công.');
           SemanticsService.announce('Đã chuyển đến trang $targetName thành công.', TextDirection.ltr);
         } else {
-          await _tts.speak('Trang bạn yêu cầu chuyển đến không tồn tại.');
           SemanticsService.announce('Trang bạn yêu cầu chuyển đến không tồn tại.', TextDirection.ltr);
         }
       }
@@ -185,7 +181,6 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
                       label: isListening
                           ? 'Dừng thu âm giọng nói AI'
                           : 'Nút trợ lý AI bằng giọng nói',
-                      hint: 'Chạm đúp để ${isListening ? "dừng thu âm và gửi câu hỏi" : "bật thu âm nhận diện giọng nói"}',
                       onTap: () {
                         HapticFeedback.heavyImpact();
                         _voiceController.toggleRecording();

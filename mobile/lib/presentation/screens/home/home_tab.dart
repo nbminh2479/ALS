@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 
 import '../../../core/services/home_data_cache.dart';
 import '../../../core/services/supabase_service.dart';
+import '../../../core/utils/app_formatter.dart';
 import '../../../core/utils/app_navigator.dart';
 import '../../../data/models/lesson_model.dart';
 import '../../../data/models/topic_model.dart';
@@ -1493,176 +1494,178 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     final listenCount = (item['listen_count'] as num?)?.toInt() ?? 0;
     final likeCount = _likeCounts[lessonId] ?? 0;
 
+    final spokenDuration = formatDurationSpoken(item['duration_seconds']);
+
     return Semantics(
       container: true,
       button: true,
-      label: 'Bài học đang nghe dở: $title. Tác giả $channelName. $listenCount lượt nghe. $likeCount lượt thích. $durationStr. Chạm hai lần để phát tiếp bài giảng này.',
-      hint: 'Chạm hai lần để mở lại bài giảng',
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          gradient: const LinearGradient(
-            colors: [Color(0xFFFACC15), Color(0xFFEAB308)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: _primaryInk.withValues(alpha: 0.3),
-              blurRadius: 14,
-              offset: const Offset(0, 5),
-            ),
-          ],
-        ),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
-          child: InkWell(
-            onTap: () => _onListenAudio(lessonId),
+      label: 'Bài học đang nghe dở: $title. Tác giả $channelName. $listenCount lượt nghe. $likeCount lượt thích. Thời lượng $spokenDuration.',
+      child: ExcludeSemantics(
+        child: Container(
+          decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Hàng 1: Badge "ĐANG NGHE DỞ" Nổi bật
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF111827),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      '🎧 ĐANG NGHE DỞ',
-                      style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.8,
-                        color: const Color(0xFFFACC15),
+            gradient: const LinearGradient(
+              colors: [Color(0xFFFACC15), Color(0xFFEAB308)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: _primaryInk.withValues(alpha: 0.3),
+                blurRadius: 14,
+                offset: const Offset(0, 5),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              onTap: () => _onListenAudio(lessonId),
+              borderRadius: BorderRadius.circular(16),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Hàng 1: Badge "ĐANG NGHE DỞ" Nổi bật
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF111827),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '🎧 ĐANG NGHE DỞ',
+                        style: GoogleFonts.inter(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.8,
+                          color: const Color(0xFFFACC15),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
+                    const SizedBox(height: 10),
 
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // 1. Tên bài học ĐẶT DÒNG ĐẦU TIÊN
-                            Text(
-                              title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.inter(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w800,
-                                color: const Color(0xFF111827),
-                                height: 1.25,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              // 1. Tên bài học ĐẶT DÒNG ĐẦU TIÊN
+                              Text(
+                                title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  color: const Color(0xFF111827),
+                                  height: 1.25,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 6),
+                              const SizedBox(height: 6),
 
-                            // 2. Tác giả
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.record_voice_over_rounded,
-                                  size: 14,
-                                  color: Color(0xFF1F2937),
-                                ),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    channelName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: GoogleFonts.inter(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: const Color(0xFF1F2937),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-
-                            // 3. Chỉ số gọn nhẹ đồng nhất: Icon + Con số (Tự động thông báo đầy đủ cho TalkBack)
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.headphones_rounded,
-                                  size: 13,
-                                  color: Color(0xFF111827),
-                                ),
-                                const SizedBox(width: 3),
-                                Text(
-                                  '$listenCount',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: const Color(0xFF111827),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                const Icon(
-                                  Icons.favorite_rounded,
-                                  size: 13,
-                                  color: Color(0xFF991B1B),
-                                ),
-                                const SizedBox(width: 3),
-                                Text(
-                                  '$likeCount',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: const Color(0xFF111827),
-                                  ),
-                                ),
-                                if (durationStr.isNotEmpty) ...[
-                                  const SizedBox(width: 12),
+                              // 2. Tác giả
+                              Row(
+                                children: [
                                   const Icon(
-                                    Icons.access_time_rounded,
-                                    size: 13,
+                                    Icons.record_voice_over_rounded,
+                                    size: 14,
                                     color: Color(0xFF1F2937),
                                   ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    durationStr,
-                                    style: GoogleFonts.inter(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: const Color(0xFF1F2937),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      channelName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFF1F2937),
+                                      ),
                                     ),
                                   ),
                                 ],
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
+                              ),
+                              const SizedBox(height: 6),
 
-                      // Nút Play đen nổi bật 48x48dp
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Color(0xFF111827),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.headphones_rounded,
+                                    size: 13,
+                                    color: Color(0xFF111827),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '$listenCount',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF111827),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  const Icon(
+                                    Icons.favorite_rounded,
+                                    size: 13,
+                                    color: Color(0xFF991B1B),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '$likeCount',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF111827),
+                                    ),
+                                  ),
+                                  if (durationStr.isNotEmpty) ...[
+                                    const SizedBox(width: 12),
+                                    const Icon(
+                                      Icons.access_time_rounded,
+                                      size: 13,
+                                      color: Color(0xFF1F2937),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      durationStr,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: const Color(0xFF1F2937),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
-                        child: const Icon(
-                          Icons.play_arrow_rounded,
-                          size: 32,
-                          color: Color(0xFFFACC15),
+                        const SizedBox(width: 12),
+
+                        // Nút Play đen nổi bật 48x48dp
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Color(0xFF111827),
+                          ),
+                          child: const Icon(
+                            Icons.play_arrow_rounded,
+                            size: 32,
+                            color: Color(0xFFFACC15),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1928,6 +1931,8 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     final listenCount = (item['listen_count'] as num?)?.toInt() ?? 0;
     final likeCount = _likeCounts[lessonId] ?? 0;
 
+    final spokenDuration = formatDurationSpoken(item['duration_seconds']);
+
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
       decoration: BoxDecoration(
@@ -1949,157 +1954,158 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
           child: Semantics(
             container: true,
             button: true,
-            label: 'Bài học: $title. Tác giả $channelName. $listenCount lượt nghe. $likeCount lượt thích. $durationStr. ${subtitle.isNotEmpty ? 'Mô tả: $subtitle.' : ''} Nhấn hai lần để nghe bài học này.',
-            hint: 'Chạm hai lần để mở phát bài giảng audio',
-            child: InkWell(
-              onTap: () => _onListenAudio(lessonId),
-              borderRadius: BorderRadius.circular(14),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // 1. Tên bài học ĐẶT DÒNG ĐẦU TIÊN TẠI MỌI THẺ
-                          Text(
-                            title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.inter(
-                              fontSize: 16.5,
-                              fontWeight: FontWeight.w800,
-                              color: const Color(0xFF111827),
-                              height: 1.25,
+            label: 'Bài học: $title. Tác giả $channelName. $listenCount lượt nghe. $likeCount lượt thích. Thời lượng $spokenDuration. ${subtitle.isNotEmpty ? 'Mô tả: $subtitle.' : ''}',
+            child: ExcludeSemantics(
+              child: InkWell(
+                onTap: () => _onListenAudio(lessonId),
+                borderRadius: BorderRadius.circular(14),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // 1. Tên bài học ĐẶT DÒNG ĐẦU TIÊN TẠI MỌI THẺ
+                            Text(
+                              title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFF111827),
+                                height: 1.25,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 6),
+                            const SizedBox(height: 6),
 
-                          // 2. Tác giả / Kênh phát (Màu xanh chàm)
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.record_voice_over_rounded,
-                                size: 14,
-                                color: Color(0xFF00897B),
-                              ),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Text(
-                                  channelName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: GoogleFonts.inter(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: const Color(0xFF00897B),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-
-                          // 3. Chỉ số gọn nhẹ: Chỉ Icon + Con số
-                          Row(
-                            children: [
-                              // Icon & số lượt nghe (Màu đen)
-                              const Icon(
-                                Icons.headphones_rounded,
-                                size: 13,
-                                color: Color(0xFF111827),
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                '$listenCount',
-                                style: GoogleFonts.inter(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF111827),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-
-                              // Icon & số lượt thích (Màu đỏ)
-                              const Icon(
-                                Icons.favorite_rounded,
-                                size: 13,
-                                color: Color(0xFFDC2626),
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                '$likeCount',
-                                style: GoogleFonts.inter(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFFDC2626),
-                                ),
-                              ),
-
-                              // Thời lượng
-                              if (durationStr.isNotEmpty) ...[
-                                const SizedBox(width: 12),
+                            // 2. Tác giả / Kênh phát (Màu xanh chàm)
+                            Row(
+                              children: [
                                 const Icon(
-                                  Icons.access_time_rounded,
-                                  size: 13,
-                                  color: Color(0xFF4B5563),
+                                  Icons.record_voice_over_rounded,
+                                  size: 14,
+                                  color: Color(0xFF00897B),
                                 ),
-                                const SizedBox(width: 3),
-                                Text(
-                                  durationStr,
-                                  style: GoogleFonts.inter(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w500,
-                                    color: const Color(0xFF4B5563),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: Text(
+                                    channelName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: const Color(0xFF00897B),
+                                    ),
                                   ),
                                 ),
                               ],
-                            ],
-                          ),
+                            ),
+                            const SizedBox(height: 6),
 
-                          // 4. Mô tả ngắn (nếu có)
-                          if (subtitle.isNotEmpty) ...[
-                            const SizedBox(height: 5),
-                            Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.inter(
-                                fontSize: 12.5,
-                                color: const Color(0xFF6B7280),
-                                height: 1.3,
+                            // 3. Chỉ số gọn nhẹ: Chỉ Icon + Con số
+                            Row(
+                              children: [
+                                // Icon & số lượt nghe (Màu đen)
+                                const Icon(
+                                  Icons.headphones_rounded,
+                                  size: 13,
+                                  color: Color(0xFF111827),
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  '$listenCount',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF111827),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+
+                                // Icon & số lượt thích (Màu đỏ)
+                                const Icon(
+                                  Icons.favorite_rounded,
+                                  size: 13,
+                                  color: Color(0xFFDC2626),
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  '$likeCount',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFFDC2626),
+                                  ),
+                                ),
+
+                                // Thời lượng
+                                if (durationStr.isNotEmpty) ...[
+                                  const SizedBox(width: 12),
+                                  const Icon(
+                                    Icons.access_time_rounded,
+                                    size: 13,
+                                    color: Color(0xFF4B5563),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    durationStr,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                      color: const Color(0xFF4B5563),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+
+                            // 4. Mô tả ngắn (nếu có)
+                            if (subtitle.isNotEmpty) ...[
+                              const SizedBox(height: 5),
+                              Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 12.5,
+                                  color: const Color(0xFF6B7280),
+                                  height: 1.3,
+                                ),
                               ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+
+                      // Nút phát Vàng tròn nổi bật 42x42dp
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: const Color(0xFFFACC15),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFFFACC15).withValues(alpha: 0.35),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
                             ),
                           ],
-                        ],
+                        ),
+                        child: const Icon(
+                          Icons.play_arrow_rounded,
+                          size: 28,
+                          color: Color(0xFF111827),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-
-                    // Nút phát Vàng tròn nổi bật 42x42dp
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: const Color(0xFFFACC15),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFFFACC15).withValues(alpha: 0.35),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.play_arrow_rounded,
-                        size: 28,
-                        color: Color(0xFF111827),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

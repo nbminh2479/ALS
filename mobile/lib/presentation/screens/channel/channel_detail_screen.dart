@@ -757,7 +757,6 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                       selected: isCurrent,
                       label:
                           'Bài audio ${lesson.title}. ${isCurrent ? "Đang phát bài này." : ""} ${lesson.topicName != null ? "Chủ đề ${lesson.topicName}." : ""} ${lesson.listenCount} lượt nghe. ${lesson.likeCount} lượt thích. Thời lượng ${formatDurationSpoken(lesson.durationSeconds)}. Đăng ngày ${_formatDate(lesson.createdAt)}.',
-                      hint: 'Chạm đúp để nghe bài audio này.',
                       onTap: () => _onPlayAudio(lesson),
                       child: ExcludeSemantics(
                         child: InkWell(

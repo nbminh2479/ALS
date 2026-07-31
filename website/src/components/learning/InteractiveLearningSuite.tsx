@@ -373,6 +373,20 @@ export default function InteractiveLearningSuite({
 
       const savedAutoplay = localStorage.getItem(`als_autoplay_on_open`);
       if (savedAutoplay !== null) setIsAutoplayOnOpen(JSON.parse(savedAutoplay));
+
+      // Nạp trạng thái allow_skip_quiz trực tiếp từ CSDL Supabase
+      if (lessonId) {
+        supabase
+          .from("lessons")
+          .select("allow_skip_quiz")
+          .eq("id", lessonId)
+          .maybeSingle()
+          .then(({ data, error }) => {
+            if (!error && data && typeof data.allow_skip_quiz === "boolean") {
+              setAllowSkipQuiz(data.allow_skip_quiz);
+            }
+          });
+      }
     } catch (e) {
       console.error(e);
     }
@@ -391,10 +405,10 @@ export default function InteractiveLearningSuite({
     } catch (e) { }
   };
 
-  // ĐẾM NGƯỢC 3S TỰ ĐỘNG BỎ QUA - ĐẶC BIỆT TỐI ƯU HỖ TRỢ HỌC VIÊN KHIẾM THỊ
+  // ĐẾM NGƯỢC 30S TỰ ĐỘNG BỎ QUA - ĐẶC BIỆT TỐI ƯU HỖ TRỢ HỌC VIÊN KHIẾM THỊ
   useEffect(() => {
     if (!activeSegPractice || !allowSkipQuiz) {
-      setSkipCountdown(3);
+      setSkipCountdown(30);
       return;
     }
 
@@ -403,18 +417,18 @@ export default function InteractiveLearningSuite({
       return;
     }
 
-    setSkipCountdown(3);
+    setSkipCountdown(30);
     const interval = setInterval(() => {
       setSkipCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          // Tự động bỏ qua sau 3s & phát tiếp audio!
+          // Tự động bỏ qua sau 30s & phát tiếp audio!
           setActiveSegPractice(null);
           if (audioRef.current && audioRef.current.paused) {
             audioRef.current.play();
           }
           setTimeout(() => {
-            showToast("info", "⚡ Tự động bỏ qua câu hỏi sau 3s (Tối ưu cho người khiếm thị)");
+            showToast("info", "⚡ Tự động bỏ qua câu hỏi sau 30s (Tối ưu cho người khiếm thị)");
           }, 0);
           return 0;
         }
@@ -425,17 +439,25 @@ export default function InteractiveLearningSuite({
     return () => clearInterval(interval);
   }, [activeSegPractice, allowSkipQuiz, audioRef, showToast]);
 
-  const handleToggleAllowSkipQuiz = (enabled: boolean) => {
+  const handleToggleAllowSkipQuiz = async (enabled: boolean) => {
     setAllowSkipQuiz(enabled);
     try {
       localStorage.setItem(`als_skip_quiz_config_${lessonId}`, JSON.stringify(enabled));
+      
+      // Đồng bộ thiết lập allow_skip_quiz lên CSDL Supabase
+      if (lessonId) {
+        await supabase.from("lessons").update({ allow_skip_quiz: enabled }).eq("id", lessonId);
+      }
+
       showToast(
         "info",
         enabled
-          ? "🟢 Đã cho phép tự động bỏ qua sau 3s khi tới mốc (Tối ưu người khiếm thị)."
+          ? "🟢 Đã cho phép tự động bỏ qua sau 30s khi tới mốc (Tối ưu người khiếm thị)."
           : "⚪ Đã cài đặt BẮT BUỘC học viên trả lời câu hỏi khi tới mốc."
       );
-    } catch (e) { }
+    } catch (e) {
+      console.error("Lỗi cập nhật allow_skip_quiz:", e);
+    }
   };
 
   // SMART SEEK & AUTOMATIC POPUP CHECKPOINT EFFECT
@@ -1477,7 +1499,7 @@ export default function InteractiveLearningSuite({
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-amber-300">
-                  {allowSkipQuiz ? "🟢 Tự Động 3s" : "⚪ Bắt Buộc Trả Lời"}
+                  {allowSkipQuiz ? "🟢 Cho Phép Bỏ Qua (30s)" : "⚪ Bắt Buộc Trả Lời"}
                 </span>
                 <button
                   type="button"

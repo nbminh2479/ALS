@@ -624,7 +624,6 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
           button: true,
           label:
               'Danh sách phát ${playlist.name}. ${isDefault ? "Mục yêu thích mặc định." : ""} Có ${playlist.itemCount ?? 0} bài audio. ${playlist.description ?? ""}.',
-          hint: 'Chạm đúp để xem chi tiết danh sách bài học này.',
           onTap: () => _openPlaylistDetail(playlist),
           child: ExcludeSemantics(
             child: InkWell(

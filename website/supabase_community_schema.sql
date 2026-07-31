@@ -3,9 +3,10 @@
 -- Thêm tính năng Hội Viên Cộng Đồng & Bảng Xếp Hạng Đua Top giữa các Kênh
 -- ==============================================================================
 
--- 0. Bổ sung tùy chọn Quyền Hội Viên, Cấm Tua & Thể Loại Cộng Đồng
+-- 0. Bổ sung tùy chọn Quyền Hội Viên, Cấm Tua, Cho Phép Bỏ Qua Quiz & Thể Loại Cộng Đồng
 ALTER TABLE public.lessons ADD COLUMN IF NOT EXISTS is_community_only BOOLEAN DEFAULT false;
 ALTER TABLE public.lessons ADD COLUMN IF NOT EXISTS is_seek_disabled BOOLEAN DEFAULT false;
+ALTER TABLE public.lessons ADD COLUMN IF NOT EXISTS allow_skip_quiz BOOLEAN DEFAULT false;
 
 -- 1. Bảng lưu thông tin Cộng đồng Kênh (Communities / Guilds)
 CREATE TABLE IF NOT EXISTS public.communities (
