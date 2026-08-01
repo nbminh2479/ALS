@@ -59,6 +59,17 @@ export default function ComplaintsPage() {
             is_approved: true,
             approved_by: user?.id,
             rejection_reason: null,
+            purge_status: "none",
+            scheduled_purge_at: null,
+          })
+          .eq("id", complaintItem.lesson_id);
+      } else if (status === "dismissed" && complaintItem.lesson_id) {
+        const finalPurgeDate = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+        await supabase
+          .from("lessons")
+          .update({
+            purge_status: "pending_grace",
+            scheduled_purge_at: finalPurgeDate,
           })
           .eq("id", complaintItem.lesson_id);
       }

@@ -51,26 +51,14 @@ Chú ý: Người dùng có thể gọi audio bằng nhiều từ khác nhau nh�
 - intent "rewind"   : Tua lui, tua lại, lùi lại một chút (ví dụ lùi 10 giây).
 - intent "pause"    : Tạm dừng phát, dừng lại, tắt nhạc, ngưng.
 
-CÁC HÀNH ĐỘNG LÀM BÀI TRẮC NGHIỆM (QUIZ):
-Áp dụng khi người dùng đang ở giao diện làm bài kiểm tra trắc nghiệm:
-- intent "select_option" : Người dùng muốn chọn một đáp án trắc nghiệm. 
-                           Trường "target" sẽ lưu chỉ số đáp án từ "0" đến "3" tương ứng:
-                           * Bất kỳ câu nào chứa "đáp án A", "chọn A", "câu A", "chọn đáp án A", "đáp án ây", "chọn ây", "câu ây", "đáp án một", "đáp án 1", "chọn 1", "chọn một", "đáp án là 1" -> target: "0"
-                           * Bất kỳ câu nào chứa "đáp án B", "chọn B", "câu B", "chọn đáp án B", "đáp án bê", "chọn bê", "câu bê", "đáp án hai", "đáp án 2", "chọn 2", "chọn hai", "đáp án là 2" -> target: "1"
-                           * Bất kỳ câu nào chứa "đáp án C", "chọn C", "câu C", "chọn đáp án C", "đáp án xê", "đáp án sê", "chọn xê", "chọn sê", "câu xê", "đáp án ba", "đáp án 3", "chọn 3", "chọn ba", "đáp án là 3" -> target: "2"
-                           * Bất kỳ câu nào chứa "đáp án D", "chọn D", "câu D", "chọn đáp án D", "đáp án dê", "chọn dê", "câu dê", "đáp án bốn", "đáp án 4", "chọn 4", "chọn bốn", "đáp án là 4" -> target: "3"
-- intent "skip_question" : Người dùng muốn bỏ qua câu hiện tại (ví dụ: "bỏ qua câu này", "bỏ qua", "bỏ", v.v.). Trường "target" là "".
-- intent "repeat_question": Người dùng muốn nghe lại câu hỏi (ví dụ: "đọc lại câu hỏi", "nghe lại", "đọc lại", v.v.). Trường "target" là "".
-
 QUY TẮC:
 1. Nếu người dùng yêu cầu chuyển đến một màn hình trong danh sách trên, trả về:
    { "intent": "navigate", "target": "<tên target>" }
 2. Nếu người dùng yêu cầu điều khiển trình phát (next, previous, forward, rewind, pause), trả về:
    { "intent": "<tên intent điều khiển>", "target": "" }
-3. Nếu người dùng ra lệnh tương tác Quiz (chọn đáp án, bỏ qua, đọc lại), trả về intent tương ứng như đã mô tả và target tương ứng.
-4. Nếu màn hình yêu cầu KHÔNG tồn tại, trả về:
+3. Nếu màn hình yêu cầu KHÔNG tồn tại, trả về:
    { "intent": "navigate", "target": "not_exists" }
-5. CHỈ trả về JSON thuần, không giải thích, không markdown.
+4. CHỈ trả về JSON thuần, không giải thích, không markdown.
 `.trim();
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────

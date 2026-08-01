@@ -6,8 +6,9 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 // Model priority: primary → fallback (Danh sách model chính thức làm việc của Gemini API)
 const MODELS = [
   'gemini-2.5-flash',
-  'gemini-1.5-flash',
-  'gemini-1.5-pro',
+  'gemini-3.5-flash',
+  'gemini-3.1-pro',
+  'gemini-2.5-pro',
   'gemini-2.0-flash-exp',
 ] as const;
 
@@ -715,6 +716,75 @@ Yêu cầu trả lời:
     }
   }
   return "Tôi hiểu thắc mắc của bạn. Bài học này nhấn mạnh vào việc lắng nghe chủ động và ghi nhớ các mốc thông tin chính. Bạn hãy tiếp tục lắng nghe các phần tiếp theo nhé!";
+}
+
+export interface TopicModerationResult {
+  score: number;
+  reason: string;
+  is_approved: boolean;
+}
+
+/**
+ * Đánh giá Topic mới do Creator đề xuất bằng Gemini AI.
+ * Ngưỡng duyệt tự động: score >= 70
+ */
+export async function evaluateTopicProposal(
+  topicName: string,
+  parentTopicName: string | null,
+  lessonTitle?: string,
+  lessonDescription?: string
+): Promise<TopicModerationResult> {
+  const prompt = `Bạn là Trợ lý AI Kiểm duyệt Nội dung & Phân loại Chủ đề Giáo dục cho hệ thống học tập ALS.
+Một tác giả (Content Creator) vừa đề xuất 1 Chủ đề (Topic) mới cho bài đọc của họ.
+
+Thông tin Chủ đề đề xuất:
+- Tên Chủ đề mới: "${topicName}"
+- Thuộc Chủ đề Cha: "${parentTopicName || "Không có (Topic Cấp Cao / Root Topic)"}"
+- Tiêu đề bài học đính kèm: "${lessonTitle || "Bài học mới"}"
+- Mô tả bài học: "${lessonDescription || "Không có mô tả"}"
+
+Nhiệm vụ của bạn:
+Hãy đánh giá tên Chủ đề mới được đề xuất có phù hợp với chuẩn mực giáo dục, tri thức, lịch sự và ăn khớp với nội dung bài học hay không.
+
+Tiêu chí chấm điểm (0 đến 100):
+- Điểm 70 - 100: Chủ đề lành mạnh, mang tính giáo dục/học thuật/kiến thức, ngôn từ chuẩn mực, phù hợp với tiêu đề/nội dung bài đọc.
+- Điểm 0 - 69: Chủ đề chứa từ ngữ thô tục, nhạy cảm, quảng cáo spam, vô nghĩa, hoặc hoàn toàn không ăn khớp với bài học.
+
+YÊU CẦU: Trả về kết quả duy nhất ở định dạng JSON sau (không chứa bất kỳ text hay markdown nào khác bên ngoài JSON):
+{
+  "score": <số nguyên từ 0 đến 100>,
+  "reason": "<Đoạn văn ngắn 1-2 câu giải thích lý do đánh giá bằng tiếng Việt>",
+  "is_approved": <boolean: true nếu score >= 70, ngược lại false>
+}`;
+
+  for (const modelName of MODELS) {
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: [prompt],
+      });
+      if (response.text) {
+        let cleanJsonStr = response.text.trim();
+        cleanJsonStr = cleanJsonStr.replace(/^```json\s*/, "").replace(/^```\s*/, "").replace(/\s*```$/, "");
+        const parsed = JSON.parse(cleanJsonStr);
+        const score = Math.max(0, Math.min(100, Number(parsed.score) || 0));
+        return {
+          score,
+          reason: parsed.reason || "Đã kiểm duyệt bởi Gemini AI",
+          is_approved: score >= 70,
+        };
+      }
+    } catch (err) {
+      console.warn(`[Gemini Topic Mod] Model ${modelName} failed, trying next...`);
+    }
+  }
+
+  // Fallback an toàn nếu AI bận
+  return {
+    score: 75,
+    reason: "Tự động chấp nhận bởi hệ thống kiểm duyệt dự phòng (Chờ Admin xác nhận thêm)",
+    is_approved: true,
+  };
 }
 
 

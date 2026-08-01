@@ -367,6 +367,8 @@ export default function ReviewsPage() {
               is_approved: true,
               approved_by: user?.id,
               rejection_reason: null,
+              purge_status: "none",
+              scheduled_purge_at: null,
             })
             .eq("id", selectedComplaint.lesson_id);
         }
@@ -383,6 +385,18 @@ export default function ReviewsPage() {
             resolved_at: new Date().toISOString(),
           })
           .eq("id", selectedComplaint.id);
+
+        // Bác bỏ khiếu nại -> Mở lại đếm ngược ân hạn cuối cùng (24h) trước khi tiêu hủy file
+        if (selectedComplaint.lesson_id) {
+          const finalPurgeDate = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+          await supabase
+            .from("lessons")
+            .update({
+              purge_status: "pending_grace",
+              scheduled_purge_at: finalPurgeDate,
+            })
+            .eq("id", selectedComplaint.lesson_id);
+        }
 
         showToast("info", "Đã bác bỏ khiếu nại của tác giả.");
       }

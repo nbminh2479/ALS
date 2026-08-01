@@ -29,10 +29,7 @@ export async function POST(request: Request) {
       action === "comment_reply_assistant" ||
       action === "audio_stats_summary"
     ) {
-      console.log("=================================================");
-      console.log("🎙️ [SERVER API ROUTE] KHỞI CHẠY AI CREATOR AGENT:");
-      console.log("📌 Action:", action);
-      console.log("=================================================");
+     
 
       const agentResult = await runCreatorAgent(
         action,

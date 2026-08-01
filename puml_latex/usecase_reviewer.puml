@@ -1,0 +1,53 @@
+' ==============================================================================
+' SƠ ĐỒ USE CASE CHI TIẾT PHÂN HỆ CTV DUYỆT BÀI (REVIEWER PORTAL)
+' Bỏ tác tử AI, Không đề UC + Số
+' ==============================================================================
+
+@startuml "UC_Reviewer_Subsystem"
+
+left to right direction
+skinparam packageStyle rectangle
+skinparam actorStyle stickman
+skinparam shadowing false
+skinparam dpi 300
+skinparam defaultFontName "Segoe UI", "Arial", sans-serif
+
+skinparam actor {
+    BackgroundColor #EBF5FB
+    BorderColor #1B4F72
+    FontColor #1B4F72
+    FontStyle bold
+}
+
+skinparam usecase {
+    BackgroundColor #FFFFFF
+    BorderColor #2C3E50
+    FontColor #17202A
+    ArrowColor #2E4053
+}
+
+skinparam rectangle {
+    BackgroundColor #FAFAFA
+    BorderColor #2C3E50
+    FontColor #1B4F72
+    FontStyle bold
+}
+
+actor "CTV Duyệt bài" as Reviewer
+
+rectangle "PHÂN HỆ KIỂM DUYỆT NỘI DUNG" {
+    usecase "Xem Danh sách Bài học Chờ duyệt" as UC_ListPending
+    usecase "Nghe thử & Thẩm định Audio" as UC_AuditAudio
+    usecase "Phê duyệt Bài học lên App" as UC_Approve
+    usecase "Từ chối Bài học kèm Ghi chú" as UC_Reject
+    usecase "Quản lý & Phân loại Danh mục Topic" as UC_Topics
+
+    UC_ListPending <.. UC_AuditAudio : <<include>>
+    UC_AuditAudio <.. UC_Approve : <<extend>>
+    UC_AuditAudio <.. UC_Reject : <<extend>>
+}
+
+Reviewer --- UC_ListPending
+Reviewer --- UC_Topics
+
+@endluml
