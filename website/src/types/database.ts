@@ -53,9 +53,14 @@ export interface Topic {
   description: string | null;
   icon_url: string | null;
   parent_topic_id: string | null;
+  status?: "approved" | "pending" | "rejected";
+  suggested_by?: string | null;
+  ai_score?: number | null;
+  ai_reason?: string | null;
   created_at: string;
   // Joined
   children?: Topic[];
+  parent_topic?: Topic;
 }
 
 export interface Lesson {

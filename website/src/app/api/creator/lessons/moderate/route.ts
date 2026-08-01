@@ -83,6 +83,8 @@ export async function POST(request: Request) {
             is_approved: true,
             approved_at: new Date().toISOString(),
             rejection_reason: null,
+            purge_status: "none",
+            scheduled_purge_at: null,
           })
           .eq("id", lesson_id);
 
@@ -95,14 +97,17 @@ export async function POST(request: Request) {
           data: { lesson_id },
         });
       } 
-      // TH2: Nhỏ hơn 30 điểm -> Tự động Từ chối duyệt bài
+      // TH2: Nhỏ hơn 30 điểm -> Tự động Từ chối duyệt bài (Hẹn giờ xóa sau 3 ngày / 72h)
       else if (status === "REJECTED" || score < 30) {
         const cleanReason = `Bài học không được phê duyệt do vi phạm tiêu chuẩn nội dung: ${reason}`;
+        const purgeDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
         await adminClient
           .from("lessons")
           .update({
             is_approved: false,
             rejection_reason: cleanReason,
+            purge_status: "pending_grace",
+            scheduled_purge_at: purgeDate,
           })
           .eq("id", lesson_id);
 
@@ -111,17 +116,20 @@ export async function POST(request: Request) {
           user_id: user.id,
           type: "lesson_rejected",
           title: "Bài học không được phê duyệt",
-          body: `Bài học "${title}" không được phê duyệt. Lý do: ${reason}`,
+          body: `Bài học "${title}" không được phê duyệt. Lý do: ${reason}. Bạn có 3 ngày để khiếu nại trước khi file audio bị tiêu hủy.`,
           data: { lesson_id },
         });
       } 
-      // TH3: Từ 30 đến dưới 75 điểm -> Đang chờ duyệt thủ công + Gửi thông báo đến Admin & Cộng tác viên duyệt bài
+      // TH3: Từ 30 đến dưới 75 điểm -> Đang chờ duyệt thủ công (Hẹn giờ xóa sau 3 ngày / 72h)
       else {
+        const purgeDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
         await adminClient
           .from("lessons")
           .update({
             is_approved: false,
             rejection_reason: `[Cảnh báo nghi vấn - Điểm ${score}/100]: ${reason}`,
+            purge_status: "pending_grace",
+            scheduled_purge_at: purgeDate,
           })
           .eq("id", lesson_id);
 

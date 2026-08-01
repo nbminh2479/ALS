@@ -31,7 +31,9 @@ import {
 } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import { createClient } from "@/lib/supabase/client";
+import TopicSelector, { resolveTopicIdIfNeeded } from "@/components/ui/TopicSelector";
 import ConfirmModal from "@/components/ui/ConfirmModal";
+import * as XLSX from "xlsx";
 
 export default function CreatorCommunityPage() {
   const [loading, setLoading] = useState(true);
@@ -56,7 +58,7 @@ export default function CreatorCommunityPage() {
     isOpen: false,
     title: "",
     message: "",
-    onConfirm: () => {},
+    onConfirm: () => { },
   });
 
   const openConfirm = (
@@ -107,13 +109,143 @@ export default function CreatorCommunityPage() {
   const [targetRoadmapId, setTargetRoadmapId] = useState("");
   const [pointsReward, setPointsReward] = useState<number | "">(50);
 
-  // Upload Form Fields
+  // Direct Upload Audio Modal States
   const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [selectedTopicId, setSelectedTopicId] = useState<string>("");
-  const [isCommunityOnly, setIsCommunityOnly] = useState<boolean>(true);
+  const [selectedTopicId, setSelectedTopicId] = useState("");
+  const [isCommunityOnly, setIsCommunityOnly] = useState(true);
   const [isSeekDisabled, setIsSeekDisabled] = useState<boolean>(false);
-
   const [addingMission, setAddingMission] = useState(false);
+
+  // States cho Quiz Checkpoint trong Modal Direct Upload
+  const [hasQuizDirect, setHasQuizDirect] = useState(false);
+  const [quizQuestionsDirect, setQuizQuestionsDirect] = useState<any[]>([]);
+  const [createdCheckpointsDirect, setCreatedCheckpointsDirect] = useState<number[]>([]);
+  const [newCheckpointSecDirect, setNewCheckpointSecDirect] = useState<number>(0);
+  const [activeUploadTargetSecDirect, setActiveUploadTargetSecDirect] = useState<number | null>(null);
+
+  const formatSec = (s: number) => {
+    const m = Math.floor(s / 60);
+    const sec = s % 60;
+    return `${m}:${sec.toString().padStart(2, "0")}`;
+  };
+
+  const handleAddCheckpointDirect = (sec: number) => {
+    if (sec <= 0) {
+      showToast("warning", "Vui lòng nhập số giây mốc thời gian lớn hơn 0");
+      return;
+    }
+    if (createdCheckpointsDirect.includes(sec)) {
+      showToast("info", `Mốc ${formatSec(sec)} đã tồn tại.`);
+      return;
+    }
+
+    setCreatedCheckpointsDirect((prev) => [...prev, sec].sort((a, b) => a - b));
+
+    const unassigned = quizQuestionsDirect.filter((q) => !q.timestamp_seconds || q.timestamp_seconds <= 0);
+    if (unassigned.length > 0) {
+      let assigned = false;
+      setQuizQuestionsDirect((prev) => {
+        return prev.map((q) => {
+          if (!assigned && (!q.timestamp_seconds || q.timestamp_seconds <= 0)) {
+            assigned = true;
+            return { ...q, timestamp_seconds: sec };
+          }
+          return q;
+        });
+      });
+      showToast("success", `🎉 Đã tạo mốc ${formatSec(sec)} và gán câu hỏi chưa có mốc vào đây!`);
+    } else {
+      showToast("success", `🎉 Đã tạo mốc thời gian ${formatSec(sec)}! Bấm "Thêm câu" hoặc "Nộp Excel" vào mốc này.`);
+    }
+  };
+
+  const handleDeleteCheckpointSlotDirect = (sec: number) => {
+    const questionsInCheckpoint = quizQuestionsDirect.filter((q) => q.timestamp_seconds === sec);
+    if (confirm(`Bạn có chắc chắn muốn xóa mốc ${formatSec(sec)} cùng ${questionsInCheckpoint.length} câu hỏi thuộc mốc này?`)) {
+      setQuizQuestionsDirect((prev) => prev.filter((q) => q.timestamp_seconds !== sec));
+      setCreatedCheckpointsDirect((prev) => prev.filter((item) => item !== sec));
+      showToast("success", `🗑️ Đã xóa mốc ${formatSec(sec)}!`);
+    }
+  };
+
+  const handleAddQuestionDirect = (targetSec?: number) => {
+    setQuizQuestionsDirect((prev) => [
+      ...prev,
+      {
+        question_text: "",
+        options: ["", "", "", ""],
+        correct_option_index: 0,
+        timestamp_seconds: targetSec || null,
+      },
+    ]);
+  };
+
+  const handleExcelFileUploadForCheckpointDirect = (targetSec: number) => {
+    setActiveUploadTargetSecDirect(targetSec);
+    const inputEl = document.getElementById("quiz-file-input-direct-checkpoint") as HTMLInputElement;
+    if (inputEl) {
+      inputEl.value = "";
+      inputEl.click();
+    }
+  };
+
+  const handleFileUploadForCheckpointChangeDirect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || activeUploadTargetSecDirect === null) return;
+    const targetSec = activeUploadTargetSecDirect;
+
+    const fileExt = file.name.split(".").pop()?.toLowerCase();
+    if (fileExt === "xlsx" || fileExt === "xls") {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        try {
+          const data = new Uint8Array(event.target?.result as ArrayBuffer);
+          const workbook = XLSX.read(data, { type: "array" });
+          const firstSheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[firstSheetName];
+          const parsedRows = XLSX.utils.sheet_to_json(worksheet);
+
+          const importedQuestions: any[] = [];
+          for (const row of parsedRows as any[]) {
+            const question = row.Question || row.question || "";
+            const ans1 = row.Answer1 || row.answer1 || row.Ans1 || "";
+            const ans2 = row.Answer2 || row.answer2 || row.Ans2 || "";
+            const ans3 = row.Answer3 || row.answer3 || row.Ans3 || "";
+            const ans4 = row.Answer4 || row.answer4 || row.Ans4 || "";
+            const correctAns = row.CorrectAnswer || row.correctAnswer || row.Correct || "";
+
+            if (!question || !ans1 || !ans2 || !ans3 || !ans4) continue;
+
+            const cleanCorrect = String(correctAns).trim().toLowerCase();
+            let correctIdx = 0;
+            if (cleanCorrect === String(ans1).trim().toLowerCase() || cleanCorrect === "1" || cleanCorrect === "a") correctIdx = 0;
+            else if (cleanCorrect === String(ans2).trim().toLowerCase() || cleanCorrect === "2" || cleanCorrect === "b") correctIdx = 1;
+            else if (cleanCorrect === String(ans3).trim().toLowerCase() || cleanCorrect === "3" || cleanCorrect === "c") correctIdx = 2;
+            else if (cleanCorrect === String(ans4).trim().toLowerCase() || cleanCorrect === "4" || cleanCorrect === "d") correctIdx = 3;
+
+            importedQuestions.push({
+              question_text: String(question),
+              options: [String(ans1), String(ans2), String(ans3), String(ans4)],
+              correct_option_index: correctIdx,
+              timestamp_seconds: targetSec,
+            });
+          }
+
+          if (importedQuestions.length > 0) {
+            setQuizQuestionsDirect((prev) => [...prev, ...importedQuestions]);
+            showToast("success", `🎉 Đã nạp ${importedQuestions.length} câu hỏi Excel vào mốc ${formatSec(targetSec)}!`);
+          } else {
+            showToast("warning", "Không tìm thấy câu hỏi hợp lệ trong file Excel.");
+          }
+        } catch (err) {
+          showToast("error", "Lỗi phân tích file Excel.");
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+    e.target.value = "";
+  };
+
   const [memberSubTab, setMemberSubTab] = useState<"xp" | "streak">("xp");
 
   const getTierProgressInfo = (totalPoints: number = 0, currentTier: string = "Bronze") => {
@@ -408,12 +540,24 @@ export default function CreatorCommunityPage() {
 
         const { data: { publicUrl } } = supabase.storage.from("audio-lessons").getPublicUrl(filePath);
 
+        // Giải quyết Topic ID nếu là Topic đề xuất mới
+        let finalTopicId = selectedTopicId;
+        if (selectedTopicId && selectedTopicId.startsWith("proposed__")) {
+          try {
+            finalTopicId = await resolveTopicIdIfNeeded(selectedTopicId, missionTitle.trim(), missionDesc || "");
+          } catch (tErr: any) {
+            showToast("error", "Lỗi khởi tạo Chủ đề đề xuất: " + tErr.message);
+            setAddingMission(false);
+            return;
+          }
+        }
+
         // Tạo bản ghi bài học mới trong bảng lessons (đặt is_approved: false ban đầu để hiển thị chờ duyệt)
         const { data: newLesson, error: insertLessonErr } = await supabase
           .from("lessons")
           .insert({
             creator_id: user.id,
-            topic_id: selectedTopicId || null,
+            topic_id: finalTopicId || null,
             title: missionTitle.trim(),
             description: missionDesc || "",
             audio_url: publicUrl,
@@ -433,7 +577,24 @@ export default function CreatorCommunityPage() {
 
         finalLessonId = newLesson.id;
 
-        // Kích hoạt kiểm duyệt hệ thống chạy ngầm bất đồng bộ Multimodal AI (Giống trang Upload Audio chính)
+        // Lưu bài trắc nghiệm đính mốc thời gian nếu có
+        if (hasQuizDirect && quizQuestionsDirect.length > 0) {
+          const quizPayload = quizQuestionsDirect.map((q, idx) => ({
+            lesson_id: newLesson.id,
+            question_text: q.question_text,
+            options: q.options,
+            correct_option_index: q.correct_option_index,
+            timestamp_seconds: typeof q.timestamp_seconds === "number" && q.timestamp_seconds > 0 ? Math.round(q.timestamp_seconds) : null,
+            order_index: idx + 1,
+          }));
+
+          const { error: quizErr } = await supabase.from("quiz_questions").insert(quizPayload);
+          if (quizErr) {
+            console.error("Lỗi lưu trắc nghiệm:", quizErr);
+          }
+        }
+
+        // Kích hoạt kiểm duyệt hệ thống chạy ngầm bất đồng bộ Multimodal AI
         fetch("/api/creator/lessons/moderate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -443,8 +604,8 @@ export default function CreatorCommunityPage() {
             title: missionTitle.trim(),
             description: missionDesc || "",
             topic_id: selectedTopicId || null,
-            has_quiz: false,
-            unassigned_questions_count: 0,
+            has_quiz: hasQuizDirect,
+            unassigned_questions_count: quizQuestionsDirect.filter((q) => !q.timestamp_seconds || q.timestamp_seconds <= 0).length,
           }),
         }).catch((aiErr) => {
           console.warn("Background moderation trigger error:", aiErr);
@@ -477,7 +638,7 @@ export default function CreatorCommunityPage() {
       }
 
       if (res.ok && data.success) {
-        showToast("success", audioMode === "upload" ? "🚀 Đã tải lên Audio & chạy ngầm!" : "Đã thêm Chặng thành công!");
+        showToast("success", audioMode === "upload" ? "🚀  & chạy ngầm!" : "Đã thêm Chặng thành công!");
         setShowMissionModal(false);
         setMissionTitle("");
         setMissionDesc("");
@@ -1094,21 +1255,19 @@ export default function CreatorCommunityPage() {
             <div className="flex items-center gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
               <button
                 onClick={() => setMemberSubTab("xp")}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                  memberSubTab === "xp"
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${memberSubTab === "xp"
                     ? "bg-purple-600 text-white shadow-sm"
                     : "text-slate-600 dark:text-slate-400"
-                }`}
+                  }`}
               >
                 🏆 Top Gánh Đội (+XP)
               </button>
               <button
                 onClick={() => setMemberSubTab("streak")}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                  memberSubTab === "streak"
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${memberSubTab === "streak"
                     ? "bg-purple-600 text-white shadow-sm"
                     : "text-slate-600 dark:text-slate-400"
-                }`}
+                  }`}
               >
                 🔥 Thánh Chăm Chỉ
               </button>
@@ -1522,19 +1681,28 @@ export default function CreatorCommunityPage() {
 
       {/* MODAL 2: CREATE MISSION / CHẶNG MODAL (CÓ CHẾ ĐỘ CHỌN AUDIO CÓ SẴN HOẶC TẢI LÊN FILE MỚI TRỰC TIẾP) */}
       {showMissionModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm overflow-y-auto">
-          <div className="w-full max-w-xl p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5 animate-scale-up my-8">
-            <h3 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <MapPin className="w-5 h-5 text-purple-600" />
-              Thêm Chặng Lộ Trình / Nhiệm vụ mới
-            </h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
+          <div className="w-full max-w-4xl lg:max-w-5xl p-6 sm:p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-6 animate-scale-up my-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
+              <h3 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <MapPin className="w-6 h-6 text-purple-600" />
+                Thêm Chặng Lộ Trình / Nhiệm vụ mới
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowMissionModal(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white flex items-center justify-center font-bold"
+              >
+                ✕
+              </button>
+            </div>
 
             {/* TAB TOGGLE: CHỌN AUDIO CÓ SẴN VS TẢI FILE MỚI TRỰC TIẾP */}
             <div className="flex items-center gap-2 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
                 onClick={() => setAudioMode("existing")}
-                className={`flex-1 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${audioMode === "existing"
+                className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${audioMode === "existing"
                   ? "bg-white dark:bg-slate-900 text-purple-600 shadow-sm"
                   : "text-slate-600 dark:text-slate-400"
                   }`}
@@ -1545,163 +1713,382 @@ export default function CreatorCommunityPage() {
               <button
                 type="button"
                 onClick={() => setAudioMode("upload")}
-                className={`flex-1 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${audioMode === "upload"
+                className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${audioMode === "upload"
                   ? "bg-purple-600 text-white shadow-sm"
                   : "text-slate-600 dark:text-slate-400"
                   }`}
               >
                 <Upload className="w-4 h-4" />
-                📤 Tải Lên Audio Mới Direct
+                📤 Tải Lên Audio Mới Direct (Kèm Mốc & Trắc Nghiệm / Excel)
               </button>
             </div>
 
-            <form onSubmit={handleCreateMission} className="space-y-4">
-              <div>
-                <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1">Thuộc Lộ Trình Nào?</label>
-                <select
-                  value={targetRoadmapId}
-                  onChange={(e) => setTargetRoadmapId(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-bold"
-                >
-                  <option value="">-- Lộ trình mặc định --</option>
-                  {roadmaps.map((rm) => (
-                    <option key={rm.id} value={rm.id}>🗺️ {rm.title}</option>
-                  ))}
-                </select>
-              </div>
+            <form onSubmit={handleCreateMission} className="space-y-6">
+              {/* BỐ CỤC 2 CỘT TỐI ƯU KHÔNG GIAN CHO KHÔNG GIAN STUDIO */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
-              <div>
-                <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1">Tên Chặng Lộ Trình / Bài đọc *</label>
-                <input
-                  type="text"
-                  value={missionTitle}
-                  onChange={(e) => setMissionTitle(e.target.value)}
-                  placeholder="VD: Chặng 1: Học từ vựng cơ bản qua audio"
-                  required
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-medium"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1">Mô tả Chặng học</label>
-                <textarea
-                  rows={2}
-                  value={missionDesc}
-                  onChange={(e) => setMissionDesc(e.target.value)}
-                  placeholder="Hướng dẫn chi tiết cho Hội viên..."
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-medium"
-                />
-              </div>
-
-              {/* MODE 1: CHỌN BÀI AUDIO CÓ SẴN */}
-              {audioMode === "existing" && (
-                <div>
-                  <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1">Gắn Bài Audio Có Sẵn Từ Kênh</label>
-                  <select
-                    value={selectedLessonId}
-                    onChange={(e) => setSelectedLessonId(e.target.value)}
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-medium"
-                  >
-                    <option value="">-- Chọn bài audio có sẵn từ Kênh --</option>
-                    {myLessons.map((l) => (
-                      <option key={l.id} value={l.id}>{l.title}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* MODE 2: TẢI LÊN AUDIO MỚI TRỰC TIẾP TRONG MODAL */}
-              {audioMode === "upload" && (
-                <div className="space-y-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
-                  <div>
-                    <label className="block text-sm font-bold text-slate-900 dark:text-slate-200 mb-1.5 flex items-center gap-1.5">
-                      <FileAudio className="w-4 h-4 text-purple-600" /> Choose Audio File (.mp3, .wav, .m4a) *
-                    </label>
-                    <input
-                      type="file"
-                      accept="audio/*"
-                      required={audioMode === "upload"}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          setUploadFile(file);
-                          if (!missionTitle) {
-                            const nameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
-                            setMissionTitle(nameWithoutExt);
-                          }
-                        }
-                      }}
-                      className="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-purple-600 file:text-white hover:file:bg-purple-500 cursor-pointer"
-                    />
-                  </div>
+                {/* CỘT TRÁI (LG:COL-SPAN-5): THÔNG TIN CHẶNG & FILE AUDIO */}
+                <div className="lg:col-span-5 space-y-4 p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <h4 className="text-xs font-black text-purple-600 dark:text-purple-400 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-700 pb-2">
+                    <BookOpen className="w-4 h-4" /> Thông tin Chặng & Audio
+                  </h4>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1 flex items-center gap-1">
-                      <FolderTree className="w-3.5 h-3.5 text-purple-600" /> Chọn Chủ Đề (Topic) *
-                    </label>
+                    <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">Thuộc Lộ Trình Nào?</label>
                     <select
-                      value={selectedTopicId}
-                      onChange={(e) => setSelectedTopicId(e.target.value)}
-                      required={audioMode === "upload"}
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold"
+                      value={targetRoadmapId}
+                      onChange={(e) => setTargetRoadmapId(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold"
                     >
-                      <option value="">-- Bắt buộc chọn Chủ đề (Topic) --</option>
-                      {topics.map((t) => (
-                        <option key={t.id} value={t.id}>{t.name}</option>
+                      <option value="">-- Lộ trình mặc định --</option>
+                      {roadmaps.map((rm) => (
+                        <option key={rm.id} value={rm.id}>🗺️ {rm.title}</option>
                       ))}
                     </select>
                   </div>
 
-                  {/* THIẾT LẬP DÀNH RIÊNG HỘI VIÊN & CẤM TUA AUDIO */}
-                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={isCommunityOnly}
-                        onChange={(e) => setIsCommunityOnly(e.target.checked)}
-                        className="w-4 h-4 accent-purple-600 rounded cursor-pointer"
-                      />
-                      <span className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1">
-                        <Lock className="w-3.5 h-3.5 text-purple-500" /> Dành riêng cho Hội viên Cộng đồng (Yêu cầu gia nhập mới được nghe)
-                      </span>
-                    </label>
-
-                    <div className="flex items-center gap-2 p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs font-extrabold text-red-600 dark:text-red-400">
-                      <ShieldAlert className="w-4 h-4 text-red-500 flex-shrink-0" />
-                      <span>🔒 <strong>Cấm Tua Audio (Mặc định bắt buộc):</strong> Hội viên phải nghe thực sự trọn vẹn từ đầu tới cuối để tích điểm thi đua công bằng.</span>
-                    </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">Tên Chặng Lộ Trình / Bài đọc *</label>
+                    <input
+                      type="text"
+                      value={missionTitle}
+                      onChange={(e) => setMissionTitle(e.target.value)}
+                      placeholder="VD: Chặng 1: Học từ vựng cơ bản qua audio"
+                      required
+                      className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold"
+                    />
                   </div>
-                </div>
-              )}
 
-              {/* QUY CHUẨN THI ĐUA CÔNG BẰNG (FAIR PLAY RULES) */}
-              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2 text-xs">
-                <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-black">
-                  <ShieldAlert className="w-4 h-4 text-amber-500" />
-                  🏆 QUY CHUẨN THI ĐUA CÔNG BẰNG (FAIR PLAY)
+                  <div>
+                    <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">Mô tả Chặng học</label>
+                    <textarea
+                      rows={2}
+                      value={missionDesc}
+                      onChange={(e) => setMissionDesc(e.target.value)}
+                      placeholder="Hướng dẫn chi tiết cho Hội viên..."
+                      className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-medium"
+                    />
+                  </div>
+
+                  {audioMode === "existing" ? (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">Gắn Bài Audio Có Sẵn Từ Kênh</label>
+                      <select
+                        value={selectedLessonId}
+                        onChange={(e) => setSelectedLessonId(e.target.value)}
+                        className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-medium"
+                      >
+                        <option value="">-- Chọn bài audio có sẵn từ Kênh --</option>
+                        {myLessons.map((l) => (
+                          <option key={l.id} value={l.id}>{l.title}</option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="space-y-4 pt-2 border-t border-slate-200 dark:border-slate-700">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1.5 flex items-center gap-1.5">
+                          <FileAudio className="w-4 h-4 text-purple-600" /> File Audio (.mp3, .wav, .m4a) *
+                        </label>
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          required={audioMode === "upload"}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              setUploadFile(file);
+                              if (!missionTitle) {
+                                const nameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
+                                setMissionTitle(nameWithoutExt);
+                              }
+                            }
+                          }}
+                          className="w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-purple-600 file:text-white hover:file:bg-purple-500 cursor-pointer"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1 flex items-center gap-1">
+                          <FolderTree className="w-3.5 h-3.5 text-purple-600" /> Chọn / Đề xuất Chủ Đề (Topic) *
+                        </label>
+                        <TopicSelector
+                          value={selectedTopicId}
+                          onChange={setSelectedTopicId}
+                          lessonTitle={missionTitle}
+                          lessonDescription={missionDesc}
+                        />
+                      </div>
+
+                      <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isCommunityOnly}
+                            onChange={(e) => setIsCommunityOnly(e.target.checked)}
+                            className="w-4 h-4 accent-purple-600 rounded cursor-pointer"
+                          />
+                          <span className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1">
+                            <Lock className="w-3.5 h-3.5 text-purple-500" /> Dành riêng cho Hội viên Cộng đồng
+                          </span>
+                        </label>
+
+                        <div className="flex items-center gap-2 p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-[11px] font-extrabold text-red-600 dark:text-red-400">
+                          <ShieldAlert className="w-4 h-4 text-red-500 flex-shrink-0" />
+                          <span>🔒 <strong>Cấm Tua Audio:</strong> Bắt buộc nghe trọn vẹn để tích điểm thi đua.</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <ul className="space-y-1 text-slate-700 dark:text-slate-300 font-medium pl-5 list-disc">
-                  <li><strong>Tự động tính XP theo tổng số giây:</strong> Thuật toán hệ thống quy đổi = Tổng số giây × 1.9 (VD: 1p39s = 99s = 188 XP; 3p55s = 235s = 447 XP). Bài audio càng chất lượng & dài ➔ XP Kênh nhận được càng cao!</li>
-                  <li><strong>Tự động Cấm Tua Audio:</strong> Tất cả Chặng bài học thi đua bắt buộc Hội viên phải nghe thực sự từ đầu tới cuối để tích điểm.</li>
-                  <li><strong>Giới hạn đóng góp:</strong> Tối đa 15,000 XP / ngày / Hội viên để đảm bảo môi trường thi đua công bằng.</li>
-                </ul>
+
+                {/* CỘT PHẢI (LG:COL-SPAN-7): BỘ TẠO MỐC THỜI GIAN & QUẢN LÝ CÂU HỎI TRẮC NGHIỆM CHI TIẾT */}
+                <div className="lg:col-span-7 space-y-4">
+                  {audioMode === "upload" ? (
+                    <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-4">
+                      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-2">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={hasQuizDirect}
+                            onChange={(e) => setHasQuizDirect(e.target.checked)}
+                            className="w-4 h-4 accent-purple-600 rounded cursor-pointer"
+                          />
+                          <span className="text-xs font-extrabold text-purple-600 dark:text-purple-400 flex items-center gap-1">
+                            ✨ Tạo Mốc Thời Gian & Bài Kiểm Tra Trắc Nghiệm Đính Kèm (Hoặc nộp Excel)
+                          </span>
+                        </label>
+                      </div>
+
+                      {hasQuizDirect && (
+                        <div className="space-y-4 text-xs">
+                          {/* THANH TẠO MỐC THỜI GIAN GIÂY */}
+                          <div className="p-3.5 rounded-2xl bg-purple-500/10 border border-purple-500/20 flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-extrabold text-slate-900 dark:text-white">Thêm Mốc Thời Gian (Số Giây):</span>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="number"
+                                min={1}
+                                value={newCheckpointSecDirect || ""}
+                                onChange={(e) => setNewCheckpointSecDirect(Number(e.target.value))}
+                                placeholder="VD: 75 (= 1:15)"
+                                className="w-28 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleAddCheckpointDirect(newCheckpointSecDirect);
+                                  setNewCheckpointSecDirect(0);
+                                }}
+                                className="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs cursor-pointer shadow-xs"
+                              >
+                                + Tạo Mốc
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* File input ẩn nạp Excel */}
+                          <input
+                            id="quiz-file-input-direct-checkpoint"
+                            type="file"
+                            accept=".xlsx, .xls"
+                            className="hidden"
+                            onChange={handleFileUploadForCheckpointChangeDirect}
+                          />
+
+                          {/* DANH SÁCH MỐC VÀ CÁC CÂU HỎI TRẮC NGHIỆM CHI TIẾT */}
+                          {createdCheckpointsDirect.length === 0 ? (
+                            <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-slate-400">
+                              <p className="font-bold">Chưa tạo mốc thời gian nào</p>
+                              <p className="text-[11px] text-slate-400 mt-1">Nhập số giây ở trên và bấm "+ Tạo Mốc" để thêm mốc kiểm tra trắc nghiệm!</p>
+                            </div>
+                          ) : (
+                            <div className="space-y-4 max-h-[420px] overflow-y-auto pr-1 scrollbar-thin">
+                              {createdCheckpointsDirect.map((sec) => {
+                                const questionsInSlot = quizQuestionsDirect.filter((q) => q.timestamp_seconds === sec);
+                                return (
+                                  <div key={sec} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-purple-200 dark:border-purple-800/60 shadow-xs space-y-3">
+                                    {/* Header Mốc */}
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-100 dark:border-purple-900/40 pb-2.5">
+                                      <div className="flex items-center gap-2">
+                                        <span className="px-3 py-1 rounded-xl bg-purple-600 text-white font-black text-xs">
+                                          ⏱️ Mốc {formatSec(sec)} ({sec}s)
+                                        </span>
+                                        <span className="text-xs font-bold text-purple-700 dark:text-purple-300">
+                                          {questionsInSlot.length} câu hỏi
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAddQuestionDirect(sec)}
+                                          className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 font-extrabold text-xs cursor-pointer"
+                                        >
+                                          + Thêm câu hỏi
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleExcelFileUploadForCheckpointDirect(sec)}
+                                          className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-700 dark:text-indigo-300 font-extrabold text-xs cursor-pointer"
+                                        >
+                                          📊 Nạp Excel
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteCheckpointSlotDirect(sec)}
+                                          className="p-1.5 text-red-500 hover:bg-red-500/10 rounded-lg cursor-pointer"
+                                        >
+                                          <Trash2 className="w-4 h-4" />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {/* DANH SÁCH CÂU HỎI TRONG MỐC NÀY */}
+                                    <div className="space-y-3 pt-1">
+                                      {questionsInSlot.length === 0 ? (
+                                        <p className="text-xs italic text-slate-400 py-1 text-center">
+                                          Chưa có câu hỏi nào trong mốc {formatSec(sec)}. Bấm "+ Thêm câu hỏi" hoặc "Nạp Excel".
+                                        </p>
+                                      ) : (
+                                        questionsInSlot.map((q, localIdx) => {
+                                          const globalIdx = quizQuestionsDirect.indexOf(q);
+                                          return (
+                                            <div key={globalIdx} className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-2.5 text-xs">
+                                              <div className="flex items-center justify-between">
+                                                <span className="font-black text-purple-600 dark:text-purple-400">
+                                                  Câu hỏi #{localIdx + 1}:
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setQuizQuestionsDirect((prev) => prev.filter((_, i) => i !== globalIdx));
+                                                  }}
+                                                  className="text-red-500 hover:text-red-600 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                                                >
+                                                  <Trash2 className="w-3.5 h-3.5" /> Xóa
+                                                </button>
+                                              </div>
+
+                                              {/* Input Tên câu hỏi */}
+                                              <input
+                                                type="text"
+                                                value={q.question_text}
+                                                onChange={(e) => {
+                                                  const val = e.target.value;
+                                                  setQuizQuestionsDirect((prev) => {
+                                                    const copy = [...prev];
+                                                    copy[globalIdx].question_text = val;
+                                                    return copy;
+                                                  });
+                                                }}
+                                                placeholder="Nhập nội dung câu hỏi trắc nghiệm..."
+                                                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-bold"
+                                              />
+
+                                              {/* 4 Đáp án A, B, C, D */}
+                                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                                                {q.options.map((opt: string, optIdx: number) => (
+                                                  <div key={optIdx} className="flex items-center gap-1.5">
+                                                    <span className="font-bold text-slate-400 w-4 text-center">
+                                                      {String.fromCharCode(65 + optIdx)}
+                                                    </span>
+                                                    <input
+                                                      type="text"
+                                                      value={opt}
+                                                      onChange={(e) => {
+                                                        const val = e.target.value;
+                                                        setQuizQuestionsDirect((prev) => {
+                                                          const copy = [...prev];
+                                                          copy[globalIdx].options[optIdx] = val;
+                                                          return copy;
+                                                        });
+                                                      }}
+                                                      placeholder={`Đáp án ${String.fromCharCode(65 + optIdx)}...`}
+                                                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-medium text-[11px]"
+                                                    />
+                                                  </div>
+                                                ))}
+                                              </div>
+
+                                              {/* Chọn Đáp án Đúng */}
+                                              <div className="flex items-center gap-3 pt-1 border-t border-slate-200 dark:border-slate-700/60">
+                                                <span className="font-bold text-slate-700 dark:text-slate-300 text-[11px]">
+                                                  Đáp án đúng:
+                                                </span>
+                                                <div className="flex gap-3">
+                                                  {q.options.map((_: any, optIdx: number) => (
+                                                    <label key={optIdx} className="inline-flex items-center gap-1 cursor-pointer font-bold text-[11px]">
+                                                      <input
+                                                        type="radio"
+                                                        name={`direct_correct_${globalIdx}`}
+                                                        checked={q.correct_option_index === optIdx}
+                                                        onChange={() => {
+                                                          setQuizQuestionsDirect((prev) => {
+                                                            const copy = [...prev];
+                                                            copy[globalIdx].correct_option_index = optIdx;
+                                                            return copy;
+                                                          });
+                                                        }}
+                                                        className="accent-purple-600"
+                                                      />
+                                                      <span>{String.fromCharCode(65 + optIdx)}</span>
+                                                    </label>
+                                                  ))}
+                                                </div>
+                                              </div>
+                                            </div>
+                                          );
+                                        })
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    /* CHẾ ĐỘ CHỌN AUDIO CÓ SẴN (SHOW QUY CHUẨN THI ĐUA) */
+                    <div className="p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-3 text-xs">
+                      <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-black text-sm">
+                        <ShieldAlert className="w-5 h-5 text-amber-500" />
+                        🏆 QUY CHUẨN THI ĐUA CÔNG BẰNG (FAIR PLAY)
+                      </div>
+                      <ul className="space-y-2 text-slate-700 dark:text-slate-300 font-medium pl-5 list-disc leading-relaxed">
+                        <li><strong>Tự động tính XP theo tổng số giây:</strong> Thuật toán hệ thống quy đổi = Tổng số giây × 1.9 (VD: 1p39s = 99s = 188 XP; 3p55s = 235s = 447 XP). Bài audio càng chất lượng & dài ➔ XP Kênh nhận được càng cao!</li>
+                        <li><strong>Tự động Cấm Tua Audio:</strong> Tất cả Chặng bài học thi đua bắt buộc Hội viên phải nghe thực sự từ đầu tới cuối để tích điểm.</li>
+                        <li><strong>Giới hạn đóng góp:</strong> Tối đa 15,000 XP / ngày / Hội viên để đảm bảo môi trường thi đua công bằng giữa các Kênh.</li>
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
               </div>
 
-              <div className="flex justify-end gap-3 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowMissionModal(false)}
-                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-sm cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={addingMission}
-                  className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-sm shadow-lg shadow-purple-600/30 transition-all disabled:opacity-50 cursor-pointer flex items-center gap-2"
-                >
-                  {addingMission ? "Đang xử lý & Upload..." : audioMode === "upload" ? "🚀 Tải Lên & Khởi Tạo Chặng" : "Xác Nhận Thêm Chặng"}
-                </button>
+              <div className="flex items-center justify-between pt-4 border-t border-slate-200 dark:border-slate-800">
+                <div className="text-xs text-slate-500">
+                  {audioMode === "upload" && (
+                    <span>💡 Tổng số câu hỏi trắc nghiệm đã tạo: <strong>{quizQuestionsDirect.length} câu</strong></span>
+                  )}
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowMissionModal(false)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={addingMission}
+                    className="px-6 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-xs shadow-lg shadow-purple-600/30 transition-all disabled:opacity-50 cursor-pointer flex items-center gap-2"
+                  >
+                    {addingMission ? "Đang xử lý & Upload..." : audioMode === "upload" ? "🚀 Tải Lên & Khởi Tạo Chặng" : "Xác Nhận Thêm Chặng"}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

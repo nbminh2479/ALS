@@ -1,0 +1,63 @@
+' ==============================================================================
+' SƠ ĐỒ USE CASE CHI TIẾT PHÂN HỆ CTV ĐĂNG BÀI / CHỦ KÊNH (CREATOR PORTAL)
+' Bỏ tác tử AI, Không đề UC + Số
+' ==============================================================================
+
+@startuml "UC_Creator_Subsystem"
+
+left to right direction
+skinparam packageStyle rectangle
+skinparam actorStyle stickman
+skinparam shadowing false
+skinparam dpi 300
+skinparam defaultFontName "Segoe UI", "Arial", sans-serif
+
+skinparam actor {
+    BackgroundColor #EBF5FB
+    BorderColor #1B4F72
+    FontColor #1B4F72
+    FontStyle bold
+}
+
+skinparam usecase {
+    BackgroundColor #FFFFFF
+    BorderColor #2C3E50
+    FontColor #17202A
+    ArrowColor #2E4053
+}
+
+skinparam rectangle {
+    BackgroundColor #FAFAFA
+    BorderColor #2C3E50
+    FontColor #1B4F72
+    FontStyle bold
+}
+
+actor "CTV Đăng bài" as Creator
+
+rectangle "PHÂN HỆ SÁNG TẠO NỘI DUNG & QUẢN LÝ KÊNH (CREATOR PORTAL)" {
+    usecase "Tạo & Cấu hình Kênh" as UC_Channel
+    usecase "Tạo Lộ trình Học tập" as UC_Roadmap
+    usecase "Tạo Chặng Bài học" as UC_Mission
+    usecase "Tải lên Bài học Audio/Text" as UC_Upload
+    usecase "Chọn Chủ đề Bài học" as UC_Topic
+    usecase "Thiết lập Cấm tua Audio" as UC_DisableSeek
+    usecase "Soạn Bộ câu hỏi Trắc nghiệm" as UC_Quiz
+    usecase "Quản lý Bài học cá nhân" as UC_MyLessons
+    usecase "Quản lý Hội viên Cộng đồng" as UC_Members
+    usecase "Kick / Xóa hội viên vi phạm" as UC_Kick
+
+    UC_Channel <.. UC_Roadmap : <<include>>
+    UC_Roadmap <.. UC_Mission : <<include>>
+    UC_Upload <.. UC_Topic : <<include>>
+    UC_Upload <.. UC_DisableSeek : <<extend>>
+    UC_Upload <.. UC_Quiz : <<extend>>
+    UC_Members <.. UC_Kick : <<extend>>
+}
+
+Creator --- UC_Channel
+Creator --- UC_Upload
+Creator --- UC_MyLessons
+Creator --- UC_Members
+
+@endluml

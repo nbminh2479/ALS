@@ -25,6 +25,8 @@ import { useToast } from "@/components/ui/Toast";
 import { useAnime } from "@/hooks/useAnime";
 import * as XLSX from "xlsx";
 
+import TopicSelector, { resolveTopicIdIfNeeded } from "@/components/ui/TopicSelector";
+
 interface QuizQuestionInput {
   question_text: string;
   options: string[];
@@ -39,10 +41,19 @@ export default function UploadLessonPage() {
   const supabase = createClient();
   const { showToast } = useToast();
   const router = useRouter();
-  const [topics, setTopics] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [audioDurationSec, setAudioDurationSec] = useState<number>(0);
+
+  // States cho bài học & Topic
+  const [titleInput, setTitleInput] = useState("");
+  const [descInput, setDescInput] = useState("");
+  const [selectedTopicId, setSelectedTopicId] = useState("");
+
+  // States cho Lộ trình Cộng đồng
+  const [roadmaps, setRoadmaps] = useState<any[]>([]);
+  const [selectedRoadmapId, setSelectedRoadmapId] = useState("");
+  const [addToCommunityMission, setAddToCommunityMission] = useState(true);
 
   // States cho bài kiểm tra trắc nghiệm & mốc thời gian
   const [hasQuiz, setHasQuiz] = useState(false);
@@ -55,8 +66,16 @@ export default function UploadLessonPage() {
   const { containerRef } = useAnime<HTMLDivElement>({ type: "stagger-fade-up", staggerDelay: 80 });
 
   useEffect(() => {
-    supabase.from("topics").select("id, name").order("name").then(({ data }) => setTopics(data || []));
-  }, [supabase]);
+    // Tải danh sách Lộ trình của Kênh nếu có
+    fetch("/api/creator/community/roadmaps")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.roadmaps) {
+          setRoadmaps(data.roadmaps);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Xử lý chọn tệp audio và tự động tính thời lượng
   const handleAudioFileSelect = async (file: File | null) => {
@@ -433,15 +452,31 @@ export default function UploadLessonPage() {
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!audioFile) { showToast("warning", "Vui lòng chọn file audio"); return; }
+    if (!selectedTopicId) { showToast("warning", "Vui lòng chọn hoặc đề xuất Chủ đề (Topic) cho bài học"); return; }
 
     const fd = new FormData(e.currentTarget);
-    const title = fd.get("title") as string;
-    const description = fd.get("description") as string;
-    const topicId = fd.get("topic_id") as string;
+    const title = titleInput.trim();
+    const description = descInput.trim();
     const allowComments = fd.get("allow_comments") === "on";
     const isHidden = fd.get("is_hidden") === "on";
     const isCommunityOnly = fd.get("is_community_only") === "on";
     const isSeekDisabled = fd.get("is_seek_disabled") === "on";
+    const allowSkipQuiz = fd.get("allow_skip_quiz") === "on";
+
+    if (!title) {
+      showToast("warning", "Vui lòng nhập tiêu đề bài học");
+      return;
+    }
+
+    let topicId = selectedTopicId;
+    if (topicId.startsWith("proposed__")) {
+      try {
+        topicId = await resolveTopicIdIfNeeded(selectedTopicId, title, description);
+      } catch (tErr: any) {
+        showToast("error", "Lỗi tạo Chủ đề đề xuất: " + tErr.message);
+        return;
+      }
+    }
 
     if (hasQuiz) {
       if (quizQuestions.length === 0) {
@@ -507,18 +542,17 @@ export default function UploadLessonPage() {
         return;
       }
 
-      // Tự động giao bài học vừa tạo làm Nhiệm vụ Bắt buộc cho Cộng đồng nếu được chọn
-      const addToCommunityMission = fd.get("add_to_community_mission") === "on";
+      // Tự động giao bài học vừa tạo làm Chặng Lộ trình cho Cộng đồng nếu được chọn
       if (addToCommunityMission && newLesson?.id) {
         try {
           await fetch("/api/creator/community/missions", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              title: `Nghe trọn vẹn: ${title}`,
-              description: description || "Nhiệm vụ học tập bài đọc mới đăng từ Kênh",
+              title: title,
+              description: description || "Chặng Lộ trình học tập mới đăng từ Kênh",
               lesson_id: newLesson.id,
-              points_reward: 50,
+              roadmap_id: selectedRoadmapId || null,
             }),
           });
         } catch (eMission) {}
@@ -561,7 +595,7 @@ export default function UploadLessonPage() {
         }
       }
 
-      showToast("success", "Đã đăng bài thành công! Bài học của bạn đang trong quá trình xét duyệt.");
+      showToast("success", "Đã đăng bài thành công! Bài học của bạn đã được lưu và đưa vào Lộ Trình!");
       router.push("/creator/my-lessons");
     } catch (err: any) {
       console.error("Upload error details:", err);
@@ -571,7 +605,7 @@ export default function UploadLessonPage() {
   }
 
   // Lọc câu hỏi theo tìm kiếm & bộ lọc
-  const filteredQuestions = quizQuestions.filter((q) => {
+  const filteredQuestions = quizQuestions.map((q, idx) => ({ ...q, realIdx: idx })).filter((q) => {
     const matchesSearch = q.question_text.toLowerCase().includes(searchQuery.toLowerCase());
     const isAssigned = typeof q.timestamp_seconds === "number" && q.timestamp_seconds > 0;
     if (filterMode === "assigned") return matchesSearch && isAssigned;
@@ -582,18 +616,20 @@ export default function UploadLessonPage() {
   const assignedCount = quizQuestions.filter((q) => typeof q.timestamp_seconds === "number" && q.timestamp_seconds > 0).length;
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-12 animate-fade-in" ref={containerRef}>
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-200/80 pb-4">
+    <div ref={containerRef} className="space-y-6 max-w-7xl mx-auto pb-16">
+      {/* HEADER */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 glass p-6 rounded-3xl border border-white/60 shadow-lg">
         <div>
-          <h1 className="text-2xl font-extrabold text-gray-900 flex items-center gap-2">
-            <Upload className="w-6 h-6 text-indigo-600" /> Đăng Bài Học Audio Mới
+          <h1 className="text-xl sm:text-2xl font-extrabold text-gray-900 flex items-center gap-2.5">
+            <Upload className="w-6 h-6 text-indigo-600" /> Đăng Bài Học Audio Mới & Gán Lộ Trình
           </h1>
-          <p className="text-xs text-gray-500 mt-1">Upload audio, thiết lập chủ đề và quản lý bài kiểm tra trắc nghiệm đính kèm</p>
+          <p className="text-xs text-gray-500 font-medium mt-1">
+            Upload audio, thiết lập chủ đề phân cấp, tạo mốc kiểm tra trắc nghiệm và gán vào Lộ Trình Cộng Đồng
+          </p>
         </div>
         <button
-          type="button"
           onClick={() => router.back()}
-          className="px-4 py-2 bg-white border border-gray-200 text-gray-700 text-xs font-bold rounded-xl hover:bg-gray-50 transition-all shadow-xs self-start sm:self-auto"
+          className="px-4 py-2 text-xs font-bold text-gray-600 hover:text-gray-900 bg-white/80 hover:bg-white rounded-xl border border-gray-200 transition-all cursor-pointer shadow-2xs"
         >
           ← Trở về
         </button>
@@ -612,25 +648,37 @@ export default function UploadLessonPage() {
             {/* Title */}
             <div>
               <label className="block text-xs font-bold text-gray-800 mb-1.5">Tiêu đề bài học <span className="text-red-500">*</span></label>
-              <input name="title" required placeholder="Nhập tiêu đề bài học..."
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-gray-200 bg-white/80 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all" />
+              <input
+                type="text"
+                value={titleInput}
+                onChange={(e) => setTitleInput(e.target.value)}
+                required
+                placeholder="Nhập tiêu đề bài học..."
+                className="w-full px-3.5 py-2.5 text-xs font-bold rounded-xl border border-gray-200 bg-white/80 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
+              />
             </div>
 
-            {/* Topic */}
+            {/* Topic Selector Phân Cấp & Đề Xuất AI */}
             <div>
-              <label className="block text-xs font-bold text-gray-800 mb-1.5">Chủ đề <span className="text-red-500">*</span></label>
-              <select name="topic_id" required
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-gray-200 bg-white/80 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all">
-                <option value="">— Chọn chủ đề —</option>
-                {topics.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
+              <label className="block text-xs font-bold text-gray-800 mb-1.5">Chủ đề (Topic) <span className="text-red-500">*</span></label>
+              <TopicSelector
+                value={selectedTopicId}
+                onChange={setSelectedTopicId}
+                lessonTitle={titleInput}
+                lessonDescription={descInput}
+              />
             </div>
 
             {/* Description */}
             <div>
               <label className="block text-xs font-bold text-gray-800 mb-1.5">Mô tả</label>
-              <textarea name="description" rows={3} placeholder="Mô tả ngắn gọn nội dung bài học..."
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-gray-200 bg-white/80 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all" />
+              <textarea
+                value={descInput}
+                onChange={(e) => setDescInput(e.target.value)}
+                rows={3}
+                placeholder="Mô tả ngắn gọn nội dung bài học..."
+                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-gray-200 bg-white/80 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all font-medium"
+              />
             </div>
 
             {/* Audio upload */}
@@ -692,7 +740,7 @@ export default function UploadLessonPage() {
                   <p className="text-xs font-extrabold text-purple-900 flex items-center gap-1">
                     🔒 Dành riêng cho Hội viên Cộng đồng
                   </p>
-                  <p className="text-[11px] text-purple-700">Độc giả vẫn tìm thấy trong danh sách/tìm kiếm nhưng phải gia nhập Hội viên Kênh mới được nghe</p>
+                  <p className="text-[11px] text-purple-700">Độc giả phải gia nhập Hội viên Kênh mới được nghe</p>
                 </div>
               </label>
 
@@ -706,15 +754,51 @@ export default function UploadLessonPage() {
                 </div>
               </label>
 
-              <label className="flex items-center gap-3 p-3 bg-indigo-50/60 rounded-xl border border-indigo-100 cursor-pointer hover:bg-indigo-100/50 transition-colors">
-                <input type="checkbox" name="add_to_community_mission" defaultChecked className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300" />
+              <label className="flex items-center gap-3 p-3 bg-emerald-50/60 rounded-xl border border-emerald-100 cursor-pointer hover:bg-emerald-100/50 transition-colors">
+                <input type="checkbox" name="allow_skip_quiz" defaultChecked className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 border-gray-300" />
                 <div>
-                  <p className="text-xs font-extrabold text-indigo-900 flex items-center gap-1">
-                    🏆 Tự động giao bài đọc này thành Nhiệm vụ Cộng đồng (+50 XP)
+                  <p className="text-xs font-extrabold text-emerald-900 flex items-center gap-1">
+                    ⚡ Tự động chuyển mốc / Bỏ qua trắc nghiệm sau 30s (Tối ưu người khiếm thị)
                   </p>
-                  <p className="text-[11px] text-indigo-700">Giao ngay bài đọc mới làm nhiệm vụ bắt buộc cho các Hội viên thi đua tích điểm ngay khi đăng tải</p>
+                  <p className="text-[11px] text-emerald-700">Nếu bỏ chọn: Bắt buộc học viên phải chọn đáp án đúng mới cho phát tiếp</p>
                 </div>
               </label>
+
+              {/* TỰ ĐỘNG GÁN VÀO LỘ TRÌNH CỘNG ĐỒNG */}
+              <div className="p-3 bg-indigo-50/60 rounded-xl border border-indigo-100 space-y-2">
+                <label className="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={addToCommunityMission}
+                    onChange={(e) => setAddToCommunityMission(e.target.checked)}
+                    className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300"
+                  />
+                  <div>
+                    <p className="text-xs font-extrabold text-indigo-900 flex items-center gap-1">
+                      🏆 Tự động giao làm Chặng Lộ Trình Cộng Đồng
+                    </p>
+                    <p className="text-[11px] text-indigo-700">Tự động gắn bài đọc vào sơ đồ Lộ trình thi đua của Kênh</p>
+                  </div>
+                </label>
+
+                {addToCommunityMission && (
+                  <div className="pt-2 border-t border-indigo-100">
+                    <label className="block text-[11px] font-bold text-indigo-900 mb-1">Gán Vào Lộ Trình Nào? *</label>
+                    <select
+                      value={selectedRoadmapId}
+                      onChange={(e) => setSelectedRoadmapId(e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-indigo-200 bg-white font-bold text-gray-800 focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="">-- Nhiệm vụ độc lập (Không thuộc cây Lộ trình) --</option>
+                      {roadmaps.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          🗺️ Lộ trình: {r.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Submit Button */}
@@ -1020,7 +1104,7 @@ export default function UploadLessonPage() {
                         Không tìm thấy câu hỏi nào phù hợp với bộ lọc.
                       </div>
                     ) : (
-                      filteredQuestions.map((q, realIdx) => {
+                      filteredQuestions.map((q: any, realIdx: number) => {
                         const originalIdx = quizQuestions.findIndex((orig) => orig === q);
                         const isExpanded = expandedQuestionIdx === originalIdx;
                         const isAssigned = typeof q.timestamp_seconds === "number" && q.timestamp_seconds > 0;
@@ -1104,7 +1188,7 @@ export default function UploadLessonPage() {
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                  {q.options.map((opt, optIdx) => (
+                                  {q.options.map((opt: string, optIdx: number) => (
                                     <div key={optIdx} className="flex items-center gap-1.5">
                                       <span className="text-xs font-bold text-gray-500 w-4">{String.fromCharCode(65 + optIdx)}</span>
                                       <input
@@ -1122,7 +1206,7 @@ export default function UploadLessonPage() {
                                   <div className="flex items-center gap-3">
                                     <label className="text-xs font-bold text-gray-700">Đáp án đúng:</label>
                                     <div className="flex gap-2">
-                                      {q.options.map((_, optIdx) => (
+                                      {q.options.map((_: any, optIdx: number) => (
                                         <label key={optIdx} className="inline-flex items-center gap-1 cursor-pointer">
                                           <input
                                             type="radio"

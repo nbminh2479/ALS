@@ -166,7 +166,9 @@ export default function MyLessonsPage() {
       if (complaintErr) throw complaintErr;
 
       await supabase.from("lessons").update({
-        rejection_reason: `[ĐANG KHIẾU NẠI]: ${appealDescription.trim()}`
+        rejection_reason: `[ĐANG KHIẾU NẠI]: ${appealDescription.trim()}`,
+        purge_status: "appeal_frozen",
+        scheduled_purge_at: null,
       }).eq("id", appealLesson.id);
 
       const { data: reviewers } = await supabase

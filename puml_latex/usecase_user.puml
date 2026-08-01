@@ -1,0 +1,67 @@
+' ==============================================================================
+' SƠ ĐỒ USE CASE CHI TIẾT PHÂN HỆ NGƯỜI DÙNG KHIẾM THỊ (MOBILE APP)
+' Bỏ tác tử AI, Không đề UC + Số
+' ==============================================================================
+
+@startuml "UC_User_Subsystem"
+
+left to right direction
+skinparam packageStyle rectangle
+skinparam actorStyle stickman
+skinparam shadowing false
+skinparam dpi 300
+skinparam defaultFontName "Segoe UI", "Arial", sans-serif
+
+skinparam actor {
+    BackgroundColor #EBF5FB
+    BorderColor #1B4F72
+    FontColor #1B4F72
+    FontStyle bold
+}
+
+skinparam usecase {
+    BackgroundColor #FFFFFF
+    BorderColor #2C3E50
+    FontColor #17202A
+    ArrowColor #2E4053
+}
+
+skinparam rectangle {
+    BackgroundColor #FAFAFA
+    BorderColor #2C3E50
+    FontColor #1B4F72
+    FontStyle bold
+}
+
+actor "Người dùng Khiếm thị" as User
+
+rectangle "PHÂN HỆ NGƯỜI DÙNG KHIẾM THỊ (MOBILE APP)" {
+    usecase "Đăng ký & Đăng nhập OTP" as UC_Auth
+    usecase "Tìm kiếm Bài học" as UC_Search
+    usecase "Nghe Audio Bài học" as UC_Play
+    usecase "Tua ±10s / Chuyển bài" as UC_Seek
+    usecase "Khóa tua Audio" as UC_NoSeek
+    usecase "Xem Gợi ý Audio Liên quan" as UC_Rec
+    usecase "Ghi lịch sử & Tích XP" as UC_XP
+    usecase "Làm Bài trắc nghiệm" as UC_Quiz
+    usecase "Quản lý Playlist Yêu thích" as UC_Playlist
+    usecase "Đánh giá & Bình luận" as UC_Comment
+    usecase "Gia nhập Cộng đồng Kênh" as UC_Join
+    usecase "Xem Bảng xếp hạng Top Mùa" as UC_Top
+
+    UC_Play <.. UC_Seek : <<include>>
+    UC_Play <.. UC_NoSeek : <<extend>>
+    UC_Play <.. UC_Rec : <<extend>>
+    UC_Play <.. UC_XP : <<include>>
+    UC_Play <.. UC_Quiz : <<extend>>
+    UC_Play <.. UC_Comment : <<extend>>
+}
+
+User --- UC_Auth
+User --- UC_Search
+User --- UC_Play
+User --- UC_Playlist
+User --- UC_Join
+User --- UC_Top
+
+@endluml

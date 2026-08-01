@@ -45,14 +45,25 @@ export default function CreatorComplaintsPage() {
     setSubmitting(true);
     const fd = new FormData(e.currentTarget);
     const { data: { user } } = await supabase.auth.getUser();
+    const lessonId = fd.get("lesson_id") as string;
     const { error } = await supabase.from("complaints").insert({
       complainant_id: user!.id,
-      lesson_id: fd.get("lesson_id") as string,
+      lesson_id: lessonId,
       subject: fd.get("subject") as string,
       description: fd.get("description") as string,
     });
     if (error) showToast("error", error.message);
-    else { showToast("success", "Đã gửi khiếu nại"); setShowModal(false); fetchComplaints(); }
+    else {
+      if (lessonId) {
+        await supabase.from("lessons").update({
+          purge_status: "appeal_frozen",
+          scheduled_purge_at: null,
+        }).eq("id", lessonId);
+      }
+      showToast("success", "Đã gửi khiếu nại");
+      setShowModal(false);
+      fetchComplaints();
+    }
     setSubmitting(false);
   }
 

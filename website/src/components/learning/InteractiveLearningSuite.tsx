@@ -364,10 +364,18 @@ export default function InteractiveLearningSuite({
   const [isAutoplayOnOpen, setIsAutoplayOnOpen] = useState<boolean>(false);
 
   useEffect(() => {
-    try {
-      const savedSkip = localStorage.getItem(`als_skip_quiz_config_${lessonId}`);
-      if (savedSkip !== null) setAllowSkipQuiz(JSON.parse(savedSkip));
+    const fetchLessonSettings = async () => {
+      if (!lessonId) return;
+      try {
+        const cached = localStorage.getItem(`als_skip_quiz_config_${lessonId}`);
+        if (cached !== null) {
+          setAllowSkipQuiz(JSON.parse(cached));
+        }
+      } catch (e) {}
+    };
+    fetchLessonSettings();
 
+    try {
       const savedCompleted = sessionStorage.getItem(`als_completed_checkpoints_${lessonId}`);
       if (savedCompleted) setCompletedCheckpoints(JSON.parse(savedCompleted));
 
@@ -391,10 +399,10 @@ export default function InteractiveLearningSuite({
     } catch (e) { }
   };
 
-  // ĐẾM NGƯỢC 3S TỰ ĐỘNG BỎ QUA - ĐẶC BIỆT TỐI ƯU HỖ TRỢ HỌC VIÊN KHIẾM THỊ
+  // ĐẾM NGƯỢC 30S TỰ ĐỘNG BỎ QUA - ĐẶC BIỆT TỐI ƯU HỖ TRỢ HỌC VIÊN KHIẾM THỊ
   useEffect(() => {
     if (!activeSegPractice || !allowSkipQuiz) {
-      setSkipCountdown(3);
+      setSkipCountdown(30);
       return;
     }
 
@@ -403,18 +411,18 @@ export default function InteractiveLearningSuite({
       return;
     }
 
-    setSkipCountdown(3);
+    setSkipCountdown(30);
     const interval = setInterval(() => {
       setSkipCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          // Tự động bỏ qua sau 3s & phát tiếp audio!
+          // Tự động bỏ qua sau 30s & phát tiếp audio!
           setActiveSegPractice(null);
           if (audioRef.current && audioRef.current.paused) {
             audioRef.current.play();
           }
           setTimeout(() => {
-            showToast("info", "⚡ Tự động bỏ qua câu hỏi sau 3s (Tối ưu cho người khiếm thị)");
+            showToast("info", "⚡ Tự động bỏ qua câu hỏi sau 30s (Tối ưu cho người khiếm thị)");
           }, 0);
           return 0;
         }
@@ -432,7 +440,7 @@ export default function InteractiveLearningSuite({
       showToast(
         "info",
         enabled
-          ? "🟢 Đã cho phép tự động bỏ qua sau 3s khi tới mốc (Tối ưu người khiếm thị)."
+          ? "🟢 Đã cho phép tự động bỏ qua sau 30s khi tới mốc (Tối ưu người khiếm thị)."
           : "⚪ Đã cài đặt BẮT BUỘC học viên trả lời câu hỏi khi tới mốc."
       );
     } catch (e) { }
@@ -1477,7 +1485,7 @@ export default function InteractiveLearningSuite({
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-amber-300">
-                  {allowSkipQuiz ? "🟢 Tự Động 3s" : "⚪ Bắt Buộc Trả Lời"}
+                  {allowSkipQuiz ? "🟢 Tự Động 30s" : "⚪ Bắt Buộc Trả Lời"}
                 </span>
                 <button
                   type="button"

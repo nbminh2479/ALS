@@ -16,10 +16,9 @@ function getGenAI(): GoogleGenAI {
 }
 
 export const LIVE_MODELS = [
-  "gemini-2.5-flash", // Primary (Fastest)
-  "gemini-3.5-flash", // Backup 1
-  "gemini-2.5-pro",   // Backup 2
-  "gemini-1.5-pro",   // Backup 3
+  "gemini-2.5-flash", // Primary (Fastest & Most stable)
+  "gemini-2.5-pro",   // Backup (High quality)
+  "gemini-2.0-flash-exp",
 ];
 
 export const VALID_SCREENS: ReadonlySet<string> = new Set([
@@ -75,9 +74,6 @@ export async function sendToLiveApi(
   context?: string,
 ): Promise<string> {
   const parts: any[] = [];
-  if (context === "quiz") {
-    parts.push({ text: "Ngữ cảnh hiện tại: Người dùng đang ở màn hình làm bài kiểm tra trắc nghiệm (Quiz). Vui lòng ưu tiên nhận diện câu nói dưới dạng các intent: 'select_option' (chọn đáp án 0-3), 'skip_question' (bỏ qua câu hỏi) hoặc 'repeat_question' (nghe lại câu hỏi)." });
-  }
   if (input.audio) {
     parts.push({
       inlineData: {
