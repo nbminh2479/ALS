@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../accessibility/app_context_collector.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_formatter.dart';
 import '../../../core/utils/app_navigator.dart';
@@ -57,6 +58,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   @override
   void initState() {
     super.initState();
+    AppContextCollector.instance.setCurrentScreen('playlist_detail', channelName: widget.playlistName);
     _loadPlaylistItems();
   }
 
@@ -184,6 +186,15 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
         _items = items;
         _isLoading = false;
       });
+
+      AppContextCollector.instance.setVisibleAudioItems(
+        _items.map((e) => {
+          'id': e.lessonId,
+          'title': e.title,
+          'creatorName': e.creatorName,
+          'playlistItemId': e.playlistItemId,
+        }).toList(),
+      );
 
       SemanticsService.announce(
         'Danh sách phát ${widget.playlistName} có ${_items.length} bài audio.',

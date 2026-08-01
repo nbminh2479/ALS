@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 
@@ -20,6 +19,9 @@ import '../../../data/repositories/lesson_repository.dart';
 import '../../../data/repositories/quiz_repository.dart';
 import '../../widgets/interactive_quiz_dialog.dart';
 import '../channel/channel_detail_screen.dart';
+import '../../../accessibility/app_context_collector.dart';
+import '../../../accessibility/global_audio_controller.dart';
+import '../../../accessibility/system_settings_manager.dart';
 import '../../../accessibility/voice_command_controller.dart';
 import '../../../core/services/voice_command_service.dart';
 import '../../widgets/voice_command_overlay.dart';
@@ -49,7 +51,8 @@ class AudioScreenWidget extends StatefulWidget {
 }
 
 class _AudioScreenWidgetState extends State<AudioScreenWidget>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin
+    implements GlobalAudioDelegate {
   static const Color _primaryBlue = Color(0xFFFACC15);
   static const String _fastApiUrlDefine = String.fromEnvironment(
     'FASTAPI_URL',
@@ -143,6 +146,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   @override
   void initState() {
     super.initState();
+    GlobalAudioController.instance.registerDelegate(this);
     _currentLessonId = widget.lessonId;
     if (widget.initialListenCount != null) {
       _listenCount = widget.initialListenCount!;
@@ -217,6 +221,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
   @override
   void dispose() {
+    GlobalAudioController.instance.unregisterDelegate(this);
     _voiceController.dispose();
     _tabController
       ..removeListener(_handleTabChanged)
@@ -235,10 +240,172 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     super.dispose();
   }
 
+  // ─── GlobalAudioDelegate Implementations ──────────────────────────────────
+
+  @override
+  bool get isFavorite => _isFavorite;
+
+  @override
+  bool get isFollowing => _isFollowingCreator;
+
+  @override
+  bool get isPlaying => _isPlaying;
+
+  @override
+  void onPlay() {
+    _audioPlayer.play();
+  }
+
+  @override
+  void onPause() {
+    _audioPlayer.pause();
+  }
+
+  String _formatDurationToText(Duration duration) {
+    final m = duration.inMinutes;
+    final s = duration.inSeconds % 60;
+    if (m == 0) return '$s giây';
+    if (s == 0) return '$m phút';
+    return '$m phút $s giây';
+  }
+
+  @override
+  void onSeekTo(Duration position) {
+    if (_duration > Duration.zero && position > _duration) {
+      final formattedDuration = _formatDurationToText(_duration);
+      SystemSettingsManager.instance.speak(
+        'Không thể tua vượt quá thời lượng bài học. Bài học này dài $formattedDuration.',
+      );
+      return;
+    }
+    _audioPlayer.seek(position);
+  }
+
+  @override
+  void onSeekBy(Duration delta) {
+    final newPos = _position + delta;
+    if (_duration > Duration.zero && newPos > _duration) {
+      final formattedDuration = _formatDurationToText(_duration);
+      SystemSettingsManager.instance.speak(
+        'Không thể tua vượt quá thời lượng bài học. Bài học này dài $formattedDuration.',
+      );
+      return;
+    }
+    final clamped = newPos < Duration.zero ? Duration.zero : newPos;
+    _audioPlayer.seek(clamped);
+  }
+
+  @override
+  void onNext() {
+    if (_historyIndex < _lessonHistory.length - 1) {
+      _historyIndex++;
+      _loadLessonById(_lessonHistory[_historyIndex], restoreFromSession: true, addToHistory: false);
+    } else if (_relatedLessons.isNotEmpty) {
+      _loadLessonById(_relatedLessons.first.id, restoreFromSession: false);
+    }
+  }
+
+  @override
+  void onPrevious() {
+    if (_historyIndex > 0) {
+      _historyIndex--;
+      _loadLessonById(_lessonHistory[_historyIndex], restoreFromSession: true, addToHistory: false);
+    }
+  }
+
+  @override
+  void onToggleFavorite({bool? setFavorite}) {
+    if (mounted) {
+      setState(() {
+        _isFavorite = setFavorite ?? !_isFavorite;
+      });
+    }
+  }
+
+  @override
+  void onToggleFollow({bool? follow}) {
+    _toggleFollowCreator();
+  }
+
+  @override
+  void onOpenPlaylistDialog() {
+    _showAddToPlaylistModal();
+  }
+
+  @override
+  void onOpenCreatorChannel() {
+    if (_lesson != null && mounted) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => CreatorChannelDetailScreen(
+            creatorId: _lesson!.creatorId,
+            creatorName: _lesson!.creatorName ?? 'Tác giả',
+            creatorAvatarUrl: _lesson!.creatorAvatarUrl,
+            currentLessonId: _lesson!.id,
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  void onSetSpeed(double speed) {
+    _playbackSpeed = speed;
+    _audioPlayer.setSpeed(speed);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void onPlayIndex(int index) {
+    if (_relatedLessons.isNotEmpty && index >= 0 && index < _relatedLessons.length) {
+      _loadLessonById(_relatedLessons[index].id, restoreFromSession: false);
+    }
+  }
+
+  void _showAddToPlaylistBottomSheet() {
+    if (!mounted) return;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Thêm vào Danh sách phát',
+                style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 16),
+              ListTile(
+                leading: const Icon(Icons.playlist_add_check, color: Color(0xFFD97706)),
+                title: const Text('Danh sách nghe gần đây'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  SemanticsService.announce('Đã thêm bài học vào Danh sách nghe gần đây.', TextDirection.ltr);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.add_rounded, color: Color(0xFFD97706)),
+                title: const Text('Tạo danh sách phát mới'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  SemanticsService.announce('Đã mở giao diện tạo danh sách phát mới.', TextDirection.ltr);
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   void _handleVoiceCommand(VoiceNavigationResult result) async {
     if (!mounted) return;
-
-    final tts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
 
     if (result.isNotExists) {
       _wasPlayingBeforeVoiceCommand = true; // Yêu cầu nó tự bật lại nhạc
@@ -249,7 +416,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       _wasPlayingBeforeVoiceCommand = false;
       
       final target = result.target;
-      final tts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
 
       final routeMap = <String, String>{
         'profile_tab': AppRoutes.profile,
@@ -263,7 +429,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (routeMap.containsKey(target)) {
         await _audioPlayer.stop();
         AppNavigator.replaceWithNamed(context, routeMap[target]!);
-        await tts.speak('Đã chuyển đến trang thành công.');
+        await SystemSettingsManager.instance.speak('Đã chuyển đến trang thành công.');
       } else {
         // Map tab names to tab index for home_page
         int tabIndex = 0;
@@ -279,7 +445,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         AppNavigator.homeTabIndexNotifier.value = tabIndex;
         Navigator.of(context).popUntil((route) => route.settings.name == AppRoutes.home);
         
-        await tts.speak('Đã chuyển đến trang thành công.');
+        await SystemSettingsManager.instance.speak('Đã chuyển đến trang thành công.');
       }
     } else if (result.intent == 'forward') {
       // Tua tới 10s
@@ -297,7 +463,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (_historyIndex < _lessonHistory.length - 1 || _relatedLessons.isNotEmpty) {
         await _goToNextAudio();
       } else {
-        await tts.speak('Không còn đoạn âm thanh kế tiếp.');
+        await SystemSettingsManager.instance.speak('Không còn đoạn âm thanh kế tiếp.');
       }
     } else if (result.intent == 'previous') {
       // Quay lại bài trước đó
@@ -305,7 +471,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (_historyIndex > 0) {
         await _goToPreviousAudio();
       } else {
-        await tts.speak('Không có đoạn âm thanh trước đó.');
+        await SystemSettingsManager.instance.speak('Không có đoạn âm thanh trước đó.');
       }
     } else if (result.intent == 'pause') {
       // Dừng nhạc
@@ -383,6 +549,14 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
       _lesson = lesson;
       _listenCount = lesson.listenCount + 1;
+
+      AppContextCollector.instance.setCurrentScreen('audio_screen');
+      AppContextCollector.instance.setActivePlayingLesson(
+        id: lesson.id,
+        title: lesson.title,
+        creatorId: lesson.creatorId,
+        creatorName: lesson.creatorName ?? 'Tác giả',
+      );
 
       // Kích hoạt tăng số lượt nghe ngầm trên database
       unawaited(_incrementListenCount(lessonId));
@@ -3230,6 +3404,17 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
         _playlists = list;
         _isLoading = false;
       });
+
+      if (_playlists.isNotEmpty) {
+        final names = _playlists.map((e) => e['name']?.toString() ?? '').where((n) => n.isNotEmpty).join(', ');
+        SystemSettingsManager.instance.speak(
+          'Đã mở danh sách phát. Bạn hiện có các danh sách: $names. Bạn muốn lưu bài học vào danh sách nào?',
+        );
+      } else {
+        SystemSettingsManager.instance.speak(
+          'Bạn chưa tạo danh sách phát riêng nào. Bạn có muốn tạo danh sách phát mới không?',
+        );
+      }
     } catch (e) {
       debugPrint('Error loading playlists for modal: $e');
       if (!mounted) return;

@@ -1,14 +1,17 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_tts/flutter_tts.dart';
-import 'package:record/record.dart';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
 import '../core/services/voice_command_service.dart';
+import 'app_context_collector.dart';
 import 'gestures/volume_button_detector.dart';
+import 'system_settings_manager.dart';
+import 'voice_action_executor.dart';
 
 /// Trạng thái của voice command controller.
 enum VoiceCommandState {
@@ -31,6 +34,9 @@ typedef OnNavigationResult = void Function(VoiceNavigationResult result);
 /// Callback khi có kết quả bình luận.
 typedef OnCommentResult = void Function(VoiceCommentResult result);
 
+/// Callback khi có kết quả AI Voice Assistant.
+typedef OnAssistantResult = void Function(VoiceAssistantResult result);
+
 /// Controller quản lý toàn bộ luồng voice command:
 ///
 /// 1. Lắng nghe Volume Down 1.5s → kích hoạt ghi âm
@@ -45,6 +51,7 @@ class VoiceCommandController extends ChangeNotifier {
   VoiceCommandController({
     this.onNavigationResult,
     this.onCommentResult,
+    this.onAssistantResult,
     this.onError,
     this.onStateChanged,
     this.context,
@@ -52,13 +59,13 @@ class VoiceCommandController extends ChangeNotifier {
 
   final OnNavigationResult? onNavigationResult;
   final OnCommentResult? onCommentResult;
+  final OnAssistantResult? onAssistantResult;
   final void Function(String message)? onError;
   final void Function(VoiceCommandState state)? onStateChanged;
   final String? context;
 
   final VoiceCommandService _service = VoiceCommandService.instance;
   final AudioRecorder _audioRecorder = AudioRecorder();
-  final FlutterTts _tts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
 
   VolumeButtonDetector? _volumeDetector;
   VoiceCommandState _state = VoiceCommandState.idle;
@@ -130,7 +137,7 @@ class VoiceCommandController extends ChangeNotifier {
 
     // Dừng ngay lập tức mọi giọng đọc TTS đang phát trên hệ thống
     try {
-      await _tts.stop();
+      await SystemSettingsManager.instance.stopTts();
     } catch (e) {
       debugPrint('[VoiceCommandController] Error stopping TTS on mic activate: $e');
     }
@@ -213,7 +220,7 @@ class VoiceCommandController extends ChangeNotifier {
       }
 
       // Phát thông báo không chặn (không await) để gửi lệnh ngay lập tức
-      _tts.speak('Đang xử lý...');
+      unawaited(SystemSettingsManager.instance.speak('Đang xử lý...'));
 
       // Đọc file và gửi lên server
       final file = File(path);
@@ -225,11 +232,82 @@ class VoiceCommandController extends ChangeNotifier {
         await file.delete();
       }
 
-      // Giả sử luôn là navigate cho đơn giản (hoặc tuỳ context)
-      await navigateWithAudio(base64Audio);
+      // Thu thập ngữ cảnh hiện tại và gửi tới AI Assistant API
+      final payload = AppContextCollector.instance.collectPayload();
+      await processAssistantAudio(base64Audio, payload: payload);
     } else {
       _recordingStartTime = null;
       _setState(VoiceCommandState.idle);
+    }
+  }
+
+  // ─── AI Voice Assistant commands ───────────────────────────────────────────
+
+  /// Gửi lệnh ghi âm kèm ngữ cảnh tới AI Assistant API và tự động thực thi.
+  Future<void> processAssistantAudio(
+    String base64Audio, {
+    Map<String, dynamic>? payload,
+  }) async {
+    _setState(VoiceCommandState.processing);
+
+    try {
+      final contextPayload = payload ?? AppContextCollector.instance.collectPayload();
+      final result = await _service.assistantWithAudio(base64Audio, context: contextPayload);
+      debugPrint('[VoiceCommandController] Assistant result: $result');
+
+      onAssistantResult?.call(result);
+
+      // Tự động thực thi hành động trên Flutter Client
+      await VoiceActionExecutor.instance.execute(result);
+
+      _setState(VoiceCommandState.completed);
+    } on RateLimitError catch (_) {
+      final msg = 'Bạn thao tác quá nhanh, vui lòng đợi một chút rồi thử lại.';
+      await SystemSettingsManager.instance.speak(msg);
+      _handleError(msg);
+    } catch (e) {
+      _handleError('Không thể xử lý lệnh giọng nói: $e');
+    } finally {
+      VolumeButtonDetector.resetAndroidRecordingState();
+      Future.delayed(const Duration(milliseconds: 500), () {
+        if (_state == VoiceCommandState.completed) {
+          _setState(VoiceCommandState.idle);
+        }
+      });
+    }
+  }
+
+  /// Gửi văn bản câu lệnh kèm ngữ cảnh tới AI Assistant API và tự động thực thi.
+  Future<void> processAssistantText(
+    String text, {
+    Map<String, dynamic>? payload,
+  }) async {
+    if (text.trim().isEmpty) return;
+    _setState(VoiceCommandState.processing);
+
+    try {
+      final contextPayload = payload ?? AppContextCollector.instance.collectPayload();
+      final result = await _service.assistantWithText(text, context: contextPayload);
+      debugPrint('[VoiceCommandController] Assistant result: $result');
+
+      onAssistantResult?.call(result);
+
+      // Tự động thực thi hành động trên Flutter Client
+      await VoiceActionExecutor.instance.execute(result);
+
+      _setState(VoiceCommandState.completed);
+    } on RateLimitError catch (_) {
+      final msg = 'Bạn thao tác quá nhanh, vui lòng đợi một chút rồi thử lại.';
+      await SystemSettingsManager.instance.speak(msg);
+      _handleError(msg);
+    } catch (e) {
+      _handleError('Không thể xử lý lệnh giọng nói: $e');
+    } finally {
+      Future.delayed(const Duration(milliseconds: 500), () {
+        if (_state == VoiceCommandState.completed) {
+          _setState(VoiceCommandState.idle);
+        }
+      });
     }
   }
 
@@ -247,7 +325,7 @@ class VoiceCommandController extends ChangeNotifier {
       _setState(VoiceCommandState.completed);
     } on RateLimitError catch (_) {
       final msg = 'Bạn thao tác quá nhanh và liên tục, vui lòng đợi một chút rồi thao tác lại.';
-      await _tts.speak(msg);
+      await SystemSettingsManager.instance.speak(msg);
       _handleError(msg);
     } catch (e) {
       _handleError('Không thể xử lý lệnh điều hướng: $e');
@@ -272,7 +350,7 @@ class VoiceCommandController extends ChangeNotifier {
       _setState(VoiceCommandState.completed);
     } on RateLimitError catch (_) {
       final msg = 'Bạn thao tác quá nhanh và liên tục, vui lòng đợi một chút rồi thao tác lại.';
-      await _tts.speak(msg);
+      await SystemSettingsManager.instance.speak(msg);
       _handleError(msg);
     } catch (e) {
       _handleError('Không thể xử lý lệnh điều hướng: $e');

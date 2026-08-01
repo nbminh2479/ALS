@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../accessibility/app_context_collector.dart';
 import '../../../data/models/playlist_model.dart';
 import '../../../core/services/supabase_service.dart';
 import '../playlist/playlist_detail_screen.dart';
@@ -15,8 +16,13 @@ class FavoriteTab extends StatefulWidget {
   const FavoriteTab({super.key});
 
   static bool isDirty = false;
+  static final ValueNotifier<int> refreshNotifier = ValueNotifier<int>(0);
+  static List<PlaylistModel>? _cachedPlaylists;
+
   static void markDirty() {
     isDirty = true;
+    _cachedPlaylists = null;
+    refreshNotifier.value++;
   }
 
   @override
@@ -36,16 +42,28 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
   static const Color _textDark = Color(0xFF111827);
   static const Color _favoriteRed = Color(0xFFDC2626);
 
-  static List<PlaylistModel>? _cachedPlaylists;
-
-  bool _isLoading = _cachedPlaylists == null;
+  bool _isLoading = FavoriteTab._cachedPlaylists == null;
   String? _error;
-  List<PlaylistModel> _playlists = _cachedPlaylists ?? <PlaylistModel>[];
+  List<PlaylistModel> _playlists = FavoriteTab._cachedPlaylists ?? <PlaylistModel>[];
 
   @override
   void initState() {
     super.initState();
+    AppContextCollector.instance.setCurrentScreen('favorite_tab');
+    FavoriteTab.refreshNotifier.addListener(_onRefreshSignal);
     _loadPlaylists();
+  }
+
+  void _onRefreshSignal() {
+    if (mounted) {
+      _loadPlaylists();
+    }
+  }
+
+  @override
+  void dispose() {
+    FavoriteTab.refreshNotifier.removeListener(_onRefreshSignal);
+    super.dispose();
   }
 
   Future<void> _loadPlaylists() async {
@@ -59,10 +77,10 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
     }
 
     // Nếu đã có dữ liệu trong cache và không có thay đổi (isDirty == false) -> Không cần load lại từ Supabase
-    if (_cachedPlaylists != null && !FavoriteTab.isDirty) {
+    if (FavoriteTab._cachedPlaylists != null && !FavoriteTab.isDirty) {
       if (mounted) {
         setState(() {
-          _playlists = List.from(_cachedPlaylists!);
+          _playlists = List.from(FavoriteTab._cachedPlaylists!);
           _isLoading = false;
         });
       }
@@ -115,12 +133,27 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
       }
 
       if (!mounted) return;
-      _cachedPlaylists = items;
+      FavoriteTab._cachedPlaylists = items;
       FavoriteTab.isDirty = false;
       setState(() {
         _playlists = items;
         _isLoading = false;
       });
+
+      AppContextCollector.instance.setVisiblePlaylists(
+        _playlists.map((p) => {
+          'id': p.id,
+          'name': p.name,
+          'itemCount': p.itemCount,
+          'isDefaultFavorite': p.isDefaultFavorite,
+        }).toList(),
+      );
+      AppContextCollector.instance.setVisibleAudioItems(
+        _playlists.map((p) => {
+          'id': p.id,
+          'title': p.name,
+        }).toList(),
+      );
 
       SemanticsService.announce(
         'Đã tải ${_playlists.length} danh sách phát yêu thích.',

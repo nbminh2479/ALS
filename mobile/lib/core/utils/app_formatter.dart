@@ -1,8 +1,11 @@
 /// Utility helper chuyển đổi thời lượng audio thành câu đọc tiếng Việt chuẩn cho TalkBack/VoiceOver.
 String formatDurationSpoken(dynamic seconds) {
   if (seconds == null) return '0 giây';
-  final totalSecs = (seconds is num) ? seconds.toInt() : (int.tryParse(seconds.toString()) ?? 0);
+  var totalSecs = (seconds is num) ? seconds.toInt() : (int.tryParse(seconds.toString()) ?? 0);
   if (totalSecs <= 0) return '0 giây';
+  if (totalSecs > 100000) {
+    totalSecs = totalSecs ~/ 1000;
+  }
 
   final hours = totalSecs ~/ 3600;
   final mins = (totalSecs % 3600) ~/ 60;
@@ -18,8 +21,13 @@ String formatDurationSpoken(dynamic seconds) {
 /// Dynamic format cho hiển thị giao diện visual (VD: 03:21)
 String formatDurationShort(dynamic seconds) {
   if (seconds == null) return '00:00';
-  final totalSecs = (seconds is num) ? seconds.toInt() : (int.tryParse(seconds.toString()) ?? 0);
+  var totalSecs = (seconds is num) ? seconds.toInt() : (int.tryParse(seconds.toString()) ?? 0);
   if (totalSecs <= 0) return '00:00';
+
+  // Nếu số liệu lưu trong CSDL bị quy đổi nhầm theo miligiây (> 100,000)
+  if (totalSecs > 100000) {
+    totalSecs = totalSecs ~/ 1000;
+  }
 
   final hours = totalSecs ~/ 3600;
   final mins = (totalSecs % 3600) ~/ 60;

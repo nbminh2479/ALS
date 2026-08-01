@@ -2,9 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../../accessibility/system_settings_manager.dart';
 import '../../data/models/quiz_question_model.dart';
 
 class InteractiveQuizDialog extends StatefulWidget {
@@ -32,9 +31,6 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
   bool _isAnswered = false;
   bool _isCorrect = false;
 
-  final FlutterTts _tts = FlutterTts();
-  bool _isAiVoiceEnabled = true;
-  double _speechRate = 1.0;
   Timer? _autoSkipTimer;
   int _autoSkipCountdown = 30;
 
@@ -51,42 +47,27 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
   @override
   void dispose() {
     _autoSkipTimer?.cancel();
-    _tts.stop();
+    SystemSettingsManager.instance.stop();
     super.dispose();
   }
 
   Future<void> _loadSettingsAndSpeak() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      _isAiVoiceEnabled = prefs.getBool('pref_ai_voice_enabled') ?? true;
-      _speechRate = prefs.getDouble('pref_ai_speech_rate') ?? 1.0;
-    } catch (e) {
-      debugPrint('Error loading quiz TTS settings: $e');
-    }
-
-    if (_isAiVoiceEnabled) {
-      try {
-        await _tts.setLanguage('vi-VN');
-        await _tts.setSpeechRate(0.5 * _speechRate);
-
-        final StringBuffer sb = StringBuffer();
-        sb.write('Câu hỏi: ${widget.question.questionText}. Các đáp án: ');
-        final prefixLabels = ['A', 'B', 'C', 'D', 'E', 'F'];
-        for (int i = 0; i < widget.question.options.length; i++) {
-          final prefix = i < prefixLabels.length ? prefixLabels[i] : '${i + 1}';
-          sb.write('Đáp án $prefix: ${widget.question.options[i]}. ');
-        }
-
-        if (widget.allowSkip) {
-          sb.write('Bạn có thể chọn 1 đáp án hoặc nhấn bỏ qua.');
-        } else {
-          sb.write('Đây là câu hỏi bắt buộc, vui lòng chọn 1 đáp án để tiếp tục nghe bài học.');
-        }
-
-        await _tts.speak(sb.toString());
-      } catch (e) {
-        debugPrint('Error running TTS speak: $e');
+    if (SystemSettingsManager.instance.isAiVoiceEnabled) {
+      final StringBuffer sb = StringBuffer();
+      sb.write('Câu hỏi: ${widget.question.questionText}. Các đáp án: ');
+      final prefixLabels = ['A', 'B', 'C', 'D', 'E', 'F'];
+      for (int i = 0; i < widget.question.options.length; i++) {
+        final prefix = i < prefixLabels.length ? prefixLabels[i] : '${i + 1}';
+        sb.write('Đáp án $prefix: ${widget.question.options[i]}. ');
       }
+
+      if (widget.allowSkip) {
+        sb.write('Bạn có thể chọn 1 đáp án hoặc nhấn bỏ qua.');
+      } else {
+        sb.write('Đây là câu hỏi bắt buộc, vui lòng chọn 1 đáp án để tiếp tục nghe bài học.');
+      }
+
+      await SystemSettingsManager.instance.speak(sb.toString());
     } else {
       // Nếu tắt giọng đọc AI riêng, sử dụng thông báo Semantics trợ năng mặc định
       final skipHint = widget.allowSkip
@@ -145,14 +126,8 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
         ? 'Chính xác!'
         : 'Chưa chính xác. Đáp án đúng là $correctText.';
 
-    if (_isAiVoiceEnabled) {
-      try {
-        await _tts.stop();
-        await _tts.setSpeechRate(0.5 * _speechRate);
-        await _tts.speak(resultSpeech);
-      } catch (e) {
-        debugPrint('TTS result error: $e');
-      }
+    if (SystemSettingsManager.instance.isAiVoiceEnabled) {
+      await SystemSettingsManager.instance.speak(resultSpeech);
     } else {
       SemanticsService.announce(resultSpeech, TextDirection.ltr);
     }
@@ -179,11 +154,8 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
     _autoSkipTimer?.cancel();
     HapticFeedback.mediumImpact();
 
-    if (_isAiVoiceEnabled) {
-      try {
-        await _tts.stop();
-        await _tts.speak('Đã bỏ qua câu hỏi kiểm tra.');
-      } catch (_) {}
+    if (SystemSettingsManager.instance.isAiVoiceEnabled) {
+      await SystemSettingsManager.instance.speak('Đã bỏ qua câu hỏi kiểm tra.');
     } else {
       SemanticsService.announce(
         'Đã bỏ qua câu hỏi kiểm tra.',

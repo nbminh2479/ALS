@@ -16,10 +16,9 @@ function getGenAI(): GoogleGenAI {
 }
 
 export const LIVE_MODELS = [
-  "gemini-2.5-flash", // Primary (Fastest)
-  "gemini-3.5-flash", // Backup 1
-  "gemini-2.5-pro",   // Backup 2
-  "gemini-1.5-pro",   // Backup 3
+  "gemini-2.5-flash", // Primary (Fastest & Most stable)
+  "gemini-2.5-pro",   // Backup (High quality)
+  "gemini-2.0-flash-exp",
 ];
 
 export const VALID_SCREENS: ReadonlySet<string> = new Set([

@@ -3,13 +3,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 
+import '../../accessibility/app_context_collector.dart';
+import '../../accessibility/global_search_controller.dart';
+import '../../accessibility/system_settings_manager.dart';
+import '../../accessibility/voice_action_executor.dart';
 import '../../accessibility/voice_command_controller.dart';
 import '../../config/routes/app_routes.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/voice_command_service.dart';
 import '../../core/utils/app_navigator.dart';
+import '../screens/audio/audio_screen.dart';
 import 'voice_command_overlay.dart';
 
 /// GlobalVoiceWrapper bọc lấy toàn bộ ứng dụng (trong MaterialApp.builder).
@@ -24,15 +28,19 @@ class GlobalVoiceWrapper extends StatefulWidget {
   State<GlobalVoiceWrapper> createState() => _GlobalVoiceWrapperState();
 }
 
-class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
+class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements VoiceActionDelegate {
   late final VoiceCommandController _voiceController;
-  final FlutterTts _tts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
 
   static const Map<String, int> _targetToTabIndex = <String, int>{
     'home_tab': 0,
+    'home': 0,
     'favorite_tab': 1,
+    'favorite': 1,
+    'favorites': 1,
     'channel_tab': 2,
-    'history_tab': 3,
+    'channel': 2,
+    'settings_tab': 3,
+    'settings': 3,
   };
 
   StreamSubscription? _authSubscription;
@@ -40,10 +48,11 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
   @override
   void initState() {
     super.initState();
+    VoiceActionExecutor.instance.registerDelegate(this);
     _voiceController = VoiceCommandController(
       onStateChanged: (state) {
         if (state == VoiceCommandState.listening) {
-          _tts.stop();
+          SystemSettingsManager.instance.stop();
         }
       },
       onNavigationResult: _handleGlobalVoiceNavigation,
@@ -70,10 +79,61 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
 
   @override
   void dispose() {
+    VoiceActionExecutor.instance.unregisterDelegate(this);
     AppNavigator.observer.currentRouteName.removeListener(_onRouteOrAuthChanged);
     _authSubscription?.cancel();
     _voiceController.dispose();
     super.dispose();
+  }
+
+  // ─── VoiceActionDelegate Implementations ───────────────────────────────────
+
+  @override
+  void onNavigateTo(String target) {
+    _handleGlobalVoiceNavigation(VoiceNavigationResult(intent: 'navigate', target: target));
+  }
+
+  @override
+  void onPlayIndex(int index) {
+    debugPrint('[GlobalVoiceWrapper] Playing audio index: $index');
+    final lessonId = AppContextCollector.instance.getLessonIdAtIndex(index);
+    if (lessonId != null) {
+      final navState = AppNavigator.navigatorKey.currentState;
+      if (navState != null) {
+        navState.push(
+          MaterialPageRoute(
+            builder: (_) => AudioScreenWidget(lessonId: lessonId),
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  void onSearch(String query) {
+    debugPrint('[GlobalVoiceWrapper] Executing search query: $query');
+    AppNavigator.homeTabIndexNotifier.value = 0;
+    GlobalSearchController.instance.performSearch(query);
+  }
+
+  @override
+  void onControlPlayer(String action, dynamic value) {
+    debugPrint('[GlobalVoiceWrapper] Control player: $action, value=$value');
+  }
+
+  @override
+  void onSelectQuizOption(String option) {
+    debugPrint('[GlobalVoiceWrapper] Quiz option selected: $option');
+  }
+
+  @override
+  void onToggleFavorite() {
+    debugPrint('[GlobalVoiceWrapper] Favorite toggled');
+  }
+
+  @override
+  void onAdjustSetting(String setting, dynamic value) {
+    debugPrint('[GlobalVoiceWrapper] Adjusting setting $setting -> $value');
   }
 
   bool _isLoginScreen() {
@@ -91,7 +151,7 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
     if (!mounted) return;
 
     if (result.isNotExists) {
-      await _tts.stop();
+      await SystemSettingsManager.instance.stop();
       SemanticsService.announce('Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.', TextDirection.ltr);
       return;
     }
@@ -102,36 +162,43 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> {
       final targetName = _getTargetName(target);
 
       // Ngắt âm thanh "Đang xử lý..." trước đó
-      await _tts.stop();
+      await SystemSettingsManager.instance.stop();
 
       final navState = AppNavigator.navigatorKey.currentState;
 
-      if (tabIndex != null) {
-        AppNavigator.homeTabIndexNotifier.value = tabIndex;
+      try {
+        if (tabIndex != null) {
+          AppNavigator.homeTabIndexNotifier.value = tabIndex;
+          AppContextCollector.instance.setCurrentScreen(target);
 
-        // Pop các màn hình con (AudioScreen...) để trở về HomePage ngay lập tức
-        if (navState != null && navState.canPop()) {
-          navState.popUntil((route) => route.settings.name == AppRoutes.home || route.isFirst);
-        }
-
-        // Thông báo TalkBack/VoiceOver chuẩn xác 1 lần duy nhất
-        SemanticsService.announce('Đã chuyển đến trang $targetName thành công.', TextDirection.ltr);
-      } else {
-        final routeMap = <String, String>{
-          'profile_tab': AppRoutes.profile,
-          'notification_tab': AppRoutes.notification,
-          'settings_tab': AppRoutes.settings,
-          'search_tab': AppRoutes.search,
-          'playlist_tab': AppRoutes.playlist,
-        };
-        if (routeMap.containsKey(target)) {
-          if (navState != null) {
-            navState.pushNamed(routeMap[target]!);
+          // Pop các màn hình con (AudioScreen...) để trở về HomePage ngay lập tức
+          if (navState != null && navState.canPop()) {
+            navState.popUntil((route) => route.settings.name == AppRoutes.home || route.isFirst);
           }
+
+          // Thông báo TalkBack/VoiceOver chuẩn xác 1 lần duy nhất
           SemanticsService.announce('Đã chuyển đến trang $targetName thành công.', TextDirection.ltr);
         } else {
-          SemanticsService.announce('Trang bạn yêu cầu chuyển đến không tồn tại.', TextDirection.ltr);
+          final routeMap = <String, String>{
+            'profile_tab': AppRoutes.profile,
+            'notification_tab': AppRoutes.notification,
+            'settings_tab': AppRoutes.settings,
+            'search_tab': AppRoutes.search,
+            'playlist_tab': AppRoutes.playlist,
+            'history_tab': AppRoutes.history,
+            'history': AppRoutes.history,
+          };
+          if (routeMap.containsKey(target) && navState != null) {
+            navState.pushNamed(routeMap[target]!);
+            SemanticsService.announce('Đã chuyển đến trang $targetName thành công.', TextDirection.ltr);
+          } else {
+            SemanticsService.announce('Trang bạn yêu cầu chuyển đến không tồn tại.', TextDirection.ltr);
+          }
         }
+      } catch (e) {
+        debugPrint('[GlobalVoiceWrapper] Safe Navigation Fallback due to: $e');
+        // Tránh treo App: Tự động chuyển về Home tab
+        AppNavigator.homeTabIndexNotifier.value = 0;
       }
     }
   }

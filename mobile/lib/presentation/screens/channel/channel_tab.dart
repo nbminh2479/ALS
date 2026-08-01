@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../accessibility/app_context_collector.dart';
 import '../../../core/services/supabase_service.dart';
 import 'channel_detail_screen.dart';
 
@@ -33,8 +34,13 @@ class ChannelTab extends StatefulWidget {
   const ChannelTab({super.key});
 
   static bool isDirty = false;
+  static final ValueNotifier<int> refreshNotifier = ValueNotifier<int>(0);
+  static List<_FollowedChannelItem>? _cachedChannels;
+
   static void markDirty() {
     isDirty = true;
+    _cachedChannels = null;
+    refreshNotifier.value++;
   }
 
   @override
@@ -54,16 +60,28 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
   static const Color _textDark = Color(0xFF111827);
   static const Color _dangerRed = Color(0xFFDC2626);
 
-  static List<_FollowedChannelItem>? _cachedChannels;
-
-  bool _isLoading = _cachedChannels == null;
+  bool _isLoading = ChannelTab._cachedChannels == null;
   String? _error;
-  List<_FollowedChannelItem> _channels = _cachedChannels ?? <_FollowedChannelItem>[];
+  List<_FollowedChannelItem> _channels = ChannelTab._cachedChannels ?? <_FollowedChannelItem>[];
 
   @override
   void initState() {
     super.initState();
+    AppContextCollector.instance.setCurrentScreen('channel_tab');
+    ChannelTab.refreshNotifier.addListener(_onRefreshSignal);
     _loadFollowedChannels();
+  }
+
+  void _onRefreshSignal() {
+    if (mounted) {
+      _loadFollowedChannels();
+    }
+  }
+
+  @override
+  void dispose() {
+    ChannelTab.refreshNotifier.removeListener(_onRefreshSignal);
+    super.dispose();
   }
 
   Future<void> _loadFollowedChannels() async {
@@ -77,10 +95,10 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
     }
 
     // Nếu đã có dữ liệu trong cache và không có thay đổi (isDirty == false) -> Không cần load lại từ Supabase
-    if (_cachedChannels != null && !ChannelTab.isDirty) {
+    if (ChannelTab._cachedChannels != null && !ChannelTab.isDirty) {
       if (mounted) {
         setState(() {
-          _channels = List.from(_cachedChannels!);
+          _channels = List.from(ChannelTab._cachedChannels!);
           _isLoading = false;
         });
       }
@@ -177,12 +195,28 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
       }
 
       if (!mounted) return;
-      _cachedChannels = items;
+      ChannelTab._cachedChannels = items;
       ChannelTab.isDirty = false;
       setState(() {
         _channels = items;
         _isLoading = false;
       });
+
+      AppContextCollector.instance.setFollowedChannels(
+        _channels.map((c) => {
+          'id': c.id,
+          'name': c.name,
+          'bio': c.bio,
+          'followerCount': c.followerCount,
+          'lessonCount': c.lessonCount,
+        }).toList(),
+      );
+      AppContextCollector.instance.setVisibleAudioItems(
+        _channels.map((c) => {
+          'id': c.id,
+          'title': c.name,
+        }).toList(),
+      );
 
       SemanticsService.announce(
         'Đã tải danh sách ${_channels.length} kênh bạn đang theo dõi.',

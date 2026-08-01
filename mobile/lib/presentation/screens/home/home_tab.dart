@@ -15,6 +15,8 @@ import '../../../core/utils/app_formatter.dart';
 import '../../../core/utils/app_navigator.dart';
 import '../../../data/models/lesson_model.dart';
 import '../../../data/models/topic_model.dart';
+import '../../../accessibility/app_context_collector.dart';
+import '../../../accessibility/global_search_controller.dart';
 import '../../widgets/global_voice_wrapper.dart';
 import '../audio/audio_screen.dart';
 import '../channel/channel_detail_screen.dart';
@@ -44,7 +46,9 @@ class HomeTab extends StatefulWidget {
   State<HomeTab> createState() => _HomeTabState();
 }
 
-class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
+class _HomeTabState extends State<HomeTab>
+    with AutomaticKeepAliveClientMixin
+    implements GlobalSearchDelegate {
   @override
   bool get wantKeepAlive => true;
 
@@ -83,6 +87,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
   @override
   void initState() {
     super.initState();
+    GlobalSearchController.instance.registerDelegate(this);
     widget.searchFieldController?.addListener(_handleSearchChanged);
     AppNavigator.refreshHomeNotifier.addListener(_onRefreshRequested);
 
@@ -98,6 +103,19 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     }
 
     _loadHomeDataFast();
+  }
+
+  @override
+  void onExecuteSearch(String query) {
+    if (!mounted) return;
+    widget.searchFieldController?.text = query;
+    _performSearch(query);
+  }
+
+  @override
+  void onClearSearch() {
+    if (!mounted) return;
+    _clearSearchAndReturnHome();
   }
 
   void _onRefreshRequested() {
@@ -117,6 +135,7 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
 
   @override
   void dispose() {
+    GlobalSearchController.instance.unregisterDelegate(this);
     widget.searchFieldController?.removeListener(_handleSearchChanged);
     AppNavigator.refreshHomeNotifier.removeListener(_onRefreshRequested);
     super.dispose();
@@ -637,6 +656,9 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     HapticFeedback.lightImpact();
     widget.searchFieldController?.clear();
     FocusScope.of(context).unfocus();
+    GlobalSearchController.instance.isSearchActive.value = false;
+    AppContextCollector.instance.setCurrentScreen('home_tab');
+    AppContextCollector.instance.setVisibleAudioItems(_baseLessons);
     setState(() {
       _searchQuery = '';
       _isSearchSubmitted = false;
@@ -727,6 +749,10 @@ class _HomeTabState extends State<HomeTab> with AutomaticKeepAliveClientMixin {
     }
     scoredLessons.sort((a, b) => b.score.compareTo(a.score));
     final matchedLessons = scoredLessons.map((e) => e.entry.raw).toList();
+
+    GlobalSearchController.instance.isSearchActive.value = true;
+    AppContextCollector.instance.setCurrentScreen('search_tab');
+    AppContextCollector.instance.setVisibleAudioItems(matchedLessons);
 
     if (!mounted) return;
     setState(() {

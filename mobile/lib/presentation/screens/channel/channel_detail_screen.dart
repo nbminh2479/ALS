@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../accessibility/app_context_collector.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_formatter.dart';
 import '../audio/audio_screen.dart';
@@ -52,6 +53,10 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
   @override
   void initState() {
     super.initState();
+    AppContextCollector.instance.setCurrentScreen(
+      'creator_channel',
+      channelName: widget.creatorName ?? 'Tác giả',
+    );
     _tabController = TabController(length: 2, vsync: this);
     _tabController.addListener(() {
       if (_tabController.indexIsChanging) {
@@ -208,6 +213,14 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
         _isFollowing = isFollowing;
         _isLoading = false;
       });
+
+      AppContextCollector.instance.setVisibleAudioItems(
+        _lessons.map((l) => {
+          'id': l.id,
+          'title': l.title,
+          'creatorName': channel.name,
+        }).toList(),
+      );
 
       SemanticsService.announce(
         'Đã tải xong thông tin kênh tác giả ${channel.name}. Có ${_lessons.length} bài audio và ${_playlists.length} danh sách phát.',

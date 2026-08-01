@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:flutter_tts/flutter_tts.dart';
+import '../../../accessibility/global_search_controller.dart';
+import '../../../accessibility/system_settings_manager.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/voice_command_service.dart';
 import '../../../core/utils/app_navigator.dart';
@@ -109,12 +110,8 @@ class _HomePageWidgetState extends State<HomePageWidget>
   void _handleVoiceNavigation(VoiceNavigationResult result) async {
     if (!mounted) return;
 
-    final tts = FlutterTts()
-      ..setLanguage('vi-VN')
-      ..setSpeechRate(0.5);
-
     if (result.isNotExists) {
-      await tts.speak(
+      await SystemSettingsManager.instance.speak(
         'Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.',
       );
       ScaffoldMessenger.of(context).showSnackBar(
@@ -136,28 +133,25 @@ class _HomePageWidgetState extends State<HomePageWidget>
           _tabController.animateTo(tabIndex);
         });
         final targetName = _getTargetName(result.target);
-        await tts.speak('Đã chuyển đến trang $targetName thành công.');
+        await SystemSettingsManager.instance.speak('Đã chuyển đến trang $targetName thành công.');
       } else {
         if (result.target == 'audio_tab' || result.target == 'lesson_tab') {
-          await _openLatestAudioFromHistory('navigate', tts);
+          await _openLatestAudioFromHistory(result.intent);
           return;
         }
-        _navigateToScreen(result.target, tts);
+        _navigateToScreen(result.target);
       }
     } else {
       // intent là media control (next, previous, pause, forward, rewind)
       // Chơi "đường tà đạo": truy xuất bài audio mới nhất từ lịch sử nghe và mở lên
-      await _openLatestAudioFromHistory(result.intent, tts);
+      await _openLatestAudioFromHistory(result.intent);
     }
   }
 
-  Future<void> _openLatestAudioFromHistory(
-    String intent,
-    FlutterTts tts,
-  ) async {
+  Future<void> _openLatestAudioFromHistory(String intent) async {
     final userId = SupabaseService.currentUserId;
     if (userId == null) {
-      await tts.speak('Vui lòng đăng nhập để sử dụng chức năng này.');
+      await SystemSettingsManager.instance.speak('Vui lòng đăng nhập để sử dụng chức năng này.');
       return;
     }
 
@@ -173,11 +167,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
       if (historyList.isNotEmpty) {
         final lessonId = historyList[0]['lesson_id'] as String;
-        // Chúng ta giả lập Voice Command "đóng gói" intent vào arguments nếu cần,
-        // nhưng hiện tại chỉ cần push tới AudioScreen là đủ. Bên trong AudioScreen,
-        // nếu người dùng nói tiếp thì nó sẽ bắt đúng intent.
-        // Hoặc ta có thể pass qua tham số. Ở đây, ta cứ mở bài gần nhất lên trước!
-        await tts.speak('Đang mở lại đoạn âm thanh gần nhất.');
+        await SystemSettingsManager.instance.speak('Đang mở lại đoạn âm thanh gần nhất.');
         if (!mounted) return;
         Navigator.of(context).push(
           MaterialPageRoute(
@@ -185,7 +175,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
           ),
         );
       } else {
-        await tts.speak('Chưa có lịch sử nghe âm thanh nào.');
+        await SystemSettingsManager.instance.speak('Chưa có lịch sử nghe âm thanh nào.');
       }
     } catch (e) {
       debugPrint('Error fetching latest audio: $e');
@@ -198,7 +188,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
           ),
         );
       }
-      await tts.speak('Có lỗi xảy ra khi lấy lịch sử nghe.');
+      await SystemSettingsManager.instance.speak('Có lỗi xảy ra khi lấy lịch sử nghe.');
     }
   }
 
@@ -218,7 +208,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
     return map[target] ?? target;
   }
 
-  void _navigateToScreen(String target, FlutterTts tts) async {
+  void _navigateToScreen(String target) async {
     final routeMap = <String, String>{
       'profile_tab': AppRoutes.profile,
       'notification_tab': AppRoutes.notification,
@@ -231,9 +221,9 @@ class _HomePageWidgetState extends State<HomePageWidget>
     if (route != null) {
       AppNavigator.goToNextPageNamed(context, route);
       final targetName = _getTargetName(target);
-      await tts.speak('Đã chuyển đến trang $targetName thành công.');
+      await SystemSettingsManager.instance.speak('Đã chuyển đến trang $targetName thành công.');
     } else {
-      await tts.speak(
+      await SystemSettingsManager.instance.speak(
         'Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.',
       );
     }
@@ -356,13 +346,21 @@ class _HomePageWidgetState extends State<HomePageWidget>
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          _tabLabels[_currentTabIndex],
-                          style: GoogleFonts.inter(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            color: const Color(0xFF111827),
-                          ),
+                        ValueListenableBuilder<bool>(
+                          valueListenable: GlobalSearchController.instance.isSearchActive,
+                          builder: (context, isSearchActive, _) {
+                            final titleText = (_currentTabIndex == 0 && isSearchActive)
+                                ? 'Kết quả tìm kiếm'
+                                : _tabLabels[_currentTabIndex];
+                            return Text(
+                              titleText,
+                              style: GoogleFonts.inter(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFF111827),
+                              ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -444,6 +442,9 @@ class _HomePageWidgetState extends State<HomePageWidget>
     final tabLabel = label == 'Kênh follow' ? 'Kênh nội dung' : label;
 
     void selectTab() {
+      if (index == 0 && GlobalSearchController.instance.isSearchActive.value) {
+        GlobalSearchController.instance.clearSearch();
+      }
       if (_currentTabIndex == index) return;
       HapticFeedback.lightImpact();
       setState(() {

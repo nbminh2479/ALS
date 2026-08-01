@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../accessibility/app_context_collector.dart';
 import '../../../core/services/supabase_service.dart';
 import '../audio/audio_screen.dart';
 
@@ -84,6 +85,7 @@ class _HistoryTabState extends State<HistoryTab>
   @override
   void initState() {
     super.initState();
+    AppContextCollector.instance.setCurrentScreen('history_tab');
     _loadHistory();
   }
 
@@ -151,6 +153,17 @@ class _HistoryTabState extends State<HistoryTab>
       setState(() {
         _items = dedup.values.toList();
       });
+
+      AppContextCollector.instance.setVisibleAudioItems(
+        _items.map((item) => {
+          'id': item.lessonId,
+          'title': item.title,
+          'creatorName': item.channelName,
+        }).toList(),
+      );
+      if (_items.isNotEmpty) {
+        AppContextCollector.instance.setContinueListeningLessonId(_items.first.lessonId);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {

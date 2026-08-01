@@ -4,7 +4,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,6 +11,8 @@ import '../../../config/routes/app_routes.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_navigator.dart';
 import '../history/history_tab.dart';
+
+import '../../../accessibility/system_settings_manager.dart';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
@@ -35,8 +36,6 @@ class _SettingsTabState extends State<SettingsTab>
   static const String _prefSpeechRateKey = 'pref_ai_speech_rate';
   static const String _prefAiVoiceEnabledKey = 'pref_ai_voice_enabled';
 
-  final FlutterTts _tts = FlutterTts();
-
   static String? _cachedFullName;
   static String? _cachedEmail;
   static String? _cachedAvatarUrl;
@@ -46,30 +45,35 @@ class _SettingsTabState extends State<SettingsTab>
   String? _avatarUrl = _cachedAvatarUrl;
   bool _isProfileLoading = _cachedFullName == null;
 
-  bool _isAiVoiceEnabled = true;
-  double _speechRate = 1.0; // 0.75, 1.0, 1.25, 1.5, 2.0
+  bool _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
+  double _speechRate = SystemSettingsManager.instance.speechRate; // 0.75, 1.0, 1.25, 1.5, 2.0
 
   final List<double> _speechRateOptions = [0.75, 1.0, 1.25, 1.5, 2.0];
 
   @override
   void initState() {
     super.initState();
+    SystemSettingsManager.instance.addListener(_onSettingsManagerChanged);
     final user = SupabaseService.currentUser;
     if (_cachedEmail == null && user?.email != null) {
       _email = user!.email!;
     }
-    _initTts();
     _loadSettings();
     _loadUserProfile();
   }
 
-  Future<void> _initTts() async {
-    try {
-      await _tts.setLanguage('vi-VN');
-      await _tts.setSpeechRate(0.5 * _speechRate);
-    } catch (e) {
-      debugPrint('[SettingsTab] TTS Init error: $e');
-    }
+  @override
+  void dispose() {
+    SystemSettingsManager.instance.removeListener(_onSettingsManagerChanged);
+    super.dispose();
+  }
+
+  void _onSettingsManagerChanged() {
+    if (!mounted) return;
+    setState(() {
+      _speechRate = SystemSettingsManager.instance.speechRate;
+      _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
+    });
   }
 
   Future<void> _loadSettings() async {
@@ -87,16 +91,7 @@ class _SettingsTabState extends State<SettingsTab>
 
   Future<void> _saveAiVoiceEnabled(bool enabled) async {
     HapticFeedback.mediumImpact();
-    setState(() {
-      _isAiVoiceEnabled = enabled;
-    });
-
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_prefAiVoiceEnabledKey, enabled);
-    } catch (e) {
-      debugPrint('[SettingsTab] Save AI Voice Enabled error: $e');
-    }
+    await SystemSettingsManager.instance.setAiVoiceEnabled(enabled);
 
     final announcement = enabled
         ? 'Đã bật giọng AI phản hồi'
@@ -106,27 +101,13 @@ class _SettingsTabState extends State<SettingsTab>
 
   Future<void> _saveSpeechRate(double rate) async {
     HapticFeedback.mediumImpact();
-    setState(() {
-      _speechRate = rate;
-    });
-
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setDouble(_prefSpeechRateKey, rate);
-      await _tts.setSpeechRate(0.5 * rate);
-    } catch (e) {
-      debugPrint('[SettingsTab] Save Speech Rate error: $e');
-    }
+    await SystemSettingsManager.instance.setSpeechRate(rate);
 
     final rateStr = rate.toString().replaceAll(RegExp(r'\.?0+$'), '');
 
     // Kiểm tra xem phản hồi bằng giọng AI có đang được BẬT hay không
-    if (_isAiVoiceEnabled) {
-      try {
-        await _tts.speak('Xin chào! Đây là giọng đọc $rateStr x.');
-      } catch (e) {
-        debugPrint('[SettingsTab] TTS speak error: $e');
-      }
+    if (SystemSettingsManager.instance.isAiVoiceEnabled) {
+      await SystemSettingsManager.instance.speak('Xin chào! Đây là tốc độ đọc giọng AI $rateStr x.');
     } else {
       SemanticsService.announce(
         'Đã chọn tốc độ giọng AI $rateStr x',

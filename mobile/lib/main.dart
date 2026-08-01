@@ -10,6 +10,7 @@ import 'core/services/supabase_service.dart';
 import 'core/utils/app_navigator.dart';
 import 'presentation/screens/auth/login_screen.dart';
 import 'presentation/screens/favorite/favorite_items.dart';
+import 'presentation/screens/history/history_tab.dart';
 import 'presentation/screens/home/home_page.dart';
 import 'presentation/screens/onboarding/interactive_onboarding_screen.dart';
 import 'presentation/screens/profile/profile_page.dart';
@@ -84,6 +85,9 @@ class MyApp extends StatelessWidget {
         AppRoutes.home: (_) => const HomePageWidget(),
         AppRoutes.favorites: (_) => const FavorieItemsWidget(),
         AppRoutes.profile: (_) => const ProfilePageWidget(),
+        AppRoutes.settings: (_) => const HomePageWidget(),
+        AppRoutes.search: (_) => const HomePageWidget(),
+        AppRoutes.history: (_) => const HistoryTabScreen(),
       },
       home: startupHome,
       initialRoute: startupHome == null ? getInitialRoute() : null,
