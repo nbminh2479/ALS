@@ -61,9 +61,13 @@ export async function GET(request: Request) {
     { key: "created_at", header: "Thời gian" },
   ]);
 
-  // Trả về CSV file
-  const BOM = "\uFEFF";
-  return new NextResponse(BOM + csv, {
+  // Trả về file CSV chứa binary UTF-8 BOM byte sequence (0xEF, 0xBB, 0xBF)
+  // để Excel tự động nhận diện chuẩn định dạng UTF-8 không bị hiển thị 'ï»¿'
+  const bomBuffer = Buffer.from([0xef, 0xbb, 0xbf]);
+  const csvBuffer = Buffer.from(csv, "utf-8");
+  const finalBuffer = Buffer.concat([bomBuffer, csvBuffer]);
+
+  return new NextResponse(finalBuffer, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="user_interactions_${new Date().toISOString().split("T")[0]}.csv"`,

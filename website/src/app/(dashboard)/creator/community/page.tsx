@@ -116,7 +116,42 @@ export default function CreatorCommunityPage() {
   const [isSeekDisabled, setIsSeekDisabled] = useState<boolean>(false);
   const [addingMission, setAddingMission] = useState(false);
 
-  // States cho Quiz Checkpoint trong Modal Direct Upload
+  // States cho Modal Khiếu nại Khóa Cộng đồng
+  const [showAppealModal, setShowAppealModal] = useState(false);
+  const [appealReasonText, setAppealReasonText] = useState("");
+  const [submittingAppeal, setSubmittingAppeal] = useState(false);
+
+  const handleSubmitAppeal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!appealReasonText.trim()) {
+      showToast("error", "Vui lòng nhập lý do khiếu nại");
+      return;
+    }
+    setSubmittingAppeal(true);
+    try {
+      const res = await fetch("/api/creator/community/appeal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          community_id: community?.id,
+          appeal_reason: appealReasonText.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast("success", data.message);
+        setShowAppealModal(false);
+        setAppealReasonText("");
+      } else {
+        showToast("error", data.error || "Gửi khiếu nại thất bại");
+      }
+    } catch (err: any) {
+      showToast("error", err.message || "Lỗi gửi khiếu nại");
+    } finally {
+      setSubmittingAppeal(false);
+    }
+  };
+
   const [hasQuizDirect, setHasQuizDirect] = useState(false);
   const [quizQuestionsDirect, setQuizQuestionsDirect] = useState<any[]>([]);
   const [createdCheckpointsDirect, setCreatedCheckpointsDirect] = useState<number[]>([]);
@@ -871,7 +906,39 @@ export default function CreatorCommunityPage() {
         </div>
       </div>
 
-      {/* NAVIGATION TABS */}
+      {/* CẢNH BÁO NẾU CỘNG ĐỒNG BỊ KHÓA / VÔ HIỆU HÓA */}
+      {community?.is_frozen && (
+        <div className="rounded-3xl bg-rose-500/10 border-2 border-rose-500/30 p-6 text-slate-900 dark:text-slate-100 shadow-lg space-y-4">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-4">
+              <div className="p-3 rounded-2xl bg-rose-500/20 text-rose-600 dark:text-rose-400 flex-shrink-0">
+                <ShieldAlert className="w-8 h-8 animate-bounce" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-lg font-black text-rose-600 dark:text-rose-400">
+                    🔒 Cộng Đồng Của Bạn Đang Bị Tạm Vô Hiệu Hóa (Khóa)
+                  </h3>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-rose-600 text-white shadow-sm">
+                    ĐÃ KHÓA
+                  </span>
+                </div>
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-300 leading-relaxed">
+                  Lý do khóa từ Quản trị viên: <strong className="text-rose-600 dark:text-rose-400 italic font-bold">{community.freeze_reason || "Vi phạm quy chế thi đua hoặc theo yêu cầu kiểm duyệt"}</strong>
+                </p>
+              </div>
+            </div>
+
+            <button
+              onClick={() => setShowAppealModal(true)}
+              className="px-5 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow-md shadow-rose-600/30 transition-all flex items-center gap-2 flex-shrink-0 cursor-pointer"
+            >
+              <ShieldAlert className="w-4 h-4" />
+              Gửi Yêu Cầu Xem Xét Khiếu Nại
+            </button>
+          </div>
+        </div>
+      )}
       <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 overflow-x-auto">
         <button
           onClick={() => setActiveTab("roadmap")}
@@ -2282,6 +2349,63 @@ export default function CreatorCommunityPage() {
                 Đóng Sơ Đồ
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL GỬI KHIẾU NẠI KHI CỘNG ĐỒNG BỊ KHÓA */}
+      {showAppealModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400 font-extrabold text-lg">
+                <ShieldAlert className="w-6 h-6" />
+                Gửi Yêu Cầu Xem Xét Khiếu Nại
+              </div>
+              <button
+                onClick={() => setShowAppealModal(false)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Trình bày chi tiết lý do hoặc bằng chứng yêu cầu Admin gỡ vô hiệu hóa cho Cộng đồng <strong className="text-slate-900 dark:text-slate-100">{community?.name}</strong>:
+            </p>
+
+            <form onSubmit={handleSubmitAppeal} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">
+                  Nội dung khiếu nại & cam kết khắc phục:
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  value={appealReasonText}
+                  onChange={(e) => setAppealReasonText(e.target.value)}
+                  placeholder="Nhập nội dung giải trình hoặc đề nghị Admin kiểm tra lại lý do khóa..."
+                  className="w-full p-3.5 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAppealModal(false)}
+                  className="px-5 py-2.5 rounded-xl font-bold text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingAppeal}
+                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow-md transition-all flex items-center gap-2"
+                >
+                  {submittingAppeal ? "Đang gửi..." : "Gửi Đơn Khiếu Nại"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

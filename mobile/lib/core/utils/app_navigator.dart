@@ -4,6 +4,12 @@ import 'package:flutter/services.dart';
 class AppNavigator {
   const AppNavigator._();
 
+  /// Global navigator key để truy cập NavigatorState ở bất kỳ đâu
+  static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
+  /// Observer theo dõi tuyến đường (route) hiện tại của ứng dụng
+  static final AppNavigatorObserver observer = AppNavigatorObserver();
+
   /// Dùng để yêu cầu HomePage chuyển tab khi navigate từ một màn hình khác về HomePage
   static final ValueNotifier<int?> homeTabIndexNotifier = ValueNotifier<int?>(null);
 
@@ -49,5 +55,39 @@ class AppNavigator {
       (route) => false,
       arguments: arguments,
     );
+  }
+}
+
+class AppNavigatorObserver extends NavigatorObserver {
+  final ValueNotifier<String?> currentRouteName = ValueNotifier<String?>(null);
+
+  void _updateRoute(Route<dynamic>? route) {
+    if (route != null && route.settings.name != null) {
+      currentRouteName.value = route.settings.name;
+    }
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPush(route, previousRoute);
+    _updateRoute(route);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPop(route, previousRoute);
+    _updateRoute(previousRoute);
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
+    _updateRoute(newRoute);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didRemove(route, previousRoute);
+    _updateRoute(previousRoute);
   }
 }

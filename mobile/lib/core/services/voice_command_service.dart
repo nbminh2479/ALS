@@ -54,6 +54,40 @@ class VoiceCommentResult {
   String toString() => 'VoiceCommentResult(intent=$intent, content=${content.length > 50 ? '${content.substring(0, 50)}...' : content})';
 }
 
+/// Kết quả phản hồi từ AI Voice Assistant API.
+class VoiceAssistantResult {
+  const VoiceAssistantResult({
+    required this.intent,
+    required this.parameters,
+    required this.speechResponse,
+    this.actions = const [],
+  });
+
+  final String intent;
+  final Map<String, dynamic> parameters;
+  final String speechResponse;
+  final List<VoiceAssistantResult> actions;
+
+  factory VoiceAssistantResult.fromJson(Map<String, dynamic> json) {
+    List<VoiceAssistantResult> actionList = [];
+    if (json['actions'] is List) {
+      actionList = (json['actions'] as List)
+          .map((a) => VoiceAssistantResult.fromJson(a as Map<String, dynamic>))
+          .toList();
+    }
+
+    return VoiceAssistantResult(
+      intent: (json['intent'] ?? 'qa').toString(),
+      parameters: (json['parameters'] as Map<String, dynamic>?) ?? {},
+      speechResponse: (json['speech_response'] ?? '').toString(),
+      actions: actionList,
+    );
+  }
+
+  @override
+  String toString() => 'VoiceAssistantResult(intent=$intent, params=$parameters, speech=$speechResponse, actionsCount=${actions.length})';
+}
+
 /// Kết quả lỗi rate-limit.
 class RateLimitError implements Exception {
   const RateLimitError(this.retryAfterMs);
@@ -78,7 +112,7 @@ class VoiceCommandService {
     defaultValue: '',
   );
 
-  static const Duration _requestTimeout = Duration(seconds: 10);
+  static const Duration _requestTimeout = Duration(milliseconds: 10000);
 
   // Persistent HTTP client để tái sử dụng kết nối (Keep-Alive)
   final http.Client _client = http.Client();
@@ -89,40 +123,28 @@ class VoiceCommandService {
   /// Tự động xác định base URL dựa trên platform.
   List<String> get _baseUrls {
     final defined = _serverUrlDefine.trim();
-    if (defined.isNotEmpty) return [defined];
+    if (defined.isNotEmpty && !defined.contains('als-voice-server.vercel.app')) {
+      return [defined];
+    }
 
     final urls = <String>[];
-    // Ưu tiên URL đã kết nối thành công trước đó
-    if (_lastWorkingBaseUrl != null) {
-      urls.add(_lastWorkingBaseUrl!);
+
+    // Ưu tiên Vercel Server mới đã được nâng cấp đầy đủ API Assistant
+    urls.add('https://als-rho.vercel.app');
+
+    // Chỉ giữ _lastWorkingBaseUrl nếu không phải là server cũ đã ngưng hỗ trợ
+    if (_lastWorkingBaseUrl != null &&
+        !_lastWorkingBaseUrl!.contains('als-voice-server.vercel.app') &&
+        !urls.contains(_lastWorkingBaseUrl)) {
+      urls.insert(0, _lastWorkingBaseUrl!);
     }
 
-    final defaultUrls = <String>[];
-    if (kDebugMode) {
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        defaultUrls.addAll([
-          'http://10.0.2.2:3000', // Android emulator (Local)
-          'https://als-voice-server.vercel.app', // Production fallback
-        ]);
-      } else {
-        defaultUrls.addAll([
-          'http://127.0.0.1:3000', // Local host
-          'https://als-voice-server.vercel.app', // Production fallback
-        ]);
-      }
-    } else {
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        defaultUrls.addAll([
-          'https://als-voice-server.vercel.app', // Production
-          'http://10.0.2.2:3000', // Android emulator (Local)
-        ]);
-      } else {
-        defaultUrls.addAll([
-          'https://als-voice-server.vercel.app',
-          'http://127.0.0.1:3000',
-        ]);
-      }
-    }
+    final defaultUrls = <String>[
+      if (defaultTargetPlatform == TargetPlatform.android)
+        'http://10.0.2.2:3000'
+      else
+        'http://127.0.0.1:3000',
+    ];
 
     for (final url in defaultUrls) {
       if (!urls.contains(url)) {
@@ -203,6 +225,39 @@ class VoiceCommandService {
     return VoiceCommentResult.fromJson(response);
   }
 
+  // ─── AI Voice Assistant ───────────────────────────────────────────────────
+
+  /// Gửi audio (base64 PCM16) kèm context ứng dụng tới AI Voice Assistant API.
+  Future<VoiceAssistantResult> assistantWithAudio(
+    String base64Audio, {
+    Map<String, dynamic>? context,
+  }) async {
+    final body = <String, dynamic>{'audio': base64Audio};
+    if (context != null) body['context'] = context;
+    return _assistantRequest(body);
+  }
+
+  /// Gửi text (transcript) kèm context ứng dụng tới AI Voice Assistant API.
+  Future<VoiceAssistantResult> assistantWithText(
+    String text, {
+    Map<String, dynamic>? context,
+  }) async {
+    final body = <String, dynamic>{'text': text};
+    if (context != null) body['context'] = context;
+    return _assistantRequest(body);
+  }
+
+  Future<VoiceAssistantResult> _assistantRequest(
+    Map<String, dynamic> body,
+  ) async {
+    final response = await _postWithFallback(
+      path: '/api/voice/assistant',
+      body: body,
+      tag: 'Assistant',
+    );
+    return VoiceAssistantResult.fromJson(response);
+  }
+
   // ─── Network helpers ───────────────────────────────────────────────────────
 
   /// POST request with fallback across multiple base URLs (emulator vs device).
@@ -242,9 +297,11 @@ class VoiceCommandService {
         }
 
         if (response.statusCode != 200) {
-          throw HttpException(
-            'Server returned ${response.statusCode}: ${response.body}',
-          );
+          final isHtml = response.body.trim().startsWith('<') || response.body.contains('<html');
+          final cleanMsg = isHtml
+              ? 'Lỗi máy chủ (${response.statusCode}): Không tìm thấy đường dẫn dịch vụ.'
+              : response.body;
+          throw HttpException(cleanMsg);
         }
 
         // Cache lại URL hoạt động tốt

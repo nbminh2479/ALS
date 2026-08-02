@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 /// Tối ưu cho người khiếm thị: contrast cao, font lớn, semantic colors.
 class AppTheme {
   // Màu chính
-  static const Color primaryColor = Color(0xFF1565C0);
+  static const Color primaryColor = Color(0xFFFACC15);
   static const Color secondaryColor = Color(0xFF00897B);
   static const Color errorColor = Color(0xFFD32F2F);
   static const Color successColor = Color(0xFF388E3C);

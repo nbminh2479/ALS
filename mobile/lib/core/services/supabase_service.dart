@@ -37,6 +37,13 @@ class SupabaseService {
       serverClientId: AppConstants.googleWebClientId,
     );
 
+    // Luôn đăng xuất khỏi Google SDK trước khi gọi signIn để bắt buộc chọn tài khoản
+    try {
+      await googleSignIn.signOut();
+    } catch (e) {
+      debugPrint('[GoogleAuth] Pre-signin clear session notice: $e');
+    }
+
     try {
       debugPrint('[GoogleAuth] Gọi googleSignIn.signIn()...');
       final googleUser = await googleSignIn.signIn();
@@ -109,9 +116,16 @@ class SupabaseService {
   }
 
   static Future<void> signOut() async {
-    // Đăng xuất khỏi Google trước
-    final googleSignIn = GoogleSignIn();
-    await googleSignIn.signOut();
+    // Đăng xuất và ngắt kết nối hoàn toàn khỏi Google SDK
+    try {
+      final googleSignIn = GoogleSignIn(
+        serverClientId: AppConstants.googleWebClientId,
+      );
+      await googleSignIn.signOut();
+      await googleSignIn.disconnect();
+    } catch (e) {
+      debugPrint('[GoogleAuth] Lỗi khi Google signOut/disconnect: $e');
+    }
     // Đăng xuất khỏi Supabase
     await auth.signOut();
   }
