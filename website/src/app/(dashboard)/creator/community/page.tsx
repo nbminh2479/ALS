@@ -150,7 +150,7 @@ export default function CreatorCommunityPage() {
     } finally {
       setSubmittingAppeal(false);
     }
-  };
+  const [hasQuizDirect, setHasQuizDirect] = useState(false);
   const [quizQuestionsDirect, setQuizQuestionsDirect] = useState<any[]>([]);
   const [createdCheckpointsDirect, setCreatedCheckpointsDirect] = useState<number[]>([]);
   const [newCheckpointSecDirect, setNewCheckpointSecDirect] = useState<number>(0);
