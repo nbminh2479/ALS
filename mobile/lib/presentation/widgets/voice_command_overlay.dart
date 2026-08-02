@@ -104,13 +104,13 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
     final isListening = widget.state == VoiceCommandState.listening;
     final isProcessing = widget.state == VoiceCommandState.processing;
 
-    return Semantics(
-      container: true,
-      liveRegion: true,
-      label: isListening
-          ? 'Đang lắng nghe lệnh giọng nói'
-          : 'Đang xử lý lệnh giọng nói',
-      child: Stack(
+    return ExcludeSemantics(
+      excluding: isListening,
+      child: Semantics(
+        container: true,
+        liveRegion: isProcessing,
+        label: isProcessing ? 'Đang xử lý lệnh giọng nói' : '',
+        child: Stack(
         children: [
           // 1. Phông nền mờ ảo (Chỉ hiện khi đang lắng nghe)
           AnimatedBuilder(
@@ -165,7 +165,8 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
             ),
         ],
       ),
-    );
+    ),
+  );
   }
 
   Widget _buildBottomPanel() {
@@ -223,7 +224,7 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
                                 child: CustomPaint(
                                   painter: VoiceWavePainter(
                                     phase: _waveController.value * 2 * math.pi,
-                                    color: const Color(0xFF392ACA),
+                                    color: const Color(0xFFFACC15),
                                   ),
                                 ),
                               );
@@ -238,24 +239,28 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
                   ),
                 ),
 
-                // Trạng thái và gợi ý hành động
-                const Text(
-                  'Đang lắng nghe...',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.5,
+                // Trạng thái và gợi ý hành động (Ẩn hoàn toàn khỏi TalkBack để tránh đọc đè khi bật Mic AI)
+                const ExcludeSemantics(
+                  child: Text(
+                    'Đang lắng nghe...',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.5,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  'Hãy nói lệnh của bạn và thả nút giảm âm lượng để gửi',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.5),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w400,
+                ExcludeSemantics(
+                  child: Text(
+                    'Hãy nói lệnh của bạn',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.5),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w400,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -313,10 +318,10 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
             height: 76,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: const Color(0xFF392ACA),
+              color: const Color(0xFFFACC15),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF392ACA).withValues(alpha: 0.3 * (1.0 - pulse)),
+                  color: const Color(0xFFFACC15).withValues(alpha: 0.3 * (1.0 - pulse)),
                   blurRadius: 12,
                   spreadRadius: 2.0 + (pulse * 4.0),
                 ),
@@ -325,7 +330,7 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
             child: const Icon(
               Icons.mic_rounded,
               size: 34,
-              color: Colors.white,
+              color: Color(0xFF111827),
             ),
           ),
         );
@@ -336,7 +341,7 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
   Widget _buildProgressBar() {
     return const RepaintBoundary(
       child: LinearProgressIndicator(
-        color: Color(0xFF392ACA),
+        color: Color(0xFFFACC15),
         backgroundColor: Color(0xFFECEFF1),
       ),
     );

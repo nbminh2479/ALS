@@ -133,8 +133,22 @@ export default function TopicSelector({
       return;
     }
 
-    // 1. Kiểm tra trùng tên với danh sách Topic sẵn có
-    const matched = topics.find((t) => t.name.toLowerCase() === cleanName.toLowerCase());
+    // 1. Kiểm tra trùng tên với danh sách Topic sẵn có (Hỗ trợ so sánh cả không dấu & viết hoa/thường)
+    const normalizeStr = (str: string) =>
+      str
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u066f]/g, "")
+        .replace(/đ/g, "d")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    const matched = topics.find(
+      (t) =>
+        t.name.toLowerCase() === cleanName.toLowerCase() ||
+        normalizeStr(t.name) === normalizeStr(cleanName)
+    );
+
     if (matched) {
       setDuplicateWarning(matched);
       showToast("warning", `⚠️ Chủ đề "${matched.name}" đã tồn tại trong hệ thống!`);

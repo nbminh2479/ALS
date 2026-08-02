@@ -31,22 +31,31 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Thiếu community_id" }, { status: 400 });
     }
 
-    // 2. Xử lý Đình chỉ / Mở lại Thi đua
-    if (action === "freeze") {
-      const { error } = await adminClient
+    // 2. Xử lý Tạm vô hiệu hóa / Đình chỉ / Mở lại Cộng đồng
+    if (action === "freeze" || action === "disable") {
+      let { error } = await adminClient
         .from("communities")
         .update({
           is_frozen: true,
-          freeze_reason: reason || "Đình chỉ do vi phạm quy chế thi đua",
+          freeze_reason: reason || "Đình chỉ do vi phạm quy chế hoặc theo yêu cầu của Quản trị viên",
         })
         .eq("id", community_id);
 
+      // Nếu bảng communities chưa có cột freeze_reason, fallback chỉ update is_frozen
+      if (error && error.message.includes("freeze_reason")) {
+        const fallbackRes = await adminClient
+          .from("communities")
+          .update({ is_frozen: true })
+          .eq("id", community_id);
+        error = fallbackRes.error;
+      }
+
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-      return NextResponse.json({ success: true, message: "🛑 Đã đình chỉ thi đua Cộng đồng này thành công" });
+      return NextResponse.json({ success: true, message: "🛑 Đã tạm vô hiệu hóa Cộng đồng thành công" });
     }
 
-    if (action === "unfreeze") {
-      const { error } = await adminClient
+    if (action === "unfreeze" || action === "enable") {
+      let { error } = await adminClient
         .from("communities")
         .update({
           is_frozen: false,
@@ -54,8 +63,28 @@ export async function POST(request: NextRequest) {
         })
         .eq("id", community_id);
 
+      if (error && error.message.includes("freeze_reason")) {
+        const fallbackRes = await adminClient
+          .from("communities")
+          .update({ is_frozen: false })
+          .eq("id", community_id);
+        error = fallbackRes.error;
+      }
+
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-      return NextResponse.json({ success: true, message: "✅ Đã gỡ đình chỉ, khôi phục thi đua thành công" });
+      return NextResponse.json({ success: true, message: "✅ Đã khôi phục và kích hoạt lại Cộng đồng thành công" });
+    }
+
+    // 3. Xử lý Xóa vĩnh viễn Cộng đồng
+    if (action === "delete") {
+      // 3.1 Xóa danh sách thành viên cộng đồng trước
+      await adminClient.from("community_members").delete().eq("community_id", community_id);
+
+      // 3.2 Xóa bản ghi cộng đồng khỏi cơ sở dữ liệu
+      const { error } = await adminClient.from("communities").delete().eq("id", community_id);
+
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ success: true, message: "🗑️ Đã xóa vĩnh viễn Cộng đồng và giải tán thành viên thành công" });
     }
 
     // 3. Xử lý Trọng tài Cộng / Trừ Điểm Thưởng - Phạt

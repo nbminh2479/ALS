@@ -28,8 +28,9 @@ function escapeCSVField(field: string): string {
 }
 
 export function downloadCSV(csvContent: string, filename: string): void {
-  const BOM = "\uFEFF";
-  const blob = new Blob([BOM + csvContent], { type: "text/csv;charset=utf-8;" });
+  const bomBytes = new Uint8Array([0xef, 0xbb, 0xbf]);
+  const encodedContent = new TextEncoder().encode(csvContent);
+  const blob = new Blob([bomBytes, encodedContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

@@ -52,6 +52,7 @@ const adminNav: NavGroup[] = [
       { label: "Hồ sơ ứng tuyển", href: "/users/applications", icon: UserCheck },
       { label: "Bài học", href: "/lessons", icon: BookOpen },
       { label: "Chủ đề", href: "/topics", icon: FolderTree },
+      { label: "Quản lý Cộng đồng", href: "/admin/communities", icon: Users },
       { label: "Quản lý Mùa Giải", href: "/admin/seasons", icon: Trophy },
     ],
   },

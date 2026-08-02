@@ -1,40 +1,66 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
+import '../../../core/services/community_service.dart';
+import '../../../core/services/interaction_tracker.dart';
 import '../../../core/services/supabase_service.dart';
+import '../../../core/utils/app_formatter.dart';
 import '../../../data/models/comment_model.dart';
 import '../../../data/models/lesson_model.dart';
+import '../../../data/models/quiz_question_model.dart';
 import '../../../data/repositories/lesson_repository.dart';
+import '../../../data/repositories/quiz_repository.dart';
+import '../../widgets/interactive_quiz_dialog.dart';
 import '../channel/channel_detail_screen.dart';
+import '../../../accessibility/app_context_collector.dart';
+import '../../../accessibility/global_audio_controller.dart';
+import '../../../accessibility/system_settings_manager.dart';
 import '../../../accessibility/voice_command_controller.dart';
 import '../../../core/services/voice_command_service.dart';
 import '../../widgets/voice_command_overlay.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/utils/app_navigator.dart';
-import '../quiz/quiz_screen.dart';
+import '../../../core/utils/profanity_filter.dart';
+import '../../widgets/app_notification.dart';
 
 class AudioScreenWidget extends StatefulWidget {
-  const AudioScreenWidget({super.key, required this.lessonId});
+  const AudioScreenWidget({
+    super.key,
+    required this.lessonId,
+    this.initialLesson,
+    this.initialListenCount,
+    this.initialLikeCount,
+    this.initialIsFavorite,
+    this.isSeekDisabled = false,
+  });
 
   final String lessonId;
+  final LessonModel? initialLesson;
+  final int? initialListenCount;
+  final int? initialLikeCount;
+  final bool? initialIsFavorite;
+  final bool isSeekDisabled;
 
   @override
   State<AudioScreenWidget> createState() => _AudioScreenWidgetState();
 }
 
 class _AudioScreenWidgetState extends State<AudioScreenWidget>
-    with SingleTickerProviderStateMixin {
-  static const Color _primaryBlue = Color(0xFF392ACA);
-  static const Color _dangerRed = Color(0xFFDF1519);
+    with SingleTickerProviderStateMixin
+    implements GlobalAudioDelegate {
+  static const Color _primaryBlue = Color(0xFFFACC15);
   static const String _fastApiUrlDefine = String.fromEnvironment(
     'FASTAPI_URL',
     defaultValue: '',
@@ -42,9 +68,14 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   static const Duration _recommendTimeout = Duration(milliseconds: 1800);
 
   final LessonRepository _lessonRepository = LessonRepository();
+  final QuizRepository _quizRepository = QuizRepository();
   final AudioPlayer _audioPlayer = AudioPlayer();
   final TextEditingController _commentController = TextEditingController();
   final FocusNode _commentFocusNode = FocusNode();
+
+  List<QuizQuestionModel> _quizQuestions = <QuizQuestionModel>[];
+  final Set<String> _triggeredQuizQuestionIds = <String>{};
+  bool _isQuizDialogShowing = false;
 
   late final TabController _tabController;
   late final VoiceCommandController _voiceController;
@@ -69,34 +100,73 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
 
+  double _playbackSpeed = 1.0;
+  bool _isDescriptionExpanded = false;
+
   bool _isLoading = true;
   bool _isSubmittingComment = false;
   bool _isLoadingComments = false;
+  static const int _commentsPageSize = 12;
+  int _commentsLimit = _commentsPageSize;
+  bool _hasMoreComments = false;
+  bool _isLoadingMoreComments = false;
   bool _isLoadingRelated = false;
   bool _isPlaying = false;
+  bool _isCompleted = false;
   bool _wasPlayingBeforeVoiceCommand = false;
   bool _isFavorite = false;
   bool _isLiked = false;
   bool _isFollowingCreator = false;
   bool _isFollowLoading = false;
-  bool _isQuizPromptOpen = false;
-  bool _hasPromptedQuiz = false;
-  List<QuizAttemptGroup> _quizAttempts = [];
-  bool _isLoadingQuizAttempts = false;
+  bool _hasCompletedLesson = false;
+  bool _isXpClaimed = false;
 
   int _followerCount = 0;
   int _likeCount = 0;
+  int _listenCount = 0;
+
+  CommentModel? _replyingToComment;
 
   String? _errorMessage;
   int _activeLoadRequestId = 0;
   int _recommendRequestSeq = 0;
 
+  Future<void> _cyclePlaybackSpeed() async {
+    if (_playbackSpeed == 1.0) {
+      _playbackSpeed = 1.25;
+    } else if (_playbackSpeed == 1.25) {
+      _playbackSpeed = 1.5;
+    } else if (_playbackSpeed == 1.5) {
+      _playbackSpeed = 2.0;
+    } else {
+      _playbackSpeed = 1.0;
+    }
+    await _audioPlayer.setSpeed(_playbackSpeed);
+    HapticFeedback.mediumImpact();
+    if (!mounted) return;
+    setState(() {});
+    SemanticsService.announce(
+      'Đã đổi tốc độ phát sang ${_playbackSpeed}x',
+      TextDirection.ltr,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
+    GlobalAudioController.instance.registerDelegate(this);
     _currentLessonId = widget.lessonId;
+    if (widget.initialListenCount != null) {
+      _listenCount = widget.initialListenCount!;
+    }
+    if (widget.initialLikeCount != null) {
+      _likeCount = widget.initialLikeCount!;
+    }
+    if (widget.initialIsFavorite != null) {
+      _isFavorite = widget.initialIsFavorite!;
+    }
 
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 2, vsync: this);
     _tabController.addListener(_handleTabChanged);
 
     _voiceController = VoiceCommandController(
@@ -123,17 +193,25 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     _voiceController.startListeningForVolumeButton();
 
     _positionSubscription = _audioPlayer.positionStream.listen((position) {
-      if (!mounted) return;
-      setState(() {
-        _position = position;
-      });
+      _position = position;
+      _checkAndTriggerQuizAtPosition(position);
     });
 
     _durationSubscription = _audioPlayer.durationStream.listen((duration) {
-      if (!mounted) return;
-      setState(() {
-        _duration = duration ?? Duration.zero;
-      });
+      if (duration != null && duration > Duration.zero) {
+        _duration = duration;
+        if (mounted) setState(() {});
+
+        final lesson = _lesson;
+        if (lesson != null && (lesson.durationSeconds <= 0 || (lesson.durationSeconds - duration.inSeconds).abs() > 3)) {
+          unawaited(
+            SupabaseService.client
+                .from('lessons')
+                .update({'duration_seconds': duration.inSeconds})
+                .eq('id', lesson.id),
+          );
+        }
+      }
     });
 
     _playerStateSubscription = _audioPlayer.playerStateStream.listen((state) {
@@ -144,16 +222,25 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           _duration > Duration.zero;
 
       setState(() {
-        _isPlaying = state.playing;
+        _isCompleted = isCompleted;
+        _isPlaying = state.playing && !isCompleted;
         if (isCompleted) {
           _position = _duration;
         }
       });
 
-      if (isCompleted && !_hasPromptedQuiz) {
-        _hasPromptedQuiz = true;
+      if (isCompleted && !_hasCompletedLesson) {
+        _hasCompletedLesson = true;
         _saveCurrentProgress(completed: true);
-        _checkForQuizAndPrompt();
+
+        final isCommunityRoadmap = widget.isSeekDisabled || (_lesson != null && (_lesson!.isSeekDisabled || _lesson!.isCommunityOnly));
+        if (isCommunityRoadmap) {
+          Future.delayed(const Duration(milliseconds: 600), () {
+            if (mounted) {
+              onNext();
+            }
+          });
+        }
       }
     });
 
@@ -163,6 +250,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
   @override
   void dispose() {
+    GlobalAudioController.instance.unregisterDelegate(this);
     _voiceController.dispose();
     _tabController
       ..removeListener(_handleTabChanged)
@@ -181,10 +269,206 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     super.dispose();
   }
 
+  // ─── GlobalAudioDelegate Implementations ──────────────────────────────────
+
+  @override
+  bool get isFavorite => _isFavorite;
+
+  @override
+  bool get isFollowing => _isFollowingCreator;
+
+  @override
+  bool get isPlaying => _isPlaying;
+
+  @override
+  void onPlay() {
+    _audioPlayer.play();
+  }
+
+  @override
+  void onPause() {
+    _audioPlayer.pause();
+  }
+
+  String _formatDurationToText(Duration duration) {
+    final m = duration.inMinutes;
+    final s = duration.inSeconds % 60;
+    if (m == 0) return '$s giây';
+    if (s == 0) return '$m phút';
+    return '$m phút $s giây';
+  }
+
+  @override
+  void onSeekTo(Duration position) {
+    if (_lesson?.isSeekDisabled == true) {
+      SystemSettingsManager.instance.speak(
+        'Bài học này thuộc Lộ trình Cộng đồng và được cài đặt Cấm Tua Audio.',
+      );
+      return;
+    }
+    if (_duration > Duration.zero && position > _duration) {
+      final formattedDuration = _formatDurationToText(_duration);
+      SystemSettingsManager.instance.speak(
+        'Không thể tua vượt quá thời lượng bài học. Bài học này dài $formattedDuration.',
+      );
+      return;
+    }
+    _audioPlayer.seek(position);
+  }
+
+  @override
+  void onSeekBy(Duration delta) {
+    if (_lesson?.isSeekDisabled == true) {
+      SystemSettingsManager.instance.speak(
+        'Bài học này thuộc Lộ trình Cộng đồng và được cài đặt Cấm Tua Audio.',
+      );
+      return;
+    }
+    final newPos = _position + delta;
+    if (_duration > Duration.zero && newPos > _duration) {
+      final formattedDuration = _formatDurationToText(_duration);
+      SystemSettingsManager.instance.speak(
+        'Không thể tua vượt quá thời lượng bài học. Bài học này dài $formattedDuration.',
+      );
+      return;
+    }
+    final clamped = newPos < Duration.zero ? Duration.zero : newPos;
+    _audioPlayer.seek(clamped);
+  }
+
+  @override
+  void onNext() {
+    final isCommunityRoadmap = widget.isSeekDisabled || (_lesson != null && (_lesson!.isSeekDisabled || _lesson!.isCommunityOnly));
+
+    if (isCommunityRoadmap) {
+      if (_relatedLessons.isNotEmpty) {
+        final nextLesson = _relatedLessons.first;
+        _loadLessonById(nextLesson.id, restoreFromSession: false);
+      } else {
+        SemanticsService.announce(
+          '🎉 Bạn đã hoàn thành bài học cuối cùng trong Lộ trình Cộng đồng này!',
+          TextDirection.ltr,
+        );
+      }
+      return;
+    }
+
+    if (_historyIndex < _lessonHistory.length - 1) {
+      _historyIndex++;
+      _loadLessonById(_lessonHistory[_historyIndex], restoreFromSession: true, addToHistory: false);
+    } else if (_relatedLessons.isNotEmpty) {
+      _loadLessonById(_relatedLessons.first.id, restoreFromSession: false);
+    }
+  }
+
+  @override
+  void onPrevious() {
+    final isCommunityRoadmap = widget.isSeekDisabled || (_lesson != null && (_lesson!.isSeekDisabled || _lesson!.isCommunityOnly));
+
+    if (isCommunityRoadmap) {
+      SemanticsService.announce('Không thể quay lại chặng trước trong Lộ trình Cộng đồng.', TextDirection.ltr);
+      return;
+    }
+
+    if (_historyIndex > 0) {
+      _historyIndex--;
+      _loadLessonById(_lessonHistory[_historyIndex], restoreFromSession: true, addToHistory: false);
+    }
+  }
+
+  @override
+  void onToggleFavorite({bool? setFavorite}) {
+    if (mounted) {
+      setState(() {
+        _isFavorite = setFavorite ?? !_isFavorite;
+      });
+    }
+  }
+
+  @override
+  void onToggleFollow({bool? follow}) {
+    _toggleFollowCreator();
+  }
+
+  @override
+  void onOpenPlaylistDialog() {
+    _showAddToPlaylistModal();
+  }
+
+  @override
+  void onOpenCreatorChannel() {
+    if (_lesson != null && mounted) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => CreatorChannelDetailScreen(
+            creatorId: _lesson!.creatorId,
+            creatorName: _lesson!.creatorName ?? 'Tác giả',
+            creatorAvatarUrl: _lesson!.creatorAvatarUrl,
+            currentLessonId: _lesson!.id,
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  void onSetSpeed(double speed) {
+    _playbackSpeed = speed;
+    _audioPlayer.setSpeed(speed);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void onPlayIndex(int index) {
+    if (_relatedLessons.isNotEmpty && index >= 0 && index < _relatedLessons.length) {
+      _loadLessonById(_relatedLessons[index].id, restoreFromSession: false);
+    }
+  }
+
+  void _showAddToPlaylistBottomSheet() {
+    if (!mounted) return;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Thêm vào Danh sách phát',
+                style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 16),
+              ListTile(
+                leading: const Icon(Icons.playlist_add_check, color: Color(0xFFD97706)),
+                title: const Text('Danh sách nghe gần đây'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  SemanticsService.announce('Đã thêm bài học vào Danh sách nghe gần đây.', TextDirection.ltr);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.add_rounded, color: Color(0xFFD97706)),
+                title: const Text('Tạo danh sách phát mới'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  SemanticsService.announce('Đã mở giao diện tạo danh sách phát mới.', TextDirection.ltr);
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   void _handleVoiceCommand(VoiceNavigationResult result) async {
     if (!mounted) return;
-
-    final tts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
 
     if (result.isNotExists) {
       _wasPlayingBeforeVoiceCommand = true; // Yêu cầu nó tự bật lại nhạc
@@ -195,7 +479,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       _wasPlayingBeforeVoiceCommand = false;
       
       final target = result.target;
-      final tts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
 
       final routeMap = <String, String>{
         'profile_tab': AppRoutes.profile,
@@ -203,14 +486,13 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         'settings_tab': AppRoutes.settings,
         'search_tab': AppRoutes.search,
         'lesson_tab': AppRoutes.lesson,
-        'quiz_tab': AppRoutes.quiz,
         'playlist_tab': AppRoutes.playlist,
       };
 
       if (routeMap.containsKey(target)) {
         await _audioPlayer.stop();
         AppNavigator.replaceWithNamed(context, routeMap[target]!);
-        await tts.speak('Đã chuyển đến trang thành công.');
+        await SystemSettingsManager.instance.speak('Đã chuyển đến trang thành công.');
       } else {
         // Map tab names to tab index for home_page
         int tabIndex = 0;
@@ -226,7 +508,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         AppNavigator.homeTabIndexNotifier.value = tabIndex;
         Navigator.of(context).popUntil((route) => route.settings.name == AppRoutes.home);
         
-        await tts.speak('Đã chuyển đến trang thành công.');
+        await SystemSettingsManager.instance.speak('Đã chuyển đến trang thành công.');
       }
     } else if (result.intent == 'forward') {
       // Tua tới 10s
@@ -244,7 +526,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (_historyIndex < _lessonHistory.length - 1 || _relatedLessons.isNotEmpty) {
         await _goToNextAudio();
       } else {
-        await tts.speak('Không còn đoạn âm thanh kế tiếp.');
+        await SystemSettingsManager.instance.speak('Không còn đoạn âm thanh kế tiếp.');
       }
     } else if (result.intent == 'previous') {
       // Quay lại bài trước đó
@@ -252,7 +534,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (_historyIndex > 0) {
         await _goToPreviousAudio();
       } else {
-        await tts.speak('Không có đoạn âm thanh trước đó.');
+        await SystemSettingsManager.instance.speak('Không có đoạn âm thanh trước đó.');
       }
     } else if (result.intent == 'pause') {
       // Dừng nhạc
@@ -272,10 +554,8 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     String label;
     if (_currentTabIndex == 0) {
       label = 'Bình luận';
-    } else if (_currentTabIndex == 1) {
-      label = 'Audio liên quan';
     } else {
-      label = 'Lịch sử làm bài trắc nghiệm';
+      label = 'Audio liên quan';
     }
 
     SemanticsService.announce(
@@ -308,41 +588,41 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       _pushToHistory(lessonId);
     }
 
+    // Nếu có truyền initialLesson, nạp sẵn ngay từ Frame 0ms
+    final preloadedLesson = widget.initialLesson?.id == lessonId ? widget.initialLesson : null;
+
     setState(() {
-      _isLoading = true;
+      _lesson = preloadedLesson ?? _lesson;
+      _listenCount = (preloadedLesson?.listenCount ?? 0) + 1;
+      _isLoading = preloadedLesson == null;
       _errorMessage = null;
       _currentLessonId = lessonId;
       _position = Duration.zero;
       _duration = Duration.zero;
+      _quizQuestions = <QuizQuestionModel>[];
+      _triggeredQuizQuestionIds.clear();
     });
 
     try {
-      final lesson = await _lessonRepository.getLessonById(lessonId);
+      final lesson = preloadedLesson ?? await _lessonRepository.getLessonById(lessonId);
       if (requestId != _activeLoadRequestId) return;
       if (lesson == null) {
         throw Exception('Không tìm thấy audio cần phát.');
       }
 
-      await _audioPlayer.setUrl(_resolveAudioUrl(lesson.audioUrl));
-      if (requestId != _activeLoadRequestId) return;
+      _lesson = lesson;
+      _listenCount = lesson.listenCount + 1;
 
-      var resumePosition = Duration.zero;
-      if (restoreFromSession) {
-        resumePosition = _savedPositions[lessonId] ?? Duration.zero;
-      } else {
-        resumePosition = await _fetchPersistedPosition(lessonId);
-      }
+      AppContextCollector.instance.setCurrentScreen('audio_screen');
+      AppContextCollector.instance.setActivePlayingLesson(
+        id: lesson.id,
+        title: lesson.title,
+        creatorId: lesson.creatorId,
+        creatorName: lesson.creatorName ?? 'Tác giả',
+      );
 
-      if (resumePosition > Duration.zero) {
-        await _audioPlayer.seek(resumePosition);
-      }
-
-      if (autoPlay) {
-        unawaited(_audioPlayer.play());
-      }
-      if (requestId != _activeLoadRequestId) return;
-
-      if (!mounted) return;
+      // Kích hoạt tăng số lượt nghe ngầm trên database
+      unawaited(_incrementListenCount(lessonId));
 
       final topicId = int.tryParse(lesson.topicId);
       if (topicId != null) {
@@ -353,12 +633,38 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         }
       }
 
-      setState(() {
-        _lesson = lesson;
-        _position = resumePosition;
-        _isLoading = false;
-      });
+      // Nạp tức thì URL Audio và vị trí nghe dở để mở màn hình & phát nhạc ngay lập tức (Ultra Fast Playback)
+      final posFuture = restoreFromSession
+          ? Future.value(_savedPositions[lessonId] ?? Duration.zero)
+          : _fetchPersistedPosition(lessonId);
 
+      final audioUrl = _resolveAudioUrl(lesson.audioUrl);
+
+      final results = await Future.wait<dynamic>([
+        _audioPlayer.setUrl(audioUrl),
+        posFuture,
+      ]);
+
+      if (requestId != _activeLoadRequestId) return;
+
+      final resumePosition = results[1] as Duration;
+      if (resumePosition > Duration.zero) {
+        await _audioPlayer.seek(resumePosition);
+      }
+
+      if (autoPlay) {
+        unawaited(_audioPlayer.play());
+      }
+      if (requestId != _activeLoadRequestId) return;
+
+      if (mounted) {
+        setState(() {
+          _position = resumePosition;
+          _isLoading = false;
+        });
+      }
+
+      // Tải ngầm bất đồng bộ toàn bộ dữ liệu phụ trợ (Yêu thích, Lượt thích, Follow, Bình luận, Audio liên quan)
       unawaited(_loadAuxiliaryDataForLesson(requestId));
     } catch (error) {
       if (!mounted) return;
@@ -369,22 +675,214 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     }
   }
 
+  CommunityInfo? _communityForAccess;
+  bool _isCommunityRequired = false;
+
   Future<void> _loadAuxiliaryDataForLesson(int requestId) async {
     try {
+      final lessonId = _lesson?.id ?? widget.lessonId;
+      final isClaimed = await CommunityService.instance.isLessonXpAlreadyClaimed(lessonId);
+
       await Future.wait<void>(<Future<void>>[
         _loadFollowSnapshot(),
         _loadPlaylistState(),
         _loadLikeState(),
         _loadComments(),
         _loadRelatedLessons(),
-        _loadQuizAttempts(),
+        _loadQuizQuestions(),
+        _checkCommunityAccess(),
       ]);
+
+      if (mounted && requestId == _activeLoadRequestId) {
+        setState(() {
+          _isXpClaimed = isClaimed;
+        });
+      }
     } catch (error) {
       debugPrint('Load auxiliary data error: $error');
     } finally {
       if (requestId == _activeLoadRequestId && mounted) {
         setState(() {});
       }
+    }
+  }
+
+  Future<void> _checkCommunityAccess() async {
+    final lesson = _lesson;
+    if (lesson == null) return;
+
+    try {
+      final userId = SupabaseService.currentUserId;
+      if (userId != null && userId == lesson.creatorId) {
+        if (mounted) setState(() => _isCommunityRequired = false);
+        return;
+      }
+
+      final comm = await CommunityService.instance.getCommunityByCreator(lesson.creatorId);
+      if (comm != null) {
+        final status = await CommunityService.instance.getMemberStatus(comm.id);
+
+        if ((lesson.isCommunityOnly || lesson.isSeekDisabled) && !status.isMember) {
+          await _audioPlayer.pause();
+          if (mounted) {
+            setState(() {
+              _communityForAccess = comm;
+              _isCommunityRequired = true;
+            });
+          }
+          return;
+        }
+      }
+
+      if (mounted) setState(() => _isCommunityRequired = false);
+    } catch (e) {
+      debugPrint('Error checking community access: $e');
+    }
+  }
+
+  Future<void> _handleJoinCommunityFromAudioScreen() async {
+    final comm = _communityForAccess;
+    if (comm == null) return;
+
+    final res = await CommunityService.instance.joinCommunity(comm.id);
+    if (!mounted) return;
+
+    if (res['success'] == true) {
+      HapticFeedback.mediumImpact();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['message']?.toString() ?? '🎉 Gia nhập Cộng đồng thành công! Đã mở khóa audio.'),
+          backgroundColor: const Color(0xFF00897B),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      SemanticsService.announce('Gia nhập Cộng đồng thành công, đã mở khóa bài học.', TextDirection.ltr);
+      setState(() {
+        _isCommunityRequired = false;
+      });
+      await _audioPlayer.play();
+    } else {
+      HapticFeedback.vibrate();
+      final errorMsg = res['error']?.toString() ?? 'Không thể gia nhập.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(errorMsg),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      SemanticsService.announce(errorMsg, TextDirection.ltr);
+    }
+  }
+
+  Future<void> _loadQuizQuestions() async {
+    if (_lesson == null) return;
+
+    try {
+      final questions = await _quizRepository.getQuizQuestionsForLesson(_lesson!.id);
+      final userId = SupabaseService.currentUserId;
+
+      // Nạp danh sách các câu hỏi mà người dùng đã trả lời từ trước (quiz_attempts)
+      // để tránh hiển thị lại khi nghe lại/replay audio
+      if (userId != null && questions.isNotEmpty) {
+        try {
+          final attemptsRes = await SupabaseService.client
+              .from('quiz_attempts')
+              .select('question_id')
+              .eq('user_id', userId)
+              .eq('lesson_id', _lesson!.id);
+
+          for (final item in List<Map<String, dynamic>>.from(attemptsRes as List)) {
+            final qId = item['question_id']?.toString();
+            if (qId != null && qId.isNotEmpty) {
+              _triggeredQuizQuestionIds.add(qId);
+            }
+          }
+        } catch (e) {
+          debugPrint('Error loading quiz attempts: $e');
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _quizQuestions = questions;
+        });
+      }
+    } catch (error) {
+      debugPrint('Load quiz questions error: $error');
+    }
+  }
+
+  void _checkAndTriggerQuizAtPosition(Duration position) {
+    if (_quizQuestions.isEmpty || _isQuizDialogShowing || !_isPlaying) return;
+
+    final currentSec = position.inSeconds;
+
+    // CHỈ kích hoạt câu hỏi chưa hiển thị khi mốc thời gian sát điểm checkpoint (trong khoảng +- 2s)
+    final pendingQuestions = _quizQuestions.where((q) {
+      final targetSec = q.timestampSeconds;
+      if (targetSec == null || targetSec <= 0) return false;
+
+      final isNearTarget = (currentSec - targetSec).abs() <= 2;
+      return isNearTarget && !_triggeredQuizQuestionIds.contains(q.id);
+    }).toList();
+
+    if (pendingQuestions.isNotEmpty) {
+      for (final q in pendingQuestions) {
+        _triggeredQuizQuestionIds.add(q.id);
+      }
+      unawaited(_triggerQuizDialogSequence(pendingQuestions));
+    }
+  }
+
+  Future<void> _triggerQuizDialogSequence(List<QuizQuestionModel> questions) async {
+    _isQuizDialogShowing = true;
+    await _audioPlayer.pause();
+    await _saveCurrentProgress();
+    if (!mounted) return;
+
+    // Tải thông tin bài học mới nhất để lấy đúng trạng thái allow_skip_quiz cấu hình bởi người đăng
+    bool allowSkip = _lesson?.allowSkipQuiz ?? false;
+    try {
+      final updatedLesson = await _lessonRepository.getLessonById(_lesson?.id ?? widget.lessonId);
+      if (updatedLesson != null) {
+        _lesson = updatedLesson;
+        allowSkip = updatedLesson.allowSkipQuiz;
+      }
+    } catch (e) {
+      debugPrint('Error refreshing lesson skip settings: $e');
+    }
+
+    for (int i = 0; i < questions.length; i++) {
+      if (!mounted) break;
+      final question = questions[i];
+
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) {
+          return InteractiveQuizDialog(
+            question: question,
+            currentPositionSeconds: _position.inSeconds,
+            allowSkip: allowSkip, // Tự động đồng bộ trạng thái Bắt buộc / Cho phép bỏ qua từ CSDL
+            onSubmitted: (selectedIndex, isCorrect) {
+              unawaited(_quizRepository.submitQuizAttempt(
+                questionId: question.id,
+                lessonId: _lesson?.id ?? widget.lessonId,
+                selectedOptionIndex: selectedIndex,
+                isCorrect: isCorrect,
+              ));
+            },
+            onSkipped: () {},
+          );
+        },
+      );
+    }
+
+    _isQuizDialogShowing = false;
+    await _saveCurrentProgress();
+    if (mounted && !_isCompleted) {
+      await _audioPlayer.play();
     }
   }
 
@@ -395,14 +893,20 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     try {
       final List<dynamic> response = await SupabaseService.client
           .from('listening_history')
-          .select('last_position_seconds')
+          .select('last_position_seconds, completed')
           .eq('user_id', userId)
           .eq('lesson_id', lessonId)
           .order('listened_at', ascending: false)
           .limit(1);
 
       if (response.isNotEmpty) {
+        final isCompleted = response.first['completed'] == true;
         final seconds = (response.first['last_position_seconds'] as num?)?.toInt() ?? 0;
+
+        // Nếu bài học đã phát hết lần trước (completed = true) -> Phát lại từ đầu!
+        if (isCompleted || seconds <= 0) {
+          return Duration.zero;
+        }
         return Duration(seconds: math.max(0, seconds));
       }
     } catch (error) {
@@ -502,7 +1006,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            _isFollowingCreator ? 'Đang theo dõi kênh.' : 'Đã bỏ theo dõi kênh.',
+            _isFollowingCreator ? 'Đang Follow kênh.' : 'Đã bỏ Follow kênh.',
           ),
         ),
       );
@@ -555,16 +1059,24 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           .eq('is_default_favorite', true)
           .limit(1);
 
+      String playlistId;
       if (playlists.isEmpty) {
-        if (!mounted) return;
-        setState(() {
-          _favoritePlaylistId = null;
-          _isFavorite = false;
-        });
-        return;
+        // Tự động tạo Playlist Yêu thích mặc định cho tài khoản người dùng nếu chưa có
+        final created = await SupabaseService.client
+            .from('playlists')
+            .insert({
+              'owner_id': userId,
+              'name': 'Yêu thích',
+              'is_default_favorite': true,
+              'is_public': false,
+            })
+            .select('id')
+            .single();
+        playlistId = created['id'] as String;
+      } else {
+        playlistId = playlists.first['id'] as String;
       }
 
-      final playlistId = playlists.first['id'] as String;
       final List<dynamic> items = await SupabaseService.client
           .from('playlist_items')
           .select('id')
@@ -582,8 +1094,63 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     }
   }
 
+  Future<void> _incrementListenCount(String lessonId) async {
+    try {
+      final userId = SupabaseService.currentUserId;
+      if (userId != null) {
+        unawaited(SupabaseService.client.from('listening_history').insert({
+          'user_id': userId,
+          'lesson_id': lessonId,
+          'listened_at': DateTime.now().toUtc().toIso8601String(),
+        }));
+
+        // Ghi nhận tương tác nghe bài học vào user_interaction_logs
+        unawaited(InteractionTracker.instance.logListen(
+          lessonId: lessonId,
+          listenedSeconds: _position.inSeconds,
+          completionRatio: _duration.inSeconds > 0 ? (_position.inSeconds / _duration.inSeconds) : 0.0,
+          playbackSpeed: _playbackSpeed,
+        ));
+      }
+
+      // 1. Gọi hàm RPC increment_listen_count trên Supabase để tăng listen_count trong bảng lessons
+      await SupabaseService.client.rpc('increment_listen_count', params: {
+        'lesson_id': lessonId,
+      });
+
+      // 2. Lấy giá trị listen_count mới nhất từ bảng lessons
+      final res = await SupabaseService.client
+          .from('lessons')
+          .select('listen_count')
+          .eq('id', lessonId)
+          .maybeSingle();
+
+      if (res != null) {
+        final newCount = (res['listen_count'] as num?)?.toInt() ?? 0;
+        if (mounted && _currentLessonId == lessonId) {
+          setState(() {
+            _listenCount = newCount;
+          });
+        }
+      }
+    } catch (error) {
+      debugPrint('Error incrementing listen count via RPC: $error');
+    }
+  }
+
   Future<void> _toggleFavorite() async {
-    if (_favoritePlaylistId == null || _lesson == null) return;
+    final userId = SupabaseService.currentUserId;
+    if (userId == null || _lesson == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Vui lòng đăng nhập để yêu thích bài học.')),
+      );
+      return;
+    }
+
+    if (_favoritePlaylistId == null) {
+      await _loadPlaylistState();
+    }
+    if (_favoritePlaylistId == null) return;
 
     try {
       if (_isFavorite) {
@@ -599,16 +1166,58 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         });
       }
 
+      HapticFeedback.mediumImpact();
       if (!mounted) return;
       setState(() {
         _isFavorite = !_isFavorite;
+        if (_isFavorite) {
+          _likeCount += 1;
+        } else {
+          _likeCount = math.max(0, _likeCount - 1);
+        }
       });
+
+      SemanticsService.announce(
+        _isFavorite
+            ? 'Đã thêm bài vào danh sách phát Yêu thích.'
+            : 'Đã bỏ yêu thích bài học này.',
+        TextDirection.ltr,
+      );
     } catch (error) {
+      HapticFeedback.vibrate();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Không cập nhật được playlist yêu thích: $error')),
+        SnackBar(content: Text('Không cập nhật được danh sách phát yêu thích: $error')),
       );
     }
+  }
+
+  Future<void> _showAddToPlaylistModal() async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null || _lesson == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Vui lòng đăng nhập để thêm vào danh sách phát.')),
+      );
+      return;
+    }
+
+    HapticFeedback.lightImpact();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      isDismissible: true,
+      enableDrag: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (modalContext) {
+        return _AddToPlaylistSheet(
+          lessonId: _lesson!.id,
+          lessonTitle: _lesson!.title,
+        );
+      },
+    );
   }
 
   Future<void> _loadLikeState() async {
@@ -616,31 +1225,14 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
     try {
       final List<dynamic> likes = await SupabaseService.client
-          .from('ratings')
-          .select('id')
+          .from('playlist_items')
+          .select('id, playlists!inner(is_default_favorite)')
           .eq('lesson_id', _lesson!.id)
-          .gte('score', 4);
-
-      var liked = false;
-      final userId = SupabaseService.currentUserId;
-      if (userId != null) {
-        final List<dynamic> userRating = await SupabaseService.client
-            .from('ratings')
-            .select('score')
-            .eq('lesson_id', _lesson!.id)
-            .eq('user_id', userId)
-            .limit(1);
-
-        if (userRating.isNotEmpty) {
-          final score = (userRating.first['score'] as num?)?.toInt() ?? 0;
-          liked = score >= 4;
-        }
-      }
+          .eq('playlists.is_default_favorite', true);
 
       if (!mounted) return;
       setState(() {
         _likeCount = likes.length;
-        _isLiked = liked;
       });
     } catch (error) {
       debugPrint('Load like state error: $error');
@@ -685,12 +1277,20 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     }
   }
 
-  Future<void> _loadComments() async {
+  Future<void> _loadComments({bool isLoadMore = false}) async {
     if (_lesson == null) return;
 
-    setState(() {
-      _isLoadingComments = true;
-    });
+    if (isLoadMore) {
+      if (_isLoadingMoreComments || !_hasMoreComments) return;
+      setState(() {
+        _isLoadingMoreComments = true;
+      });
+    } else {
+      _commentsLimit = _commentsPageSize;
+      setState(() {
+        _isLoadingComments = true;
+      });
+    }
 
     try {
       final response = await SupabaseService.client
@@ -701,14 +1301,20 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           )
           .eq('lesson_id', _lesson!.id)
           .eq('is_deleted', false)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .limit(_commentsLimit + 1);
 
-      final parsed = (response as List)
+      final responseList = response as List;
+      final hasMore = responseList.length > _commentsLimit;
+      final itemsToParse = hasMore ? responseList.take(_commentsLimit).toList() : responseList;
+
+      final parsed = itemsToParse
           .map((item) => CommentModel.fromJson(Map<String, dynamic>.from(item)))
           .toList();
 
       if (!mounted) return;
       setState(() {
+        _hasMoreComments = hasMore;
         _commentThreads = _buildCommentThreads(parsed);
       });
     } catch (error) {
@@ -717,14 +1323,293 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       if (mounted) {
         setState(() {
           _isLoadingComments = false;
+          _isLoadingMoreComments = false;
         });
       }
     }
   }
 
-  Future<void> _submitComment() async {
+  void _loadMoreComments() {
+    if (_isLoadingMoreComments || !_hasMoreComments) return;
+    _commentsLimit += _commentsPageSize;
+    _loadComments(isLoadMore: true);
+  }
+
+  void _startReplyToComment(CommentModel comment) {
+    HapticFeedback.lightImpact();
+    final name = comment.userName?.trim().isNotEmpty == true ? comment.userName! : 'người dùng';
+    setState(() {
+      _replyingToComment = comment;
+      if (_tabController.index != 0) {
+        _tabController.animateTo(0);
+      }
+    });
+
+    // Tự động kích hoạt bàn phím ngay sau khi khung hình hoàn tất render
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _commentFocusNode.requestFocus();
+      }
+    });
+
+    SemanticsService.announce(
+      'Đang mở bàn phím để trả lời bình luận của $name',
+      TextDirection.ltr,
+    );
+  }
+
+
+
+  Future<bool> _checkCommentBanned(String userId) async {
+    try {
+      final res = await SupabaseService.client
+          .from('profiles')
+          .select('is_comment_disabled, comment_banned_until')
+          .eq('id', userId)
+          .maybeSingle();
+
+      if (res != null) {
+        final isDisabled = res['is_comment_disabled'] as bool? ?? false;
+        final bannedUntilStr = res['comment_banned_until'] as String?;
+        final isTimeBanned = bannedUntilStr != null &&
+            (DateTime.tryParse(bannedUntilStr)?.isAfter(DateTime.now()) ?? false);
+
+        if (isDisabled || isTimeBanned) {
+          return true;
+        }
+      }
+    } catch (e) {
+      debugPrint('Check comment banned error: $e');
+    }
+    return false;
+  }
+
+  Future<void> _openAiCommentAssistantModal() async {
+    _commentFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    HapticFeedback.heavyImpact();
+    SystemSettingsManager.instance.speak('Đang mở trợ lý AI gợi ý bình luận. Vui lòng nói ý chính của bạn.');
+
+    final recorder = AudioRecorder();
+    if (!await recorder.hasPermission()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Vui lòng cấp quyền Micro trong Cài đặt để sử dụng trợ lý giọng nói AI.')),
+        );
+      }
+      return;
+    }
+
+    StreamSubscription<Amplitude>? ampSub;
+    Timer? safetyTimer;
+    String statusText = '🎙️ Đang lắng nghe ý chính bình luận...';
+    bool isProcessing = false;
+    String? recordPath;
+
+    Future<void> stopAndProcess(StateSetter setModalState, BuildContext modalCtx) async {
+      if (isProcessing) return;
+      isProcessing = true;
+
+      setModalState(() {
+        statusText = '🤖 AI đang viết bình luận giúp bạn...';
+      });
+
+      safetyTimer?.cancel();
+      ampSub?.cancel();
+
+      try {
+        final path = await recorder.stop();
+        if (path != null && File(path).existsSync()) {
+          final bytes = await File(path).readAsBytes();
+          if (bytes.isNotEmpty) {
+            final base64Audio = base64Encode(bytes);
+            final result = await VoiceCommandService.instance.commentWithAudio(base64Audio);
+
+            if (modalCtx.mounted) {
+              Navigator.of(modalCtx).pop();
+            }
+
+            if (result.isValid && result.content.isNotEmpty) {
+              setState(() {
+                _commentController.text = result.content;
+              });
+              SystemSettingsManager.instance.speak('AI đã tạo xong gợi ý bình luận cho bạn.');
+            } else if (result.isToxic) {
+              if (mounted) {
+                AppNotification.showWarning(
+                  context,
+                  title: 'Nội dung vi phạm',
+                  message: 'Nội dung vừa nói chứa từ ngữ không phù hợp. Vui lòng thử lại.',
+                );
+              }
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('[AudioScreen] AI Voice comment error: $e');
+        if (modalCtx.mounted) {
+          Navigator.of(modalCtx).pop();
+        }
+      } finally {
+        await recorder.dispose();
+      }
+    }
+
+    try {
+      await SystemSettingsManager.instance.stopTts();
+      await HapticFeedback.heavyImpact();
+
+      final tempDir = await getTemporaryDirectory();
+      recordPath = '${tempDir.path}/comment_voice_${DateTime.now().millisecondsSinceEpoch}.wav';
+    } catch (e) {
+      debugPrint('[AudioScreen] Error preparing voice comment recorder: $e');
+      await recorder.dispose();
+      return;
+    }
+
+    if (!mounted) return;
+
+    bool isRecordingStarted = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      isDismissible: false,
+      enableDrag: false,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (modalContext) {
+        return ExcludeSemantics(
+          child: StatefulBuilder(
+            builder: (context, setModalState) {
+              if (!isRecordingStarted) {
+                isRecordingStarted = true;
+                Future.microtask(() async {
+                  await Future.delayed(const Duration(milliseconds: 350));
+                  try {
+                    await recorder.start(
+                      const RecordConfig(
+                        encoder: AudioEncoder.wav,
+                        sampleRate: 16000,
+                        numChannels: 1,
+                      ),
+                      path: recordPath!,
+                    );
+
+                    bool hasSpoken = false;
+                    DateTime? lastSpeechTime;
+
+                    ampSub = recorder.onAmplitudeChanged(const Duration(milliseconds: 150)).listen((amp) {
+                      if (amp.current > -42.0) {
+                        if (!hasSpoken && modalContext.mounted) {
+                          setModalState(() {
+                            statusText = '🗣️ Đang ghi nhận ý chính...';
+                          });
+                        }
+                        hasSpoken = true;
+                        lastSpeechTime = DateTime.now();
+                      } else if (hasSpoken && lastSpeechTime != null) {
+                        final silenceMs = DateTime.now().difference(lastSpeechTime!).inMilliseconds;
+                        if (silenceMs >= 1000) {
+                          ampSub?.cancel();
+                          ampSub = null;
+                          stopAndProcess(setModalState, modalContext);
+                        }
+                      }
+                    });
+
+                    safetyTimer = Timer(const Duration(milliseconds: 4500), () {
+                      stopAndProcess(setModalState, modalContext);
+                    });
+                  } catch (e) {
+                    debugPrint('[AudioScreen] Error starting recorder: $e');
+                  }
+                });
+              }
+
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.auto_awesome_rounded, color: Color(0xFFD97706), size: 24),
+                      const SizedBox(width: 8),
+                      Text(
+                        'AI Gợi Ý Bình Luận Giọng Nói',
+                        style: GoogleFonts.lexend(fontSize: 17, fontWeight: FontWeight.bold, color: const Color(0xFF111827)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  Container(
+                    width: 76,
+                    height: 76,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Color(0xFFFEF3C7),
+                      boxShadow: [
+                        BoxShadow(color: Color(0x33D97706), blurRadius: 14, spreadRadius: 4),
+                      ],
+                    ),
+                    child: const Icon(Icons.graphic_eq_rounded, size: 40, color: Color(0xFFD97706)),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    statusText,
+                    style: GoogleFonts.lexend(fontSize: 14, fontWeight: FontWeight.w600, color: const Color(0xFF111827)),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Nói ngắn gọn cảm nghĩ hoặc ý chính của bạn để AI tự hoàn thiện bài viết.',
+                    style: GoogleFonts.inter(fontSize: 12, color: Colors.grey.shade600),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 20),
+                  TextButton(
+                    onPressed: () async {
+                      safetyTimer?.cancel();
+                      ampSub?.cancel();
+                      try {
+                        await recorder.stop();
+                        await recorder.dispose();
+                      } catch (_) {}
+                      if (modalContext.mounted) {
+                        Navigator.of(modalContext).pop();
+                      }
+                    },
+                    child: Text('Hủy bỏ', style: GoogleFonts.lexend(color: Colors.grey.shade700, fontWeight: FontWeight.w600)),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    },
+  );
+  }
+
+  Future<void> _submitComment({String? overrideContent}) async {
+    _commentFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+
     final userId = SupabaseService.currentUserId;
-    final text = _commentController.text.trim();
+    final text = (overrideContent ?? _commentController.text).trim();
 
     if (_lesson == null || userId == null || text.isEmpty || _isSubmittingComment) {
       return;
@@ -735,14 +1620,46 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     });
 
     try {
+      final isBanned = await _checkCommentBanned(userId);
+      if (isBanned) {
+        if (!mounted) return;
+        AppNotification.showError(
+          context,
+          title: 'Tài khoản bị khóa',
+          message: 'Tài khoản của bạn đã bị khóa chức năng bình luận do vi phạm Quy tắc ứng xử.',
+        );
+        return;
+      }
+
+      final bannedWord = ProfanityFilter.findBannedWord(text);
+      if (bannedWord != null) {
+        _commentFocusNode.unfocus();
+        if (!mounted) return;
+        AppNotification.showWarning(
+          context,
+          title: 'Từ ngữ không phù hợp',
+          message: 'Bình luận chứa từ ngữ không phù hợp ("$bannedWord"). Vui lòng chỉnh sửa lại.',
+        );
+        return;
+      }
+
+      final parentId = _replyingToComment != null
+          ? (_replyingToComment!.parentCommentId ?? _replyingToComment!.id)
+          : null;
+
       await SupabaseService.client.from('comments').insert({
         'lesson_id': _lesson!.id,
         'user_id': userId,
         'content': text,
+        if (parentId != null) 'parent_comment_id': parentId,
       });
 
       _commentController.clear();
       _commentFocusNode.unfocus();
+      if (parentId != null) {
+        _expandedThreadIds.add(parentId);
+      }
+      _replyingToComment = null;
       await _loadComments();
     } catch (error) {
       if (!mounted) return;
@@ -755,6 +1672,324 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           _isSubmittingComment = false;
         });
       }
+    }
+  }
+
+  Future<void> _confirmDeleteOwnComment(String commentId) async {
+    // Nếu bàn phím đang bật (người dùng đang gõ dở bình luận), chủ động đóng bàn phím trước
+    _commentFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    HapticFeedback.lightImpact();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(
+            'Xác nhận xóa bình luận',
+            style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold, color: const Color(0xFF111827)),
+          ),
+          content: Text(
+            'Bạn có chắc chắn muốn xóa bình luận này không?',
+            style: GoogleFonts.inter(fontSize: 14, color: const Color(0xFF374151)),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(
+                'Hủy',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: Colors.grey.shade700),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(
+                'Xóa',
+                style: GoogleFonts.inter(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true) {
+      await _deleteOwnComment(commentId);
+    }
+  }
+
+  Future<void> _deleteOwnComment(String commentId) async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return;
+
+    try {
+      bool success = false;
+
+      // 1. Thử gọi RPC delete_own_comment (Bỏ qua vướng mắc RLS PostgREST)
+      try {
+        await SupabaseService.client.rpc('delete_own_comment', params: {
+          'p_comment_id': commentId,
+        });
+        success = true;
+      } catch (rpcErr1) {
+        debugPrint('RPC delete_own_comment fallback: $rpcErr1');
+        try {
+          await SupabaseService.client.rpc('delete_comment', params: {
+            'p_comment_id': commentId,
+          });
+          success = true;
+        } catch (rpcErr2) {
+          debugPrint('RPC delete_comment fallback: $rpcErr2');
+        }
+      }
+
+      // 2. Nếu RPC chưa có trên Supabase, thực hiện lệnh UPDATE trực tiếp
+      if (!success) {
+        await SupabaseService.client
+            .from('comments')
+            .update({'is_deleted': true})
+            .eq('id', commentId)
+            .eq('user_id', userId);
+      }
+
+      if (!mounted) return;
+      AppNotification.showSuccess(
+        context,
+        title: 'Xóa bình luận',
+        message: 'Đã xóa bình luận của bạn thành công.',
+      );
+
+      await _loadComments();
+    } catch (error) {
+      if (!mounted) return;
+      AppNotification.showError(
+        context,
+        title: 'Lỗi xóa bình luận',
+        message: 'Không thể xóa bình luận: $error',
+      );
+    }
+  }
+
+  Future<void> _showReportCommentModal(CommentModel comment) async {
+    // Nếu bàn phím đang bật (người dùng đang gõ dở bình luận), chủ động đóng bàn phím trước
+    _commentFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) {
+      AppNotification.showInfo(
+        context,
+        title: 'Yêu cầu đăng nhập',
+        message: 'Vui lòng đăng nhập để báo cáo vi phạm.',
+      );
+      return;
+    }
+
+    HapticFeedback.lightImpact();
+
+    final reasons = [
+      'Xúc phạm người khiếm thị / mỉa mai khuyết tật',
+      'Ngôn từ thù hằn / đồi trụy / khiêu dâm',
+      'Spam / Quảng cáo cờ bạc / Lừa đảo',
+      'Xúc phạm danh dự / quấy rối cá nhân',
+      'Nội dung không phù hợp khác',
+    ];
+
+    String selectedReason = reasons.first;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (modalContext) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade300,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Semantics(
+                    header: true,
+                    label: 'Báo cáo bình luận vi phạm',
+                    child: Text(
+                      'Báo cáo bình luận vi phạm',
+                      style: GoogleFonts.inter(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF111827),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Bình luận: "${comment.content}"',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(fontSize: 13, color: Colors.grey.shade600),
+                  ),
+                  const Divider(height: 24),
+                  Text(
+                    'Chọn lý do báo cáo:',
+                    style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: const Color(0xFF111827)),
+                  ),
+                  const SizedBox(height: 8),
+                  Column(
+                    children: reasons.map((reason) {
+                      final isSelected = selectedReason == reason;
+                      return RadioListTile<String>(
+                        value: reason,
+                        groupValue: selectedReason,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          reason,
+                          style: GoogleFonts.inter(
+                            fontSize: 13.5,
+                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                            color: const Color(0xFF111827),
+                          ),
+                        ),
+                        activeColor: const Color(0xFFD97706),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setModalState(() {
+                              selectedReason = val;
+                            });
+                          }
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.of(modalContext).pop(),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          child: Text('Hủy', style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFFACC15),
+                            foregroundColor: const Color(0xFF111827),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          onPressed: () async {
+                            Navigator.of(modalContext).pop();
+                            await _submitCommentReport(comment.id, selectedReason);
+                          },
+                          child: Text('Gửi báo cáo', style: GoogleFonts.inter(fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  // Đệm dưới 110px để không bị nút AI Voice che khuất
+                  const SizedBox(height: 110),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _submitCommentReport(String commentId, String reason) async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return;
+
+    try {
+      final inserted = await SupabaseService.client
+          .from('comment_reports')
+          .insert({
+            'comment_id': commentId,
+            'reporter_id': userId,
+            'reason': reason,
+          })
+          .select('id')
+          .single();
+
+      final reportId = inserted['id'] as String?;
+
+      if (!mounted) return;
+      AppNotification.showSuccess(
+        context,
+        title: 'Báo cáo vi phạm',
+        message: 'Đã gửi báo cáo vi phạm thành công. Cảm ơn bạn đã phản hồi!',
+      );
+
+      if (reportId != null) {
+        unawaited(_triggerAutoModeration(reportId));
+      }
+    } catch (e) {
+      final errStr = e.toString();
+      if (errStr.contains('23505') || errStr.contains('unique constraint') || errStr.contains('comment_reports_comment_reporter_unique')) {
+        if (!mounted) return;
+        AppNotification.showInfo(
+          context,
+          title: 'Thông báo',
+          message: 'Bạn đã báo cáo bình luận này trước đó.',
+        );
+      } else {
+        if (!mounted) return;
+        AppNotification.showError(
+          context,
+          title: 'Gửi báo cáo thất bại',
+          message: '$e',
+        );
+      }
+    }
+  }
+
+  Future<void> _triggerAutoModeration(String reportId) async {
+    try {
+      final uris = [
+        Uri.parse('http://10.0.2.2:3000/api/reports/process-comment-report'),
+        Uri.parse('http://127.0.0.1:3000/api/reports/process-comment-report'),
+      ];
+
+      for (final uri in uris) {
+        try {
+          final res = await http.post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'reportId': reportId}),
+          ).timeout(const Duration(seconds: 2));
+          if (res.statusCode == 200) break;
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('Trigger auto moderation error: $e');
     }
   }
 
@@ -793,6 +2028,45 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     setState(() {
       _isLoadingRelated = true;
     });
+
+    // 1. Kiểm tra xem bài audio hiện tại có thuộc Lộ trình Cộng đồng nào không
+    try {
+      final missionRes = await SupabaseService.client
+          .from('community_missions')
+          .select('roadmap_id, order_index')
+          .eq('lesson_id', _lesson!.id)
+          .maybeSingle();
+
+      if (missionRes != null) {
+        final roadmapId = missionRes['roadmap_id'].toString();
+        final currentOrder = missionRes['order_index'] as int? ?? 0;
+
+        final nextMissionsRes = await SupabaseService.client
+            .from('community_missions')
+            .select('lesson_id, order_index, lessons(*, profiles!lessons_creator_id_fkey(full_name, avatar_url))')
+            .eq('roadmap_id', roadmapId)
+            .gt('order_index', currentOrder)
+            .order('order_index', ascending: true);
+
+        final roadmapNextLessons = <LessonModel>[];
+        for (final m in (nextMissionsRes as List)) {
+          final lMap = m['lessons'] as Map<String, dynamic>?;
+          if (lMap != null && lMap['id'] != null) {
+            roadmapNextLessons.add(LessonModel.fromJson(Map<String, dynamic>.from(lMap)));
+          }
+        }
+
+        if (mounted) {
+          setState(() {
+            _relatedLessons = roadmapNextLessons;
+            _isLoadingRelated = false;
+          });
+          return; // HOÀN TOÀN CHỈ HIỂN THỊ CÁC BÀI TIẾP THEO TRONG LỘ TRÌNH CỘNG ĐỒNG
+        }
+      }
+    } catch (e) {
+      debugPrint('Error loading community roadmap next lessons: $e');
+    }
 
     try {
       final topicId = int.tryParse(_lesson!.topicId);
@@ -975,29 +2249,90 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   Future<void> _saveCurrentProgress({bool completed = false}) async {
     if (_lesson == null) return;
 
-    _savedPositions[_currentLessonId] = _position;
-
     final userId = SupabaseService.currentUserId;
     if (userId == null) return;
 
     final lastPosition = _position.inSeconds;
     final durationSeconds = _duration.inSeconds;
 
+    final bool isCompleted = completed ||
+        _isCompleted ||
+        (durationSeconds > 0 && lastPosition >= durationSeconds - 2);
+
+    // Nếu bài học đã nghe hết -> reset vị trí lưu trong RAM về 0 để mở lại sẽ phát từ đầu
+    final savedSecs = isCompleted ? 0 : math.max(lastPosition, 0);
+    _savedPositions[_currentLessonId] = Duration(seconds: savedSecs);
+
     try {
       await SupabaseService.client.from('listening_history').insert({
         'user_id': userId,
         'lesson_id': _lesson!.id,
         'listened_duration_seconds': math.max(lastPosition, 0),
-        'last_position_seconds': math.max(lastPosition, 0),
-        'completed': completed || (durationSeconds > 0 && lastPosition >= durationSeconds),
+        'last_position_seconds': savedSecs,
+        'completed': isCompleted,
         'listened_at': DateTime.now().toUtc().toIso8601String(),
       });
+
+      // Đẩy dữ liệu vào user_interaction_logs
+      final listenedSecs = math.max(lastPosition, 0);
+      final ratio = durationSeconds > 0 ? (listenedSecs / durationSeconds) : 0.0;
+      unawaited(InteractionTracker.instance.logListen(
+        lessonId: _lesson!.id,
+        listenedSeconds: listenedSecs,
+        completionRatio: ratio,
+        playbackSpeed: _playbackSpeed,
+      ));
+
+      if (isCompleted) {
+        unawaited(InteractionTracker.instance.logComplete(
+          lessonId: _lesson!.id,
+          totalSeconds: durationSeconds,
+        ));
+      }
+
+      // Tích lũy điểm XP cho Cộng đồng thi đua mùa giải (Giới hạn 15,000 XP/ngày/Cộng đồng & 1 lần duy nhất)
+      if (isCompleted && _lesson?.creatorId != null && durationSeconds > 0) {
+        final xpRes = await CommunityService.instance.recordAudioLessonXp(
+          lessonId: _lesson!.id,
+          creatorId: _lesson!.creatorId,
+          durationSeconds: durationSeconds,
+        );
+        if (xpRes.success && xpRes.message != null && mounted) {
+          setState(() {
+            _isXpClaimed = true;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(xpRes.message!),
+              backgroundColor: const Color(0xFF00897B),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      }
     } catch (error) {
       debugPrint('Save listening history error: $error');
     }
   }
 
   Future<void> _togglePlayPause() async {
+    final isEnded = _isCompleted ||
+        _audioPlayer.processingState == ProcessingState.completed ||
+        (_duration > Duration.zero && _position >= _duration);
+
+    if (isEnded) {
+      await _audioPlayer.seek(Duration.zero);
+      if (mounted) {
+        setState(() {
+          _isCompleted = false;
+          _position = Duration.zero;
+        });
+      }
+      unawaited(_audioPlayer.play());
+      SemanticsService.announce('Đang phát lại audio từ đầu.', TextDirection.ltr);
+      return;
+    }
+
     if (_audioPlayer.playing) {
       await _audioPlayer.pause();
       await _saveCurrentProgress();
@@ -1007,6 +2342,19 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   }
 
   Future<void> _seekBySeconds(int offset) async {
+    if (_lesson?.isSeekDisabled == true) {
+      HapticFeedback.vibrate();
+      const msg = 'Bài học này thuộc Lộ trình Cộng đồng và được cài đặt Cấm Tua Audio.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(msg),
+          backgroundColor: Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      SemanticsService.announce(msg, TextDirection.ltr);
+      return;
+    }
     final target = _position + Duration(seconds: offset);
     final maxSeconds = _duration.inSeconds > 0 ? _duration.inSeconds : 0;
     final clampedSeconds = target.inSeconds.clamp(0, maxSeconds).toInt();
@@ -1161,18 +2509,16 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           appBar: AppBar(
             backgroundColor: _primaryBlue,
             leading: IconButton(
-              icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+              icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF111827)),
               onPressed: () => Navigator.of(context).pop(),
               tooltip: 'Quay lại',
             ),
             title: Text(
-              _lesson?.title ?? 'Audio',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleLarge?.copyWith(
-                color: Colors.white,
-                fontFamily: GoogleFonts.roboto().fontFamily,
-                fontWeight: FontWeight.w700,
+              'Đang phát audio',
+              style: GoogleFonts.inter(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: const Color(0xFF111827),
               ),
             ),
           ),
@@ -1187,29 +2533,30 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                     children: [
                       Expanded(
                         child: SingleChildScrollView(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               _buildPlayerCard(theme),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 8),
                               _buildMetaAndActions(theme),
-                              const SizedBox(height: 18),
+                              const SizedBox(height: 8),
                               _buildTabs(theme),
                             ],
                           ),
                         ),
                       ),
-                      Semantics(
-                        container: true,
-                        liveRegion: true,
-                        label: _currentTabIndex == 0
-                            ? 'Đang ở tab Bình luận'
-                            : 'Đang ở tab Audio liên quan',
-                        child: const SizedBox.shrink(),
-                      ),
-                    ],
-                  ),
+                        Semantics(
+                          container: true,
+                          liveRegion: true,
+                          label: _currentTabIndex == 0
+                              ? 'Đang ở tab Bình luận'
+                              : 'Đang ở tab Gợi ý',
+                          child: const SizedBox.shrink(),
+                        ),
+                      ],
+                    ),
           ),
         ),
         // ─── Voice Command Overlay (trên cùng Stack) ───────────────────
@@ -1228,6 +2575,85 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     );
   }
 
+  void _showSpeedSelectionModal() {
+    HapticFeedback.mediumImpact();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      isDismissible: true,
+      enableDrag: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade300,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Tốc độ phát audio',
+                    style: GoogleFonts.inter(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF111827),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  // Mức tốc độ phát (bao gồm 2.5x và 3.0x)
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0].map((speed) {
+                      final isSelected = (_playbackSpeed - speed).abs() < 0.01;
+                      return ChoiceChip(
+                        label: Text('${speed}x'),
+                        selected: isSelected,
+                        selectedColor: const Color(0xFFFACC15),
+                        backgroundColor: const Color(0xFFF3F4F6),
+                        labelStyle: GoogleFonts.inter(
+                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                          color: const Color(0xFF111827),
+                        ),
+                        onSelected: (_) async {
+                          _playbackSpeed = speed;
+                          await _audioPlayer.setSpeed(_playbackSpeed);
+                          HapticFeedback.mediumImpact();
+                          setModalState(() {});
+                          if (mounted) setState(() {});
+                          SemanticsService.announce(
+                            'Đã đổi tốc độ phát sang ${speed}x',
+                            TextDirection.ltr,
+                          );
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  // Đệm dưới rộng rãi (120px) để không bị nút AI Voice che khuất
+                  const SizedBox(height: 120),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _buildErrorView(String message) {
     return Center(
       child: Padding(
@@ -1242,181 +2668,495 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   }
 
   Widget _buildPlayerCard(ThemeData theme) {
-    final durationSeconds = _duration.inSeconds;
-    final positionSeconds = _position.inSeconds.clamp(
-      0,
-      durationSeconds > 0 ? durationSeconds : 0,
-    );
+    final descText = _lesson?.description?.trim() ?? '';
+    final hasLongDesc = descText.length > 80;
 
     return Semantics(
       container: true,
-      label: 'Trình phát audio',
+      label: 'Trình phát audio bài học ${_lesson?.title ?? ""}',
       child: Card(
         color: Colors.white,
         elevation: 2,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Tiêu đề bài học cỡ lớn
               Text(
                 _lesson?.title ?? '',
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontFamily: GoogleFonts.roboto().fontFamily,
-                  fontWeight: FontWeight.w700,
+                style: GoogleFonts.inter(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF111827),
+                  height: 1.3,
                 ),
               ),
               const SizedBox(height: 6),
-              InkWell(
-                onTap: _openCreatorChannel,
-                borderRadius: BorderRadius.circular(10),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
+
+              // Chỉ số lượt nghe & lượt thích & Thưởng XP
+              Builder(
+                builder: (context) {
+                  final durSec = _duration > Duration.zero ? _duration.inSeconds : (_lesson?.durationSeconds ?? 0);
+                  final expectedXp = (durSec * 1.9).round();
+
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      CircleAvatar(
-                        radius: 18,
-                        backgroundColor: const Color(0xFFE4E7F3),
-                        backgroundImage: _lesson?.creatorAvatarUrl?.isNotEmpty == true
-                            ? NetworkImage(_lesson!.creatorAvatarUrl!)
-                            : null,
-                        child: _lesson?.creatorAvatarUrl?.isNotEmpty == true
-                            ? null
-                            : Text(
-                                (_lesson?.creatorName?.trim().isNotEmpty == true
-                                        ? _lesson!.creatorName!
-                                        : 'K')
-                                    .characters
-                                    .first
-                                    .toUpperCase(),
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
+                            const Icon(Icons.headphones_rounded, size: 14, color: Color(0xFFD97706)),
+                            const SizedBox(width: 4),
                             Text(
-                              _lesson?.creatorName ?? 'Kênh chưa rõ',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall?.copyWith(
+                              '$_listenCount lượt nghe',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
                                 fontWeight: FontWeight.w700,
+                                color: const Color(0xFFD97706),
                               ),
-                            ),
-                            Text(
-                              '$_followerCount người theo dõi',
-                              style: theme.textTheme.bodySmall,
                             ),
                           ],
                         ),
                       ),
-                      const Icon(Icons.arrow_forward_ios_rounded, size: 14),
-                    ],
-                  ),
-                ),
-              ),
-              if (SupabaseService.currentUserId != null &&
-                  SupabaseService.currentUserId != _lesson?.creatorId)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Semantics(
-                    button: true,
-                    label: _isFollowingCreator
-                        ? 'Bỏ theo dõi kênh'
-                        : 'Theo dõi kênh',
-                    child: ElevatedButton.icon(
-                      onPressed: _isFollowLoading ? null : _toggleFollowCreator,
-                      icon: _isFollowLoading
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(
-                              _isFollowingCreator
-                                  ? Icons.check_circle_rounded
-                                  : Icons.person_add_alt_1_rounded,
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEE2E2),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.favorite_rounded, size: 14, color: Color(0xFFDC2626)),
+                            const SizedBox(width: 4),
+                            Text(
+                              '$_likeCount lượt thích',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFFDC2626),
+                              ),
                             ),
-                      label: Text(_isFollowingCreator ? 'Đang theo dõi' : 'Theo dõi'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _isFollowingCreator
-                            ? const Color(0xFF2A2A2A)
-                            : _primaryBlue,
-                        foregroundColor: Colors.white,
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+
+              // Mô tả audio hiển thị NGAY DƯỚI tiêu đề (có xử lý thu gọn/đọc thêm)
+              if (descText.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      descText,
+                      maxLines: _isDescriptionExpanded ? 10 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(
+                        fontSize: 13,
+                        color: const Color(0xFF4B5563),
+                        height: 1.35,
+                      ),
+                    ),
+                    if (hasLongDesc)
+                      InkWell(
+                        onTap: () {
+                          setState(() {
+                            _isDescriptionExpanded = !_isDescriptionExpanded;
+                          });
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            _isDescriptionExpanded ? 'Thu gọn mô tả' : 'Đọc thêm mô tả',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFFD97706),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
+
+              // Hàng thông tin kênh phát & Nút theo dõi rút gọn
+              Row(
+                children: [
+                  InkWell(
+                    onTap: _openCreatorChannel,
+                    borderRadius: BorderRadius.circular(20),
+                    child: CircleAvatar(
+                      radius: 20,
+                      backgroundColor: const Color(0xFFFACC15).withValues(alpha: 0.2),
+                      backgroundImage: _lesson?.creatorAvatarUrl?.isNotEmpty == true
+                          ? NetworkImage(_lesson!.creatorAvatarUrl!)
+                          : null,
+                      child: _lesson?.creatorAvatarUrl?.isNotEmpty == true
+                          ? null
+                          : Text(
+                              (_lesson?.creatorName?.trim().isNotEmpty == true
+                                      ? _lesson!.creatorName!
+                                      : 'K')
+                                  .characters
+                                  .first
+                                  .toUpperCase(),
+                              style: GoogleFonts.inter(
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFF111827),
+                              ),
+                            ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: InkWell(
+                      onTap: _openCreatorChannel,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _lesson?.creatorName ?? 'Kênh chưa rõ',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.inter(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF111827),
+                            ),
+                          ),
+                          Text(
+                            '$_followerCount người theo dõi',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ),
-              const SizedBox(height: 10),
-              Slider(
-                value: positionSeconds.toDouble(),
-                min: 0,
-                max: durationSeconds > 0 ? durationSeconds.toDouble() : 1,
-                onChanged: durationSeconds > 0
-                    ? (value) async {
-                        await _audioPlayer.seek(Duration(seconds: value.toInt()));
-                      }
-                    : null,
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(_formatDuration(_position), style: theme.textTheme.bodySmall),
-                  Text(_formatDuration(_duration), style: theme.textTheme.bodySmall),
+                  if (SupabaseService.currentUserId != null &&
+                      SupabaseService.currentUserId != _lesson?.creatorId)
+                    Semantics(
+                      button: true,
+                      label: _isFollowingCreator ? 'Bỏ Follow kênh' : 'Follow kênh',
+                      child: TextButton.icon(
+                        onPressed: _isFollowLoading ? null : _toggleFollowCreator,
+                        icon: _isFollowLoading
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Icon(
+                                _isFollowingCreator
+                                    ? Icons.check_circle_rounded
+                                    : Icons.person_add_alt_1_rounded,
+                                size: 18,
+                                color: _isFollowingCreator
+                                    ? Colors.grey.shade700
+                                    : const Color(0xFF111827),
+                              ),
+                        label: Text(
+                          _isFollowingCreator ? 'Đang Follow' : 'Follow',
+                          style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: _isFollowingCreator
+                                ? Colors.grey.shade700
+                                : const Color(0xFF111827),
+                          ),
+                        ),
+                        style: TextButton.styleFrom(
+                          backgroundColor: _isFollowingCreator
+                              ? const Color(0xFFF3F4F6)
+                              : const Color(0xFFFACC15),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 14),
+
+              if (_isCommunityRequired)
+                _buildCommunityLockOverlay()
+              else ...[
+                if (_lesson?.isSeekDisabled == true)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.shade50,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.amber.shade400),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.lock_clock, size: 14, color: Color(0xFFD97706)),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Bài học thuộc Lộ trình Cộng đồng — Cấm tua audio',
+                          style: GoogleFonts.inter(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: const Color(0xFFD97706),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                // Thanh Slider tua audio chuẩn Trợ năng (dùng StreamBuilder để tránh giật lag)
+                StreamBuilder<Duration>(
+                  stream: _audioPlayer.positionStream,
+                  initialData: _position,
+                  builder: (context, snapshot) {
+                    final currentPos = snapshot.data ?? Duration.zero;
+                    final durationSeconds = _duration.inSeconds;
+                    final positionSeconds = currentPos.inSeconds.clamp(
+                      0,
+                      durationSeconds > 0 ? durationSeconds : 0,
+                    );
+
+                    final isSeekable = durationSeconds > 0 && !(_lesson?.isSeekDisabled ?? false);
+
+                    return Column(
+                      children: [
+                        Semantics(
+                          slider: true,
+                          value: '${formatDurationSpoken(currentPos.inSeconds)} trên ${formatDurationSpoken(_duration.inSeconds)}',
+                          hint: isSeekable ? 'Vuốt lên hoặc xuống để tua bài học' : 'Bài học không cho phép tua',
+                          child: SliderTheme(
+                            data: SliderThemeData(
+                              trackHeight: 6,
+                              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
+                              activeTrackColor: const Color(0xFFFACC15),
+                              inactiveTrackColor: const Color(0xFFE5E7EB),
+                              thumbColor: isSeekable ? const Color(0xFF111827) : Colors.grey,
+                            ),
+                            child: Slider(
+                              value: positionSeconds.toDouble(),
+                              min: 0,
+                              max: durationSeconds > 0 ? durationSeconds.toDouble() : 1,
+                              onChanged: isSeekable
+                                  ? (value) async {
+                                      await _audioPlayer.seek(Duration(seconds: value.toInt()));
+                                    }
+                                  : null,
+                            ),
+                          ),
+                        ),
+                      ExcludeSemantics(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                _formatDuration(currentPos),
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF374151),
+                                ),
+                              ),
+                              Text(
+                                _formatDuration(_duration),
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF374151),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 14),
+
+              // Hàng nút điều khiển nghe nhạc cỡ lớn rộng rãi, khoảng cách thoáng
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   _buildControlButton(
                     icon: Icons.skip_previous_rounded,
                     semanticLabel: 'Audio trước đó',
+                    buttonSize: 44,
+                    iconSize: 24,
                     onPressed: _goToPreviousAudio,
                   ),
                   _buildControlButton(
                     icon: Icons.replay_10_rounded,
                     semanticLabel: 'Tua lùi 10 giây',
+                    buttonSize: 44,
+                    iconSize: 24,
                     onPressed: () => _seekBySeconds(-10),
                   ),
-                  _buildControlButton(
-                    icon: _isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
-                    semanticLabel: _isPlaying ? 'Tạm dừng' : 'Phát',
-                    buttonSize: 72,
-                    iconSize: 42,
-                    fillColor: _dangerRed,
-                    onPressed: _togglePlayPause,
+                  Builder(
+                    builder: (context) {
+                      final isEnded = _isCompleted ||
+                          _audioPlayer.processingState == ProcessingState.completed ||
+                          (_duration > Duration.zero && _position >= _duration);
+                      return _buildControlButton(
+                        icon: isEnded
+                            ? Icons.replay_rounded
+                            : (_isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                        semanticLabel: isEnded
+                            ? 'Phát lại audio từ đầu'
+                            : (_isPlaying ? 'Tạm dừng phát audio' : 'Bắt đầu phát audio'),
+                        buttonSize: 64,
+                        iconSize: 38,
+                        fillColor: const Color(0xFFFACC15),
+                        onPressed: _togglePlayPause,
+                      );
+                    },
                   ),
                   _buildControlButton(
                     icon: Icons.forward_10_rounded,
-                    semanticLabel: 'Tua tới 10 giây',
-                    onPressed: () => _seekBySeconds(10),
+                    semanticLabel: widget.isSeekDisabled ? 'Cấm tua audio trong chặng nhiệm vụ' : 'Tua tới 10 giây',
+                    buttonSize: 44,
+                    iconSize: 24,
+                    onPressed: widget.isSeekDisabled
+                        ? () async {
+                            SemanticsService.announce('Bài học chặng nhiệm vụ không cho phép tua audio.', TextDirection.ltr);
+                            await HapticFeedback.vibrate();
+                          }
+                        : () async => _seekBySeconds(10),
                   ),
                   _buildControlButton(
                     icon: Icons.skip_next_rounded,
                     semanticLabel: 'Audio tiếp theo',
+                    buttonSize: 44,
+                    iconSize: 24,
                     onPressed: _goToNextAudio,
                   ),
                 ],
               ),
+            ],
             ],
           ),
         ),
       ),
     );
   }
+
+  Widget _buildCommunityLockOverlay() {
+    final comm = _communityForAccess;
+    final commName = comm?.name ?? 'Cộng đồng';
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0C0A1C),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFFACC15), width: 1.5),
+        boxShadow: const [
+          BoxShadow(
+            color: Colors.black38,
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: const Color(0xFFFACC15).withValues(alpha: 0.2),
+              border: Border.all(color: const Color(0xFFFACC15), width: 1.5),
+            ),
+            child: const Center(
+              child: Icon(Icons.lock_rounded, color: Color(0xFFFACC15), size: 28),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'NỘI DUNG DÀNH RIÊNG CHO HỘI VIÊN',
+            style: GoogleFonts.lexend(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: const Color(0xFFFACC15),
+              letterSpacing: 1.0,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Bài học này thuộc về Cộng đồng "$commName". Vui lòng gia nhập Cộng đồng để mở khóa phát audio bài học.',
+            style: GoogleFonts.lexend(
+              fontSize: 13.5,
+              color: Colors.white,
+              height: 1.35,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              onPressed: _handleJoinCommunityFromAudioScreen,
+              icon: const Icon(Icons.group_add_rounded, color: Colors.black, size: 20),
+              label: Text(
+                '👥 Gia nhập Cộng đồng ngay',
+                style: GoogleFonts.lexend(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.black,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFFACC15),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                elevation: 2,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildControlButton({
     required IconData icon,
     required String semanticLabel,
     required Future<void> Function() onPressed,
-    double buttonSize = 52,
-    double iconSize = 28,
-    Color fillColor = _primaryBlue,
+    double buttonSize = 44,
+    double iconSize = 24,
+    Color fillColor = const Color(0xFFFACC15),
   }) {
     return Semantics(
       button: true,
@@ -1426,89 +3166,117 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         height: buttonSize,
         child: Material(
           color: fillColor,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(buttonSize / 2),
+          elevation: 2,
           child: InkWell(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(buttonSize / 2),
             onTap: () {
+              HapticFeedback.lightImpact();
               onPressed();
             },
-            child: Icon(icon, color: Colors.white, size: iconSize),
+            child: Icon(
+              icon,
+              color: const Color(0xFF111827),
+              size: iconSize,
+            ),
           ),
         ),
       ),
     );
   }
 
+  /// Thanh công cụ thao tác nhanh (Action Toolbar) — Hiển thị trọn vẹn 3 nút không bị khuất
   Widget _buildMetaAndActions(ThemeData theme) {
-    final lesson = _lesson!;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE5E3ED)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          // Nút Yêu thích
+          Semantics(
+            button: true,
+            label: _isFavorite ? 'Đã yêu thích bài học này' : 'Yêu thích bài học này',
+            child: TextButton.icon(
+              onPressed: _favoritePlaylistId == null ? null : _toggleFavorite,
+              icon: Icon(
+                _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                color: _isFavorite ? Colors.red : const Color(0xFF111827),
+                size: 22,
+              ),
+              label: Text(
+                _isFavorite ? 'Đã thích' : 'Yêu thích',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF111827),
+                ),
+              ),
+            ),
+          ),
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Mô tả audio',
-          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          lesson.description?.trim().isNotEmpty == true
-              ? lesson.description!
-              : 'Chưa có mô tả cho audio này.',
-          style: theme.textTheme.bodyMedium,
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            Semantics(
-              button: true,
-              label: _isFavorite
-                  ? 'Đã thêm vào playlist yêu thích, nhấn để bỏ'
-                  : 'Thêm vào playlist yêu thích',
-              child: ElevatedButton.icon(
-                onPressed: _favoritePlaylistId == null ? null : _toggleFavorite,
-                icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border),
-                label: Text(_isFavorite ? 'Đã yêu thích' : 'Yêu thích'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _isFavorite ? _dangerRed : _primaryBlue,
-                  foregroundColor: Colors.white,
+          // Nút Lưu Playlist (Rút gọn chữ "Lưu" để 3 nút hiển thị vừa vặn 100%)
+          Semantics(
+            button: true,
+            label: 'Thêm vào danh sách phát khác',
+            child: TextButton.icon(
+              onPressed: _showAddToPlaylistModal,
+              icon: const Icon(Icons.playlist_add_rounded, color: Color(0xFF111827), size: 22),
+              label: Text(
+                'Lưu',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF111827),
                 ),
               ),
             ),
-            Semantics(
-              button: true,
-              label: _isLiked ? 'Đã thích audio, nhấn để bỏ thích' : 'Thích audio',
-              child: ElevatedButton.icon(
-                onPressed: _toggleLike,
-                icon: Icon(_isLiked ? Icons.thumb_up : Icons.thumb_up_outlined),
-                label: Text('$_likeCount lượt thích'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _isLiked ? _dangerRed : _primaryBlue,
-                  foregroundColor: Colors.white,
+          ),
+
+          // Nút Tốc độ phát
+          Semantics(
+            button: true,
+            label: 'Tốc độ phát ${_playbackSpeed}x',
+            child: TextButton.icon(
+              onPressed: _showSpeedSelectionModal,
+              icon: const Icon(Icons.speed_rounded, color: Color(0xFF111827), size: 22),
+              label: Text(
+                '${_playbackSpeed}x',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF111827),
                 ),
               ),
             ),
-          ],
-        ),
-      ],
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildTabs(ThemeData theme) {
     return DefaultTabController(
-      length: 3,
+      length: 2,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           TabBar(
             controller: _tabController,
-            labelColor: _primaryBlue,
-            indicatorColor: _primaryBlue,
+            labelColor: const Color(0xFFD97706),
+            unselectedLabelColor: const Color(0xFF4B5563),
+            indicatorColor: const Color(0xFFD97706),
+            indicatorWeight: 3,
+            labelStyle: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700),
+            unselectedLabelStyle: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w500),
             tabs: const [
               Tab(text: 'Bình luận'),
-              Tab(text: 'Audio liên quan'),
-              Tab(text: 'Lịch sử làm bài'),
+              Tab(text: 'Audio gợi ý'),
             ],
           ),
           const SizedBox(height: 12),
@@ -1519,7 +3287,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
               children: [
                 _buildCommentsTab(theme),
                 _buildRelatedTab(theme),
-                _buildQuizAttemptsTab(theme),
               ],
             ),
           ),
@@ -1533,16 +3300,77 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
     return Column(
       children: [
-        if (commentsEnabled)
+        if (commentsEnabled) ...[
+          if (_replyingToComment != null)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF3C7),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFACC15), width: 1.5),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.reply_rounded, size: 18, color: Color(0xFFD97706)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Đang trả lời ${_replyingToComment!.userName ?? "người dùng"}',
+                      style: GoogleFonts.inter(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF92400E),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Semantics(
+                    button: true,
+                    label: 'Hủy trả lời bình luận',
+                    hint: 'Chạm đúp để hủy chế độ trả lời bình luận này',
+                    child: InkWell(
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        setState(() {
+                          _replyingToComment = null;
+                        });
+                        SemanticsService.announce('Đã hủy trả lời bình luận.', TextDirection.ltr);
+                      },
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        child: const Icon(Icons.close_rounded, size: 20, color: Color(0xFF92400E)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _commentController,
                   focusNode: _commentFocusNode,
-                  decoration: const InputDecoration(
-                    hintText: 'Nhập bình luận...',
-                    border: OutlineInputBorder(),
+                  style: GoogleFonts.inter(fontSize: 14, color: const Color(0xFF111827)),
+                  decoration: InputDecoration(
+                    hintText: _replyingToComment != null
+                        ? 'Nhập câu trả lời...'
+                        : 'Nhập bình luận...',
+                    hintStyle: GoogleFonts.inter(fontSize: 14, color: Colors.grey.shade500),
+                    filled: true,
+                    fillColor: Colors.white,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: Colors.grey.shade300),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(color: Color(0xFFFACC15), width: 2),
+                    ),
                     isDense: true,
                   ),
                   minLines: 1,
@@ -1552,40 +3380,118 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
               const SizedBox(width: 8),
               Semantics(
                 button: true,
+                label: 'Hỗ trợ viết bình luận bằng AI',
+                hint: 'Chạm đúp để nhờ AI hỗ trợ viết bình luận từ ý chính của bạn',
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Material(
+                    color: const Color(0xFF0C0A1C),
+                    shape: CircleBorder(
+                      side: BorderSide(color: const Color(0xFFFACC15), width: 1.5),
+                    ),
+                    elevation: 2,
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: _openAiCommentAssistantModal,
+                      child: const Center(
+                        child: Icon(Icons.auto_awesome_rounded, color: Color(0xFFFACC15), size: 22),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Semantics(
+                button: true,
                 label: 'Gửi bình luận',
-                child: IconButton(
-                  onPressed: _isSubmittingComment ? null : _submitComment,
-                  icon: _isSubmittingComment
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.send_rounded),
+                hint: 'Chạm đúp để gửi bình luận của bạn',
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Material(
+                    color: const Color(0xFFFACC15),
+                    shape: const CircleBorder(),
+                    elevation: 2,
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: _isSubmittingComment ? null : _submitComment,
+                      child: Center(
+                        child: _isSubmittingComment
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF111827)),
+                              )
+                            : const Icon(Icons.send_rounded, color: Color(0xFF111827), size: 22),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
           ),
+        ],
         if (!commentsEnabled)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Text(
               'Audio này đang tắt bình luận.',
-              style: theme.textTheme.bodyMedium,
+              style: GoogleFonts.inter(fontSize: 14, color: Colors.grey.shade700),
             ),
           ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         Expanded(
           child: _isLoadingComments
               ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
               : _commentThreads.isEmpty
               ? Center(
-                  child: Text('Chưa có bình luận nào.', style: theme.textTheme.bodyMedium),
+                  child: Text(
+                    'Chưa có bình luận nào.',
+                    style: GoogleFonts.inter(fontSize: 14, color: Colors.grey.shade600),
+                  ),
                 )
               : ListView.separated(
-                  itemCount: _commentThreads.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  physics: const BouncingScrollPhysics(),
+                  itemCount: _commentThreads.length + (_hasMoreComments ? 2 : 1),
+                  separatorBuilder: (_, index) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
+                    if (index == _commentThreads.length && _hasMoreComments) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Center(
+                          child: _isLoadingMoreComments
+                              ? const CircularProgressIndicator(color: _primaryBlue)
+                              : Semantics(
+                                  button: true,
+                                  label: 'Tải thêm 12 bình luận tiếp theo',
+                                  hint: 'Chạm đúp để xem thêm các bình luận trước đó',
+                                  child: OutlinedButton.icon(
+                                    onPressed: _loadMoreComments,
+                                    icon: const Icon(Icons.expand_more_rounded, color: _primaryBlue, size: 20),
+                                    label: Text(
+                                      'Tải thêm bình luận',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold,
+                                        color: _primaryBlue,
+                                      ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      side: const BorderSide(color: Color(0xFF00897B), width: 1.2),
+                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      );
+                    }
+
+                    if (index >= _commentThreads.length) {
+                      return const SizedBox(height: 90); // Safe bottom padding cho Mic button
+                    }
+
                     final thread = _commentThreads[index];
                     final repliesCount = thread.replies.length;
                     final isExpanded = _expandedThreadIds.contains(thread.parent.id);
@@ -1598,44 +3504,38 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                           comment: thread.parent,
                           isReply: false,
                           repliesCount: repliesCount,
+                          isExpanded: isExpanded,
+                          onToggleExpand: () {
+                            HapticFeedback.lightImpact();
+                            setState(() {
+                              if (isExpanded) {
+                                _expandedThreadIds.remove(thread.parent.id);
+                              } else {
+                                _expandedThreadIds.add(thread.parent.id);
+                              }
+                            });
+                            SemanticsService.announce(
+                              isExpanded
+                                  ? 'Đã ẩn $repliesCount phản hồi.'
+                                  : 'Đã mở $repliesCount phản hồi.',
+                              TextDirection.ltr,
+                            );
+                          },
                         ),
-                        if (repliesCount > 0)
-                          Padding(
-                            padding: const EdgeInsetsDirectional.fromSTEB(44, 2, 0, 6),
-                            child: TextButton.icon(
-                              onPressed: () {
-                                setState(() {
-                                  if (isExpanded) {
-                                    _expandedThreadIds.remove(thread.parent.id);
-                                  } else {
-                                    _expandedThreadIds.add(thread.parent.id);
-                                  }
-                                });
-                              },
-                              icon: Icon(
-                                isExpanded
-                                    ? Icons.keyboard_arrow_up_rounded
-                                    : Icons.keyboard_arrow_down_rounded,
-                                color: _primaryBlue,
-                              ),
-                              label: Text(
-                                isExpanded
-                                    ? 'Ẩn $repliesCount phản hồi'
-                                    : 'Xem $repliesCount phản hồi',
-                              ),
-                            ),
-                          ),
                         if (repliesCount > 0 && isExpanded)
                           Padding(
-                            padding: const EdgeInsetsDirectional.fromSTEB(32, 0, 0, 0),
+                            padding: const EdgeInsetsDirectional.fromSTEB(20, 4, 0, 0),
                             child: Column(
                               children: thread.replies
                                   .map(
-                                    (reply) => _buildCommentCard(
-                                      theme: theme,
-                                      comment: reply,
-                                      isReply: true,
-                                      repliesCount: 0,
+                                    (reply) => Padding(
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      child: _buildCommentCard(
+                                        theme: theme,
+                                        comment: reply,
+                                        isReply: true,
+                                        repliesCount: 0,
+                                      ),
                                     ),
                                   )
                                   .toList(),
@@ -1655,98 +3555,255 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     required CommentModel comment,
     required bool isReply,
     required int repliesCount,
+    bool isExpanded = false,
+    VoidCallback? onToggleExpand,
   }) {
     final userName = comment.userName?.trim().isNotEmpty == true
         ? comment.userName!
-        : 'NgÆ°á»i dÃ¹ng';
+        : 'Người dùng';
     final isChannelOwner = _lesson != null && comment.userId == _lesson!.creatorId;
     final isCurrentUser = SupabaseService.currentUserId == comment.userId;
-    final roleLabel = isChannelOwner ? 'Chủ kênh' : (isCurrentUser ? 'Bạn' : 'Người dùng');
-    final chipColor = isChannelOwner ? _primaryBlue : const Color(0xFFE8E8EE);
-    final chipTextColor = isChannelOwner ? Colors.white : Colors.black87;
+    final roleLabel = isChannelOwner ? 'Tác giả' : (isCurrentUser ? 'Bạn' : 'Người dùng');
+    
+    final chipBgColor = isChannelOwner
+        ? const Color(0xFFFEF3C7)
+        : (isCurrentUser ? const Color(0xFFE6F4F1) : const Color(0xFFF3F4F6));
+    final chipTextColor = isChannelOwner
+        ? const Color(0xFFD97706)
+        : (isCurrentUser ? const Color(0xFF00897B) : const Color(0xFF4B5563));
     final semanticReply =
         repliesCount > 0 ? ' Có $repliesCount bình luận con.' : '';
 
-    return Semantics(
-      container: true,
-      label: '$roleLabel $userName bÃ¬nh luáº­n: ${comment.content}.$semanticReply',
-      child: Container(
-        margin: EdgeInsetsDirectional.fromSTEB(isReply ? 10 : 0, 2, 0, 6),
-        padding: const EdgeInsetsDirectional.fromSTEB(0, 4, 0, 2),
-        decoration: BoxDecoration(
-          border: isReply
-              ? const Border(
-                  left: BorderSide(
-                    color: Color(0xFFCFD3DF),
-                    width: 2,
-                  ),
-                )
-              : null,
+    return Container(
+      margin: EdgeInsetsDirectional.fromSTEB(isReply ? 8 : 0, 2, 0, 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isReply ? const Color(0xFF00897B).withValues(alpha: 0.3) : const Color(0xFFE5E7EB),
+          width: isReply ? 1.5 : 1.0,
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            CircleAvatar(
-              radius: 16,
-              backgroundColor: isChannelOwner ? _primaryBlue : const Color(0xFFE4E7F3),
-              child: Text(
-                userName.characters.first.toUpperCase(),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: isChannelOwner ? Colors.white : Colors.black87,
-                  fontWeight: FontWeight.w700,
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x04000000),
+            blurRadius: 6,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: isChannelOwner ? _primaryBlue : const Color(0xFFE4E7F3),
+                child: Text(
+                  userName.characters.first.toUpperCase(),
+                  style: GoogleFonts.inter(
+                    color: isChannelOwner ? const Color(0xFF111827) : Colors.black87,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      Text(
-                        userName,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(
+                      label: '$roleLabel $userName. ${_formatRelativeTime(comment.createdAt)}. Nội dung bình luận: ${comment.content}. $semanticReply',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  userName,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF111827),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: chipBgColor,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  roleLabel,
+                                  style: GoogleFonts.inter(
+                                    color: chipTextColor,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                _formatRelativeTime(comment.createdAt),
+                                style: GoogleFonts.inter(
+                                  fontSize: 11,
+                                  color: const Color(0xFF6B7280),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            comment.content,
+                            style: GoogleFonts.inter(
+                              fontSize: 13.5,
+                              color: const Color(0xFF1F2937),
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: chipColor,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          roleLabel,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: chipTextColor,
-                            fontWeight: FontWeight.w700,
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Semantics(
+                          button: true,
+                          label: 'Trả lời bình luận của $userName',
+                          hint: 'Chạm hai lần để soạn câu trả lời cho $userName',
+                          child: InkWell(
+                            onTap: () => _startReplyToComment(comment),
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                              child: Text(
+                                'Trả lời',
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFFD97706),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                      Text(
-                        _formatRelativeTime(comment.createdAt),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: const Color(0xFF7A7F8E),
+                        if (repliesCount > 0 && onToggleExpand != null) ...[
+                          const SizedBox(width: 10),
+                          Semantics(
+                            button: true,
+                            label: isExpanded ? 'Ẩn $repliesCount phản hồi' : 'Xem $repliesCount phản hồi',
+                            hint: isExpanded
+                                ? 'Chạm hai lần để thu gọn danh sách câu trả lời'
+                                : 'Chạm hai lần để mở xem $repliesCount câu trả lời con',
+                            child: InkWell(
+                              onTap: onToggleExpand,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF3C7),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      isExpanded
+                                          ? Icons.keyboard_arrow_up_rounded
+                                          : Icons.keyboard_arrow_down_rounded,
+                                      size: 16,
+                                      color: const Color(0xFFD97706),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      isExpanded ? 'Ẩn $repliesCount phản hồi' : 'Xem $repliesCount phản hồi',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFFD97706),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                                const Spacer(),
+                                if (isCurrentUser)
+                                  Semantics(
+                                    button: true,
+                                    label: 'Xóa bình luận của bạn',
+                                    hint: 'Chạm đúp để xóa bình luận này',
+                                    child: InkWell(
+                                      onTap: () => _confirmDeleteOwnComment(comment.id),
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.delete_outline_rounded, size: 15, color: Color(0xFFDC2626)),
+                                            const SizedBox(width: 3),
+                                            Text(
+                                              'Xóa',
+                                              style: GoogleFonts.inter(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: const Color(0xFFDC2626),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Semantics(
+                                    button: true,
+                                    label: 'Báo cáo bình luận vi phạm',
+                                    hint: 'Chạm đúp để gửi báo cáo vi phạm bình luận này',
+                                    child: InkWell(
+                                      onTap: () => _showReportCommentModal(comment),
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.flag_outlined, size: 14, color: Color(0xFF6B7280)),
+                                            const SizedBox(width: 3),
+                                            Text(
+                                              'Báo cáo',
+                                              style: GoogleFonts.inter(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: const Color(0xFF6B7280),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    comment.content,
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                ],
+                ),
               ),
-            ),
-          ],
-        ),
-      ),
-    );
+            );
   }
 
   Widget _buildRelatedTab(ThemeData theme) {
@@ -1756,331 +3813,196 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
     if (_relatedLessons.isEmpty) {
       return Center(
-        child: Text('Chưa có audio liên quan.', style: theme.textTheme.bodyMedium),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.audiotrack_rounded, size: 48, color: Colors.grey),
+              const SizedBox(height: 12),
+              Text(
+                (widget.isSeekDisabled || (_lesson != null && (_lesson!.isSeekDisabled || _lesson!.isCommunityOnly)))
+                    ? '🎉 Bạn đang phát chặng cuối cùng của Lộ trình này!'
+                    : 'Chưa có audio gợi ý liên quan.',
+                style: GoogleFonts.lexend(fontSize: 15, color: Colors.grey.shade700),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
       );
     }
 
-    return ListView.separated(
-      itemCount: _relatedLessons.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
+    return ListView.builder(
+      physics: const BouncingScrollPhysics(),
+      itemCount: _relatedLessons.length + 1,
       itemBuilder: (context, index) {
+        if (index == _relatedLessons.length) {
+          return const SizedBox(height: 90); // Safe bottom padding cho Mic button
+        }
+
         final lesson = _relatedLessons[index];
 
-        return Semantics(
-          container: true,
-          button: true,
-          label: '${lesson.title}. Nhấn để mở audio này.',
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(lesson.title, style: theme.textTheme.titleMedium),
-            subtitle: Text(
-              '${lesson.creatorName ?? 'Kênh chưa rõ'} • ${lesson.topicName ?? 'Chủ đề chưa rõ'}',
-            ),
-            trailing: const Icon(Icons.play_circle_fill_rounded, color: _primaryBlue),
-            onTap: () => _openRelatedLesson(lesson.id),
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE5E7EB), width: 1.2),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x06000000),
+                blurRadius: 8,
+                offset: Offset(0, 2),
+              ),
+            ],
           ),
-        );
-      },
-    );
-  }
-  Future<void> _loadQuizAttempts() async {
-    final userId = SupabaseService.currentUserId;
-    if (userId == null || _lesson == null) return;
-
-    setState(() {
-      _isLoadingQuizAttempts = true;
-    });
-
-    try {
-      final response = await SupabaseService.client
-          .from('quiz_attempts')
-          .select('created_at, is_correct, question_id')
-          .eq('user_id', userId)
-          .eq('lesson_id', _lesson!.id)
-          .order('created_at', ascending: false);
-
-      final raw = response as List<dynamic>;
-      final grouped = _groupAttempts(raw);
-
-      if (!mounted) return;
-      setState(() {
-        _quizAttempts = grouped;
-      });
-    } catch (e) {
-      debugPrint('Error loading quiz attempts: $e');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isLoadingQuizAttempts = false;
-        });
-      }
-    }
-  }
-
-  List<QuizAttemptGroup> _groupAttempts(List<dynamic> rawAttempts) {
-    if (rawAttempts.isEmpty) return [];
-
-    final groups = <QuizAttemptGroup>[];
-    List<dynamic> currentGroup = [];
-    DateTime? lastTime;
-    final Set<dynamic> currentQuestionIds = {};
-
-    for (final attempt in rawAttempts) {
-      final time = DateTime.parse(attempt['created_at'] as String).toLocal();
-      final questionId = attempt['question_id'];
-      
-      if (lastTime == null) {
-        currentGroup.add(attempt);
-        currentQuestionIds.add(questionId);
-        lastTime = time;
-      } else {
-        final difference = lastTime.difference(time).abs();
-        
-        // Điều kiện tách nhóm: Khoảng cách > 5 phút HOẶC question_id đã có trong nhóm hiện hành (lượt làm bài trước đó)
-        if (difference.inMinutes > 5 || currentQuestionIds.contains(questionId)) {
-          groups.add(_createGroupFromAttempts(currentGroup));
-          currentGroup = [attempt];
-          currentQuestionIds.clear();
-          currentQuestionIds.add(questionId);
-        } else {
-          currentGroup.add(attempt);
-          currentQuestionIds.add(questionId);
-        }
-        lastTime = time;
-      }
-    }
-    if (currentGroup.isNotEmpty) {
-      groups.add(_createGroupFromAttempts(currentGroup));
-    }
-    return groups;
-  }
-
-  QuizAttemptGroup _createGroupFromAttempts(List<dynamic> attempts) {
-    final firstTime = DateTime.parse(attempts.first['created_at'] as String).toLocal();
-    int correct = 0;
-    for (final a in attempts) {
-      if (a['is_correct'] == true) {
-        correct++;
-      }
-    }
-    return QuizAttemptGroup(
-      dateTime: firstTime,
-      correctCount: correct,
-      totalCount: attempts.length,
-    );
-  }
-
-  String _formatDateTime(DateTime dt) {
-    final day = dt.day.toString().padLeft(2, '0');
-    final month = dt.month.toString().padLeft(2, '0');
-    final year = dt.year;
-    final hour = dt.hour.toString().padLeft(2, '0');
-    final minute = dt.minute.toString().padLeft(2, '0');
-    return 'Ngày $day/$month/$year lúc $hour:$minute';
-  }
-
-  Widget _buildQuizAttemptsTab(ThemeData theme) {
-    return Column(
-      children: [
-        Expanded(
-          child: _isLoadingQuizAttempts
-              ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
-              : _quizAttempts.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16.0),
-                    child: Text(
-                      'Bạn chưa thực hiện bài kiểm tra nào cho bài học này.',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: Colors.black54,
-                      ),
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  itemCount: _quizAttempts.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final group = _quizAttempts[index];
-                    final isExcellent = group.correctCount == group.totalCount;
-                    final formattedTime = _formatDateTime(group.dateTime);
-
-                    return Semantics(
-                      container: true,
-                      label: 'Lượt làm bài thứ ${index + 1}. $formattedTime. Kết quả đúng ${group.correctCount} trên ${group.totalCount} câu hỏi.',
-                      child: Card(
-                        color: Colors.white,
-                        elevation: 1,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                        child: ListTile(
-                          leading: Icon(
-                            isExcellent ? Icons.stars_rounded : Icons.check_circle_rounded,
-                            color: isExcellent ? Colors.amber : Colors.teal,
-                            size: 32,
-                          ),
-                          title: Text(
-                            'Đúng ${group.correctCount} / ${group.totalCount} câu',
-                            style: GoogleFonts.openSans(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                              color: isExcellent ? Colors.amber.shade900 : Colors.teal.shade900,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Material(
+              color: Colors.transparent,
+              child: Semantics(
+                container: true,
+                button: true,
+                label:
+                    'Audio gợi ý ${lesson.title}. ${lesson.creatorName != null ? "Kênh ${lesson.creatorName}." : ""} ${lesson.listenCount} lượt nghe. ${lesson.ratingCount} lượt thích. Thời lượng ${formatDurationSpoken(lesson.durationSeconds)}.',
+                hint: 'Chạm đúp để nghe bài học này.',
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  _openRelatedLesson(lesson.id);
+                },
+                child: ExcludeSemantics(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      _openRelatedLesson(lesson.id);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          // Icon Nút phát Vàng tròn nổi bật
+                          ExcludeSemantics(
+                            child: Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: const Color(0xFFFACC15),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFFFACC15).withValues(alpha: 0.35),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Color(0xFF111827),
+                                size: 28,
+                              ),
                             ),
                           ),
-                          subtitle: Text(
-                            formattedTime,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: Colors.black54,
+                          const SizedBox(width: 14),
+
+                          // Nội dung bài học
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  lesson.title,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: const Color(0xFF111827),
+                                    height: 1.25,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 6),
+
+                                // Tác giả / Kênh phát
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.record_voice_over_rounded,
+                                      size: 14,
+                                      color: Color(0xFF00897B),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Expanded(
+                                      child: Text(
+                                        lesson.creatorName ?? 'Kênh chưa rõ',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.inter(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: const Color(0xFF00897B),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+
+                                // Chỉ số lượt nghe, thích, thời lượng
+                                Row(
+                                  children: [
+                                    const Icon(Icons.headphones_rounded, size: 13, color: Color(0xFF111827)),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      '${lesson.listenCount}',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFF111827),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+
+                                    const Icon(Icons.favorite_rounded, size: 13, color: Color(0xFFDC2626)),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      '${lesson.ratingCount}',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFFDC2626),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+
+                                    const Icon(Icons.access_time_rounded, size: 13, color: Color(0xFF4B5563)),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      _formatDuration(Duration(seconds: lesson.durationSeconds)),
+                                      style: GoogleFonts.inter(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                        color: const Color(0xFF4B5563),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _checkForQuizAndPrompt() async {
-    try {
-      final response = await SupabaseService.client
-          .from('quiz_questions')
-          .select('id')
-          .eq('lesson_id', _currentLessonId)
-          .limit(1);
-      final list = response as List;
-      if (list.isNotEmpty && mounted) {
-        _showQuizPromptDialog();
-      }
-    } catch (e) {
-      debugPrint('Error checking quiz: $e');
-    }
-  }
-
-  void _showQuizPromptDialog() {
-    if (!mounted) return;
-    setState(() {
-      _isQuizPromptOpen = true;
-    });
-
-    final localTts = FlutterTts()..setLanguage('vi-VN')..setSpeechRate(0.5);
-    final promptText = 'Bài học đã kết thúc. Bạn có muốn thực hiện bài kiểm tra trắc nghiệm không? Chạm một lần vào nửa trên màn hình để đồng ý làm bài, chạm một lần vào nửa dưới màn hình để bỏ qua.';
-    localTts.speak(promptText);
-
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (BuildContext context) {
-        return WillPopScope(
-          onWillPop: () async => false, // không cho bấm back để đóng
-          child: Scaffold(
-            backgroundColor: Colors.black.withOpacity(0.85),
-            body: Column(
-              children: [
-                // Nửa trên: Đồng ý làm bài
-                Expanded(
-                  child: Semantics(
-                    label: 'Đồng ý làm bài kiểm tra. Nhấn một lần để bắt đầu.',
-                    button: true,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        localTts.stop();
-                        setState(() {
-                          _isQuizPromptOpen = false;
-                        });
-                        Navigator.of(context).pop(); // đóng dialog
-                        _voiceController.stopListeningForVolumeButton(); // tạm dừng phím âm lượng
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => QuizScreenWidget(lessonId: _currentLessonId),
-                          ),
-                        ).then((_) {
-                          // Bật lại khi quay về
-                          _voiceController.startListeningForVolumeButton();
-                          _loadQuizAttempts(); // Cập nhật lại lịch sử trắc nghiệm ngay lập tức!
-                        });
-                      },
-                      child: Container(
-                        color: const Color(0xFF1E293B),
-                        width: double.infinity,
-                        child: Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(Icons.check_circle_rounded, size: 80, color: Colors.green),
-                              const SizedBox(height: 16),
-                              Text(
-                                'ĐỒNG Ý LÀM BÀI',
-                                style: GoogleFonts.openSans(
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        ],
                       ),
                     ),
                   ),
                 ),
-                const Divider(height: 4, color: Colors.white24),
-                // Nửa dưới: Bỏ qua
-                Expanded(
-                  child: Semantics(
-                    label: 'Bỏ qua bài kiểm tra. Nhấn một lần để thoát ra.',
-                    button: true,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        localTts.stop();
-                        setState(() {
-                          _isQuizPromptOpen = false;
-                        });
-                        Navigator.of(context).pop(); // đóng dialog
-                      },
-                      child: Container(
-                        color: const Color(0xFF0F172A),
-                        width: double.infinity,
-                        child: Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(Icons.cancel_rounded, size: 80, color: Colors.red),
-                              const SizedBox(height: 16),
-                              Text(
-                                'BỎ QUA',
-                                style: GoogleFonts.openSans(
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         );
       },
-    ).then((_) {
-      if (mounted) {
-        setState(() {
-          _isQuizPromptOpen = false;
-        });
-      }
-    });
+    );
   }
 }
 
@@ -2094,15 +4016,193 @@ class _CommentThread {
   final List<CommentModel> replies;
 }
 
-class QuizAttemptGroup {
-  final DateTime dateTime;
-  final int correctCount;
-  final int totalCount;
-
-  QuizAttemptGroup({
-    required this.dateTime,
-    required this.correctCount,
-    required this.totalCount,
+class _AddToPlaylistSheet extends StatefulWidget {
+  const _AddToPlaylistSheet({
+    required this.lessonId,
+    required this.lessonTitle,
   });
+
+  final String lessonId;
+  final String lessonTitle;
+
+  @override
+  State<_AddToPlaylistSheet> createState() => _AddToPlaylistSheetState();
 }
 
+class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
+  static const Color _primaryYellow = Color(0xFFFACC15);
+  bool _isLoading = true;
+  List<Map<String, dynamic>> _playlists = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPlaylists();
+  }
+
+  Future<void> _loadPlaylists() async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return;
+
+    try {
+      final res = await SupabaseService.client
+          .from('playlists')
+          .select('id, name, is_default_favorite')
+          .eq('owner_id', userId)
+          .eq('is_default_favorite', false)
+          .order('created_at', ascending: false);
+
+      final list = List<Map<String, dynamic>>.from(res as List);
+      if (!mounted) return;
+      setState(() {
+        _playlists = list;
+        _isLoading = false;
+      });
+
+      if (_playlists.isNotEmpty) {
+        final names = _playlists.map((e) => e['name']?.toString() ?? '').where((n) => n.isNotEmpty).join(', ');
+        SystemSettingsManager.instance.speak(
+          'Đã mở danh sách phát. Bạn hiện có các danh sách: $names. Bạn muốn lưu bài học vào danh sách nào?',
+        );
+      } else {
+        SystemSettingsManager.instance.speak(
+          'Bạn chưa tạo danh sách phát riêng nào. Bạn có muốn tạo danh sách phát mới không?',
+        );
+      }
+    } catch (e) {
+      debugPrint('Error loading playlists for modal: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _addToPlaylist(String playlistId, String playlistName) async {
+    try {
+      final existing = await SupabaseService.client
+          .from('playlist_items')
+          .select('id')
+          .eq('playlist_id', playlistId)
+          .eq('lesson_id', widget.lessonId)
+          .maybeSingle();
+
+      if (existing != null) {
+        HapticFeedback.lightImpact();
+        if (!mounted) return;
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bài audio đã có trong danh sách phát "$playlistName"')),
+        );
+        SemanticsService.announce(
+          'Bài audio đã có trong danh sách phát $playlistName',
+          TextDirection.ltr,
+        );
+        return;
+      }
+
+      await SupabaseService.client.from('playlist_items').insert({
+        'playlist_id': playlistId,
+        'lesson_id': widget.lessonId,
+      });
+
+      HapticFeedback.mediumImpact();
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Đã thêm bài vào danh sách phát "$playlistName" thành công!')),
+      );
+      SemanticsService.announce(
+        'Đã thêm bài vào danh sách phát $playlistName thành công.',
+        TextDirection.ltr,
+      );
+    } catch (e) {
+      HapticFeedback.vibrate();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Thêm vào danh sách phát thất bại: $e')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            header: true,
+            label: 'Thêm bài học vào danh sách phát',
+            child: Text(
+              'Thêm vào danh sách phát',
+              style: textTheme.titleLarge?.copyWith(
+                fontFamily: GoogleFonts.inter().fontFamily,
+                fontWeight: FontWeight.bold,
+                fontSize: 20,
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            widget.lessonTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.bodyMedium?.copyWith(
+              fontFamily: GoogleFonts.inter().fontFamily,
+              color: Colors.grey.shade700,
+            ),
+          ),
+          const Divider(height: 24),
+          if (_isLoading)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(
+                child: CircularProgressIndicator(color: _primaryYellow),
+              ),
+            )
+          else if (_playlists.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Chưa có danh sách phát tạo riêng nào.'),
+            )
+          else
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: _playlists.length,
+                itemBuilder: (context, index) {
+                  final playlist = _playlists[index];
+                  final pId = playlist['id']?.toString() ?? '';
+                  final pName = playlist['name']?.toString() ?? 'Danh sách phát';
+
+                  return Semantics(
+                    button: true,
+                    label: 'Danh sách phát $pName',
+                    hint: 'Chạm đúp để thêm bài học vào danh sách phát này',
+                    child: ListTile(
+                      leading: const Icon(
+                        Icons.playlist_add_rounded,
+                        color: Color(0xFFD97706),
+                      ),
+                      title: Text(
+                        pName,
+                        style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+                      ),
+                      onTap: () => _addToPlaylist(pId, pName),
+                    ),
+                  );
+                },
+              ),
+            ),
+          // Đệm dưới 90px để tránh nút AI Voice che khuất nội dung
+          const SizedBox(height: 90),
+        ],
+      ),
+    );
+  }
+}
