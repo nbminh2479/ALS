@@ -89,6 +89,8 @@ class MyApp extends StatelessWidget {
         AppRoutes.profile: (_) => const ProfilePageWidget(),
         AppRoutes.settings: (_) => const HomePageWidget(),
         AppRoutes.search: (_) => const HomePageWidget(),
+        AppRoutes.playlist: (_) => const HomePageWidget(),
+        AppRoutes.notification: (_) => const HomePageWidget(),
         AppRoutes.history: (_) => const HistoryTabScreen(),
       },
       home: startupHome,

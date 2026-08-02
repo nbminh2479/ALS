@@ -39,10 +39,24 @@ class AppContextCollector {
     _visibleAudioTitles = List.from(titles);
   }
 
-  /// Lấy ID bài học theo vị trí chỉ số 0-indexed trong danh sách hiển thị
+  /// Lấy ID bài học theo vị trí chỉ số 0-indexed trong danh sách hiển thị hoặc lịch sử
   String? getLessonIdAtIndex(int index) {
     if (index >= 0 && index < _visibleAudioItems.length) {
       return _visibleAudioItems[index]['id']?.toString();
+    }
+    if (index >= 0 && index < _recentHistoryList.length) {
+      return _recentHistoryList[index]['id']?.toString();
+    }
+    return null;
+  }
+
+  /// Lấy Map chi tiết bài học theo vị trí chỉ số 0-indexed
+  Map<String, dynamic>? getLessonItemAtIndex(int index) {
+    if (index >= 0 && index < _visibleAudioItems.length) {
+      return _visibleAudioItems[index];
+    }
+    if (index >= 0 && index < _recentHistoryList.length) {
+      return _recentHistoryList[index];
     }
     return null;
   }
@@ -53,6 +67,32 @@ class AppContextCollector {
   }
 
   String? get continueListeningLessonId => _continueListeningLessonId;
+
+  List<Map<String, dynamic>> _recentHistoryList = [];
+
+  /// Cập nhật danh sách lịch sử nghe gần đây (Mới nhất ở index 0)
+  void setRecentHistory(List<Map<String, dynamic>> items) {
+    _recentHistoryList = List.from(items);
+    if (_recentHistoryList.isNotEmpty) {
+      _continueListeningLessonId = _recentHistoryList.first['id']?.toString();
+    }
+  }
+
+  /// Đẩy bài học vừa phát vào vị trí index 0 (mới nghe nhất)
+  void pushRecentHistory({required String id, required String title, String? creatorName}) {
+    _recentHistoryList.removeWhere((item) => item['id']?.toString() == id);
+    _recentHistoryList.insert(0, {
+      'id': id,
+      'title': title,
+      'creatorName': creatorName ?? '',
+    });
+    if (_recentHistoryList.length > 10) {
+      _recentHistoryList = _recentHistoryList.sublist(0, 10);
+    }
+    _continueListeningLessonId = id;
+  }
+
+  List<Map<String, dynamic>> get recentHistory => _recentHistoryList;
 
   /// Đặt thông tin bài học đang mở trong AudioScreen
   void setActivePlayingLesson({
@@ -70,6 +110,7 @@ class AppContextCollector {
     _playerState['currentTitle'] = title;
     _playerState['creatorId'] = creatorId;
     _playerState['creatorName'] = creatorName;
+    pushRecentHistory(id: id, title: title, creatorName: creatorName);
   }
 
   Map<String, dynamic>? get activePlayingLesson => _activePlayingLesson;
@@ -108,18 +149,31 @@ class AppContextCollector {
   List<Map<String, dynamic>> get visiblePlaylists => _visiblePlaylists;
   List<Map<String, dynamic>> get followedChannels => _followedChannels;
 
-  /// Lấy toàn bộ Map ngữ cảnh để gửi lên Server Gemini AI
+  /// Lấy toàn bộ Map ngữ cảnh để gửi lên Server Gemini AI (Rút gọn tối ưu dung lượng)
   Map<String, dynamic> collectPayload() {
     final payload = <String, dynamic>{
       'currentScreen': _currentScreen,
-      'visibleAudioTitles': _visibleAudioTitles,
+      'visibleAudioTitles': _visibleAudioTitles.take(15).toList(),
       'playerState': _playerState,
     };
+    if (_recentHistoryList.isNotEmpty) {
+      payload['recentHistory'] = _recentHistoryList.take(10).map((item) => {
+        'id': item['id']?.toString() ?? '',
+        'title': item['title']?.toString() ?? '',
+        'creatorName': item['creatorName']?.toString() ?? '',
+      }).toList();
+    }
     if (_visiblePlaylists.isNotEmpty) {
-      payload['visiblePlaylists'] = _visiblePlaylists;
+      payload['visiblePlaylists'] = _visiblePlaylists.take(10).map((p) => {
+        'id': p['id']?.toString() ?? '',
+        'name': (p['name'] ?? p['title'] ?? '').toString(),
+      }).toList();
     }
     if (_followedChannels.isNotEmpty) {
-      payload['followedChannels'] = _followedChannels;
+      payload['followedChannels'] = _followedChannels.take(10).map((c) => {
+        'id': c['id']?.toString() ?? '',
+        'name': (c['name'] ?? c['full_name'] ?? '').toString(),
+      }).toList();
     }
     if (_activePlayingLesson != null) {
       payload['activePlayingLesson'] = _activePlayingLesson;

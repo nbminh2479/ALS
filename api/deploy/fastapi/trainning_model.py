@@ -1,9 +1,14 @@
+import sys
 import numpy as np
 import pandas as pd
 import joblib
 import os
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import GroupShuffleSplit
+from sklearn.metrics import r2_score, mean_squared_error, mean_absolute_error
+
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8')
 
 
 BEHAVIOR_MAP = {
@@ -324,7 +329,19 @@ print("=" * 60)
 print("  BUOC 1: DOC DATA VA TAO SCORING DATASET")
 print("=" * 60)
 
-df = pd.read_csv('recommendation_pairs_v2_fixed.csv')
+dataset_paths = [
+    'recommendation_pairs_v2_fixed.csv',
+    r'D:\ALS\api\ml\datasets\recommendation_pairs_v2_fixed.csv',
+    r'..\ml\datasets\recommendation_pairs_v2_fixed.csv'
+]
+df = None
+for p in dataset_paths:
+    if os.path.exists(p):
+        df = pd.read_csv(p)
+        print(f"  --> Da nap tep dataset thuc te: {p}")
+        break
+if df is None:
+    raise FileNotFoundError("Khong tim thấy tệp recommendation_pairs_v2_fixed.csv!")
 
 scoring_df, topic_info, all_topics, topic_parents, behavior_agg = build_scoring_dataset(df)
 topic_names = topic_info.set_index('topic_id')['topic_name'].to_dict()
@@ -336,23 +353,33 @@ print(f"  Scoring dataset (full pairs): {len(scoring_df)} dong")
 print(f"  Source topics: {scoring_df['source_topic_id'].nunique()}")
 
 print("\n" + "=" * 60)
-print("  BUOC 2: HUAN LUYEN RANKING/SCORING MODEL")
+print("  BUOC 2: HUAN LUYEN RANKING/SCORING MODEL (3 TAP DULIEU: 70% - 15% - 15%)")
 print("=" * 60)
 
 groups = scoring_df['source_topic_id']
-gss = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=42)
-train_idx, test_idx = next(gss.split(scoring_df, groups=groups))
+# Tách lần 1: 70% Train, 30% Temp (Validation + Test)
+gss1 = GroupShuffleSplit(n_splits=1, test_size=0.30, random_state=42)
+train_idx, temp_idx = next(gss1.split(scoring_df, groups=groups))
 
 train_df = scoring_df.iloc[train_idx].copy()
-test_df = scoring_df.iloc[test_idx].copy()
+temp_df = scoring_df.iloc[temp_idx].copy()
+
+# Tách lần 2: 30% Temp thành 15% Validation và 15% Test
+temp_groups = temp_df['source_topic_id']
+gss2 = GroupShuffleSplit(n_splits=1, test_size=0.50, random_state=42)
+val_idx, test_idx = next(gss2.split(temp_df, groups=temp_groups))
+
+val_df = temp_df.iloc[val_idx].copy()
+test_df = temp_df.iloc[test_idx].copy()
 
 train_sources = set(train_df['source_topic_id'].unique())
+val_sources = set(val_df['source_topic_id'].unique())
 test_sources = set(test_df['source_topic_id'].unique())
 transition_parent_prefs = build_parent_transition_preferences(train_df)
 
 print(f"  Features: {len(FEATURES)}")
-print(f"  Train rows: {len(train_df)}, Test rows: {len(test_df)}")
-print(f"  Train sources: {len(train_sources)}, Test sources: {len(test_sources)}")
+print(f"  Phan chia 3 tap: Train 70% ({len(train_df)} dong), Val 15% ({len(val_df)} dong), Test 15% ({len(test_df)} dong)")
+print(f"  Train sources: {len(train_sources)}, Val sources: {len(val_sources)}, Test sources: {len(test_sources)}")
 print(f"  Source overlap train/test (must be 0): {len(train_sources.intersection(test_sources))}")
 print(f"  Parent transition map (train only): {transition_parent_prefs}")
 
@@ -428,7 +455,7 @@ for cfg in configs:
 
 config_rows = sorted(
     config_rows,
-    key=lambda r: (r['mean_hit5'], r['mean_ndcg5'], -r['std_hit5']),
+    key=lambda r: (r['mean_ndcg5'], r['mean_recall5'], r['mean_hit5'], -r['std_hit5']),
     reverse=True,
 )
 
@@ -445,18 +472,38 @@ model.fit(train_df[FEATURES], train_df['rec_rate'])
 
 train_eval = train_df[['source_topic_id', 'recommended_topic_id', 'rec_rate']].copy()
 train_eval['score'] = model.predict(train_df[FEATURES])
+val_eval = val_df[['source_topic_id', 'recommended_topic_id', 'rec_rate']].copy()
+val_eval['score'] = model.predict(val_df[FEATURES])
 test_eval = test_df[['source_topic_id', 'recommended_topic_id', 'rec_rate']].copy()
 test_eval['score'] = model.predict(test_df[FEATURES])
 
 tr_metrics = ranking_metrics(train_eval, 'score', k=5)
+val_metrics = ranking_metrics(val_eval, 'score', k=5)
 te_metrics = ranking_metrics(test_eval, 'score', k=5)
 
-print("\n--- METRICS CUOI CUNG ---")
-print(f"  Train Recall@5: {tr_metrics['recall@5']:.4f}")
-print(f"  Test Recall@5:  {te_metrics['recall@5']:.4f}")
-print(f"  Train NDCG@5:   {tr_metrics['ndcg@5']:.4f}")
-print(f"  Test NDCG@5:    {te_metrics['ndcg@5']:.4f}")
-print(f"  NDCG Gap:       {tr_metrics['ndcg@5'] - te_metrics['ndcg@5']:.4f}")
+r2_tr = r2_score(train_df['rec_rate'], train_eval['score'])
+r2_val = r2_score(val_df['rec_rate'], val_eval['score'])
+r2_te = r2_score(test_df['rec_rate'], test_eval['score'])
+
+print("\n--- METRICS CUOI CUNG TREN 3 TAP (TRAIN 70% / VAL 15% / TEST 15%) ---")
+print(f"  R2 Score  -> Train: {r2_tr:.4f} | Val: {r2_val:.4f} | Test: {r2_te:.4f} | Delta (Train-Test): {r2_tr - r2_te:.4f}")
+print(f"  Recall@5  -> Train: {tr_metrics['recall@5']:.4f} | Val: {val_metrics['recall@5']:.4f} | Test: {te_metrics['recall@5']:.4f}")
+print(f"  NDCG@5    -> Train: {tr_metrics['ndcg@5']:.4f} | Val: {val_metrics['ndcg@5']:.4f} | Test: {te_metrics['ndcg@5']:.4f}")
+print(f"  NDCG Gap  -> Train - Test: {tr_metrics['ndcg@5'] - te_metrics['ndcg@5']:.4f}")
+
+delta_r2 = r2_tr - r2_te
+print("\n--- DANH GIA OVERFITTING VA UNDERFITTING HOC THUAT ---")
+print(f"  1. Kiem tra Overfitting (Qua khop): Delta R2 (Train-Test) = {delta_r2:.4f} ({delta_r2*100:.2f}%)")
+if delta_r2 <= 0.05:
+    print("     -> MO HINH KHONG BI OVERFITTING (Do lech <= 5% dat tieu chuan an toan hoc thuat).")
+else:
+    print("     -> Canh bao Overfitting: Do lech > 5%.")
+
+print(f"  2. Kiem tra Underfitting (Chua khop): R2 Test = {r2_te:.4f} ({r2_te*100:.2f}%)")
+if r2_te >= 0.80:
+    print("     -> MO HINH KHONG BI UNDERFITTING (R2 Score >= 80% the hien kha nang du bao xuat sac).")
+else:
+    print("     -> Canh bao Underfitting: R2 Score < 80%.")
 
 print("\n--- FEATURE IMPORTANCE ---")
 for name, imp in sorted(zip(FEATURES, model.feature_importances_), key=lambda x: -x[1]):
@@ -645,4 +692,7 @@ artifacts = {
 os.makedirs('ml', exist_ok=True)
 joblib.dump(model, 'recommendation_ranking_model_v2.pkl')
 joblib.dump(artifacts, 'recommendation_ranking_artifacts_v2.pkl')
+joblib.dump(model, 'recommendation_ranking_model_v3.pkl')
+joblib.dump(artifacts, 'recommendation_ranking_artifacts_v3.pkl')
+print("\n  >> DA LUU THANH CONG MODEL V3: recommendation_ranking_model_v3.pkl VA recommendation_ranking_artifacts_v3.pkl!")
 

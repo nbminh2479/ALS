@@ -12,16 +12,19 @@ class SystemSettingsManager extends ChangeNotifier {
   static const String _prefSpeechRateKey = 'pref_ai_speech_rate';
   static const String _prefAiVoiceEnabledKey = 'pref_ai_voice_enabled';
   static const String _prefShowFloatingMicKey = 'pref_show_floating_mic';
+  static const String _prefNotificationsEnabledKey = 'pref_notifications_enabled';
 
   final FlutterTts _tts = FlutterTts()..setLanguage('vi-VN');
 
   double _speechRate = 1.0;
   bool _isAiVoiceEnabled = true;
   bool _showFloatingMic = true;
+  bool _isNotificationsEnabled = true;
 
   double get speechRate => _speechRate;
   bool get isAiVoiceEnabled => _isAiVoiceEnabled;
   bool get showFloatingMic => _showFloatingMic;
+  bool get isNotificationsEnabled => _isNotificationsEnabled;
   double get effectiveSpeechRate => (0.5 * _speechRate).clamp(0.1, 1.0);
 
   /// Khởi tạo và nạp cài đặt từ SharedPreferences
@@ -31,6 +34,7 @@ class SystemSettingsManager extends ChangeNotifier {
       _speechRate = prefs.getDouble(_prefSpeechRateKey) ?? 1.0;
       _isAiVoiceEnabled = prefs.getBool(_prefAiVoiceEnabledKey) ?? true;
       _showFloatingMic = prefs.getBool(_prefShowFloatingMicKey) ?? true;
+      _isNotificationsEnabled = prefs.getBool(_prefNotificationsEnabledKey) ?? true;
       await _tts.setLanguage('vi-VN');
       await _tts.setSpeechRate(effectiveSpeechRate);
       notifyListeners();
@@ -41,7 +45,7 @@ class SystemSettingsManager extends ChangeNotifier {
 
   /// Phát âm thanh giọng đọc TTS đồng bộ tốc độ và kiểm tra cài đặt Bật/Tắt
   Future<void> speak(String text) async {
-    if (!_isAiVoiceEnabled || text.trim().isEmpty) return;
+    if (text.trim().isEmpty) return;
     try {
       await _tts.stop();
       await Future.delayed(const Duration(milliseconds: 50));
@@ -55,14 +59,19 @@ class SystemSettingsManager extends ChangeNotifier {
 
   /// Phát âm thanh giọng đọc TTS và CHỜ CHO ĐẾN KHI ĐỌC XONG HẲN CÂU mới hoàn thành
   Future<void> speakAndWait(String text, {Duration maxWait = const Duration(seconds: 4)}) async {
-    if (!_isAiVoiceEnabled || text.trim().isEmpty) return;
+    if (text.trim().isEmpty) return;
     try {
       await _tts.stop();
       await Future.delayed(const Duration(milliseconds: 50));
       await _tts.setLanguage('vi-VN');
       await _tts.setSpeechRate(effectiveSpeechRate);
-      await _tts.awaitSpeakCompletion(true);
-      await _tts.speak(text).timeout(maxWait, onTimeout: () => 1);
+      await _tts.speak(text);
+
+      // Đợi ước tính thời gian đọc thực tế qua loa (khoảng 70ms / ký tự dựa theo tốc độ)
+      final rateFactor = effectiveSpeechRate > 0 ? effectiveSpeechRate : 0.5;
+      final msPerChar = (50 / rateFactor).round();
+      final estimatedMs = (text.length * msPerChar).clamp(600, maxWait.inMilliseconds);
+      await Future.delayed(Duration(milliseconds: estimatedMs));
     } catch (e) {
       debugPrint('[SystemSettingsManager] speakAndWait error: $e');
     }
@@ -118,6 +127,20 @@ class SystemSettingsManager extends ChangeNotifier {
       await HapticFeedback.mediumImpact();
     } catch (e) {
       debugPrint('[SystemSettingsManager] Save Show Floating Mic error: $e');
+    }
+  }
+
+  /// Bật / Tắt Thông báo bài học & Lộ trình hệ thống
+  Future<void> setNotificationsEnabled(bool enabled) async {
+    _isNotificationsEnabled = enabled;
+    notifyListeners();
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefNotificationsEnabledKey, enabled);
+      await HapticFeedback.mediumImpact();
+    } catch (e) {
+      debugPrint('[SystemSettingsManager] Save Notifications Enabled error: $e');
     }
   }
 }

@@ -50,6 +50,8 @@ class _HomePageWidgetState extends State<HomePageWidget>
     'favorite_tab': 1,
     'community_tab': 2,
     'channel_tab': 3,
+    'playlist_tab': 3,
+    'playlist': 3,
     'history_tab': 4,
   };
 
@@ -136,6 +138,9 @@ class _HomePageWidgetState extends State<HomePageWidget>
     if (result.isNavigate) {
       final tabIndex = _targetToTabIndex[result.target];
       if (tabIndex != null) {
+        if (tabIndex == 0) {
+          GlobalSearchController.instance.clearSearch();
+        }
         setState(() {
           _currentTabIndex = tabIndex;
           _lastAnnouncedTabIndex = tabIndex;
@@ -460,7 +465,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
     final tabLabel = label == 'Kênh follow' ? 'Kênh nội dung' : label;
 
     void selectTab() {
-      if (index == 0 && GlobalSearchController.instance.isSearchActive.value) {
+      if (index == 0) {
         GlobalSearchController.instance.clearSearch();
       }
       if (_currentTabIndex == index) return;

@@ -702,13 +702,15 @@ class _HomeTabState extends State<HomeTab>
     AppContextCollector.instance.setCurrentScreen('home_tab');
     AppContextCollector.instance.setVisibleAudioItems(_baseLessons);
     setState(() {
+      _selectedTopicId = null;
       _searchQuery = '';
       _isSearchSubmitted = false;
       _searchCreatorResults = [];
       _searchLessonResults = [];
       _lessons = _baseLessons;
     });
-    SemanticsService.announce('Đã đóng kết quả tìm kiếm, trở về trang chủ', TextDirection.ltr);
+    _loadHomeDataFast();
+    SemanticsService.announce('Đã làm mới và trở về trang chủ', TextDirection.ltr);
   }
 
   String _cleanVoiceQuery(String rawQuery) {

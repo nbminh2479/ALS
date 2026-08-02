@@ -15,6 +15,7 @@ import '../../config/routes/app_routes.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/voice_command_service.dart';
 import '../../core/utils/app_navigator.dart';
+import '../../data/models/lesson_model.dart';
 import '../screens/audio/audio_screen.dart';
 import 'voice_command_overlay.dart';
 
@@ -43,6 +44,8 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     'community': 2,
     'channel_tab': 3,
     'channel': 3,
+    'playlist_tab': 3,
+    'playlist': 3,
     'settings_tab': 4,
     'settings': 4,
   };
@@ -57,9 +60,6 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
       onStateChanged: (state) {
         if (!mounted) return;
         setState(() {});
-        if (state == VoiceCommandState.listening) {
-          SystemSettingsManager.instance.stop();
-        }
       },
       onNavigationResult: _handleGlobalVoiceNavigation,
       onError: (msg) {
@@ -85,26 +85,42 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
 
   Future<void> _checkAndRequestMicPermissionOnFirstLaunch() async {
     try {
-      final status = await Permission.microphone.status;
-      if (!status.isGranted) {
-        debugPrint('[MicPermission] Requesting microphone permission on app launch...');
+      // 1. Xin quyền Micro cho Voice Command & Nút Mic AI rảnh tay
+      final micStatus = await Permission.microphone.status;
+      if (!micStatus.isGranted) {
+        debugPrint('[Permission] Requesting microphone permission on app launch...');
         final result = await Permission.microphone.request();
         if (result.isGranted) {
-          debugPrint('[MicPermission] Permission granted!');
+          debugPrint('[Permission] Microphone permission granted!');
           SemanticsService.announce(
             'Đã cấp quyền Micro thành công. Bạn có thể sử dụng tính năng điều hướng bằng giọng nói và nút Mic AI rảnh tay!',
             TextDirection.ltr,
           );
         } else {
-          debugPrint('[MicPermission] Permission denied.');
+          debugPrint('[Permission] Microphone permission denied.');
           SemanticsService.announce(
             'Vui lòng cấp quyền Micro trong Cài đặt thiết bị để ứng dụng hỗ trợ bạn điều hướng rảnh tay bằng giọng nói.',
             TextDirection.ltr,
           );
         }
       }
+
+      // 2. Xin quyền Thông báo cho Bài học mới & Lộ trình chưa hoàn thành
+      final notifStatus = await Permission.notification.status;
+      if (!notifStatus.isGranted) {
+        debugPrint('[Permission] Requesting notification permission on app launch...');
+        final result = await Permission.notification.request();
+        if (result.isGranted) {
+          debugPrint('[Permission] Notification permission granted!');
+          await SystemSettingsManager.instance.setNotificationsEnabled(true);
+          SemanticsService.announce(
+            'Đã bật thông báo bài học mới và nhắc nhở lộ trình thành công.',
+            TextDirection.ltr,
+          );
+        }
+      }
     } catch (e) {
-      debugPrint('[MicPermission] Error checking mic permission: $e');
+      debugPrint('[Permission] Error checking permissions: $e');
     }
   }
 
@@ -136,13 +152,25 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
   @override
   void onPlayIndex(int index) {
     debugPrint('[GlobalVoiceWrapper] Playing audio index: $index');
-    final lessonId = AppContextCollector.instance.getLessonIdAtIndex(index);
+    final item = AppContextCollector.instance.getLessonItemAtIndex(index);
+    final lessonId = item?['id']?.toString() ?? AppContextCollector.instance.getLessonIdAtIndex(index);
     if (lessonId != null) {
       final navState = AppNavigator.navigatorKey.currentState;
       if (navState != null) {
+        LessonModel? initialLesson;
+        if (item != null) {
+          try {
+            initialLesson = LessonModel.fromJson(item);
+          } catch (_) {}
+        }
         navState.push(
           MaterialPageRoute(
-            builder: (_) => AudioScreenWidget(lessonId: lessonId),
+            builder: (_) => AudioScreenWidget(
+              lessonId: lessonId,
+              initialLesson: initialLesson,
+              initialListenCount: (item?['listen_count'] as num?)?.toInt(),
+              initialLikeCount: (item?['like_count'] as num?)?.toInt(),
+            ),
           ),
         );
       }
@@ -211,6 +239,11 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
           AppNavigator.homeTabIndexNotifier.value = tabIndex;
           AppContextCollector.instance.setCurrentScreen(target);
 
+          // Nếu về Trang chủ (tabIndex == 0), xóa từ khóa tìm kiếm và làm mới trang chủ
+          if (tabIndex == 0) {
+            GlobalSearchController.instance.clearSearch();
+          }
+
           // Pop các màn hình con (AudioScreen...) để trở về HomePage ngay lập tức
           if (navState != null && navState.canPop()) {
             navState.popUntil((route) => route.settings.name == AppRoutes.home || route.isFirst);
@@ -224,6 +257,7 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
             'settings_tab': AppRoutes.settings,
             'search_tab': AppRoutes.search,
             'playlist_tab': AppRoutes.playlist,
+            'playlist': AppRoutes.playlist,
             'history_tab': AppRoutes.history,
             'history': AppRoutes.history,
           };

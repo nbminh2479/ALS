@@ -373,6 +373,16 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     if (_historyIndex > 0) {
       _historyIndex--;
       _loadLessonById(_lessonHistory[_historyIndex], restoreFromSession: true, addToHistory: false);
+    } else {
+      final recentHistory = AppContextCollector.instance.recentHistory;
+      if (recentHistory.length > 1) {
+        final prevLessonId = recentHistory[1]['id']?.toString();
+        if (prevLessonId != null && prevLessonId.isNotEmpty && prevLessonId != _currentLessonId) {
+          _loadLessonById(prevLessonId, restoreFromSession: false);
+          return;
+        }
+      }
+      SemanticsService.announce('Không có bài học nghe trước đó trong lịch sử.', TextDirection.ltr);
     }
   }
 
@@ -2122,6 +2132,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           .filter('topic_id', 'in', '(${topicIds.join(',')})')
           .eq('is_approved', true)
           .eq('is_hidden', false)
+          .eq('is_community_only', false)
           .neq('id', _lesson!.id)
           .order('created_at', ascending: false)
           .limit(15);
@@ -2219,6 +2230,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           .select('*, profiles!lessons_creator_id_fkey(full_name, avatar_url), topics(name)')
           .eq('is_approved', true)
           .eq('is_hidden', false)
+          .eq('is_community_only', false)
           .neq('id', _lesson!.id);
 
       if (parsedTopicId != null) {

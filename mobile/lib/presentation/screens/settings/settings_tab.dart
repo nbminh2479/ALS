@@ -47,6 +47,7 @@ class _SettingsTabState extends State<SettingsTab>
 
   bool _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
   bool _showFloatingMic = SystemSettingsManager.instance.showFloatingMic;
+  bool _isNotificationsEnabled = SystemSettingsManager.instance.isNotificationsEnabled;
   double _speechRate = SystemSettingsManager.instance.speechRate; // 0.75, 1.0, 1.25, 1.5, 2.0
 
   final List<double> _speechRateOptions = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -75,6 +76,7 @@ class _SettingsTabState extends State<SettingsTab>
       _speechRate = SystemSettingsManager.instance.speechRate;
       _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
       _showFloatingMic = SystemSettingsManager.instance.showFloatingMic;
+      _isNotificationsEnabled = SystemSettingsManager.instance.isNotificationsEnabled;
     });
   }
 
@@ -85,6 +87,7 @@ class _SettingsTabState extends State<SettingsTab>
       setState(() {
         _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
         _showFloatingMic = SystemSettingsManager.instance.showFloatingMic;
+        _isNotificationsEnabled = SystemSettingsManager.instance.isNotificationsEnabled;
         _speechRate = SystemSettingsManager.instance.speechRate;
       });
     } catch (e) {
@@ -593,6 +596,39 @@ class _SettingsTabState extends State<SettingsTab>
                         value: _showFloatingMic,
                         activeTrackColor: _amberDark,
                         onChanged: _saveShowFloatingMic,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Bật / Tắt Thông báo bài học & Lộ trình
+                    Semantics(
+                      label: 'Bật hoặc tắt thông báo bài học mới và nhắc nhở lộ trình',
+                      selected: _isNotificationsEnabled,
+                      child: SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          'Thông báo bài học & Lộ trình',
+                          style: GoogleFonts.inter(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: _textDark,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Nhận thông báo bài học mới từ chủ kênh và nhắc nhở 24h khi lộ trình chưa hoàn thành',
+                          style: GoogleFonts.inter(fontSize: 13.5, color: Colors.grey.shade600),
+                        ),
+                        value: _isNotificationsEnabled,
+                        activeTrackColor: _amberDark,
+                        onChanged: (val) async {
+                          HapticFeedback.mediumImpact();
+                          setState(() {
+                            _isNotificationsEnabled = val;
+                          });
+                          await SystemSettingsManager.instance.setNotificationsEnabled(val);
+                          final msg = val ? 'Đã bật thông báo bài học và lộ trình' : 'Đã tắt thông báo bài học và lộ trình';
+                          SemanticsService.announce(msg, TextDirection.ltr);
+                        },
                       ),
                     ),
                     const SizedBox(height: 12),

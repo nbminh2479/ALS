@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../core/services/voice_command_service.dart';
 import 'app_context_collector.dart';
@@ -67,11 +68,15 @@ class VoiceCommandController extends ChangeNotifier {
 
   final VoiceCommandService _service = VoiceCommandService.instance;
   final AudioRecorder _audioRecorder = AudioRecorder();
+  final stt.SpeechToText _speechToText = stt.SpeechToText();
 
   VolumeButtonDetector? _volumeDetector;
   VoiceCommandState _state = VoiceCommandState.idle;
   String? _recordFilePath;
   bool _isDisposed = false;
+
+  bool _isSttInitialized = false;
+  String _sttRecognizedWords = '';
 
   StreamSubscription<Amplitude>? _amplitudeSubscription;
   DateTime? _recordingStartTime;
@@ -121,44 +126,53 @@ class VoiceCommandController extends ChangeNotifier {
     _volumeDetector?.dispose();
     _volumeDetector = null;
     _audioRecorder.dispose();
+    try {
+      if (_speechToText.isListening) {
+        _speechToText.stop();
+      }
+    } catch (_) {}
     super.dispose();
   }
 
   /// Callback toàn cục được gọi mỗi khi AI Voice bắt đầu lắng nghe
   static VoidCallback? onVoiceActivated;
 
+  bool _isRecorderBusy = false;
+
   // ─── Volume button callback ────────────────────────────────────────────────
   Future<void> _onVolumeButtonActivated() async {
-    if (_state != VoiceCommandState.idle) {
+    if (_state != VoiceCommandState.idle || _isRecorderBusy) {
       debugPrint(
-        '[VoiceCommandController] Ignoring activation — state=$_state',
+        '[VoiceCommandController] Ignoring rapid activation spam — state=$_state, busy=$_isRecorderBusy',
       );
       return;
     }
+    _isRecorderBusy = true;
 
-    // Dừng ngay lập tức mọi giọng đọc TTS đang phát trên hệ thống
     try {
-      await SystemSettingsManager.instance.stopTts();
-    } catch (e) {
-      debugPrint(
-        '[VoiceCommandController] Error stopping TTS on mic activate: $e',
-      );
-    }
+      // Dừng ngay lập tức mọi giọng đọc TTS đang phát trên hệ thống trước khi bắt đầu luồng mới
+      try {
+        await SystemSettingsManager.instance.stopTts();
+      } catch (e) {
+        debugPrint(
+          '[VoiceCommandController] Error stopping TTS on mic activate: $e',
+        );
+      }
 
-    // Kích hoạt callback dừng tất cả trình phát âm thanh khác
-    onVoiceActivated?.call();
+      // Kích hoạt callback dừng tất cả trình phát âm thanh khác
+      onVoiceActivated?.call();
 
-    if (await _audioRecorder.hasPermission()) {
       _setState(VoiceCommandState.listening);
-      _recordingStartTime = DateTime.now();
 
+      // 1. Phản hồi rung mạnh + âm báo Click + Giọng đọc "Đang bật chế độ điều khiển bằng giọng nói."
       await HapticFeedback.heavyImpact();
+      try {
+        await SystemSound.play(SystemSoundType.click);
+      } catch (_) {}
+      unawaited(SystemSettingsManager.instance.speak('Đang bật chế độ điều khiển bằng giọng nói.'));
 
-      // Giọng đọc TTS phản hồi khi kích hoạt chế độ điều khiển bằng giọng nói thành công - CHỜ ĐỌC XONG HẲN
-      await SystemSettingsManager.instance.speakAndWait('Đang bật chế độ điều khiển bằng giọng nói.');
-
-      // Chờ 150ms đệm im lặng tuyệt đối trước khi bật micro thu âm
-      await Future.delayed(const Duration(milliseconds: 150));
+      // 2. Đánh dấu mốc thời gian thu âm thực tế của người dùng
+      _recordingStartTime = DateTime.now();
 
       // Hủy timer cũ nếu có
       _safetyTimer?.cancel();
@@ -173,19 +187,43 @@ class VoiceCommandController extends ChangeNotifier {
       _amplitudeSubscription?.cancel();
       _amplitudeSubscription = null;
 
-      final dir = await getTemporaryDirectory();
-      _recordFilePath = '${dir.path}/voice_cmd.wav';
-
-      await _audioRecorder.start(
-        const RecordConfig(
-          encoder: AudioEncoder.wav,
-          sampleRate: 16000,
-          numChannels: 1,
-        ),
-        path: _recordFilePath!,
-      );
-    } else {
-      _handleError('Ứng dụng cần quyền ghi âm để sử dụng tính năng này.');
+      _sttRecognizedWords = '';
+      // 3. KÍCH HOẠT GOOGLE STT ENGINE NGAY LẬP TỨC (< 100ms) KHÔNG ĐỂ ĐỘ TRỄ
+      try {
+        if (!_isSttInitialized) {
+          _isSttInitialized = await _speechToText.initialize(
+            onStatus: (status) => debugPrint('[VoiceCommand Native STT Status] $status'),
+            onError: (error) => debugPrint('[VoiceCommand Native STT Error] $error'),
+          );
+        }
+        if (_isSttInitialized) {
+          await _speechToText.listen(
+            listenOptions: stt.SpeechListenOptions(
+              localeId: 'vi_VN',
+              listenMode: stt.ListenMode.dictation,
+              cancelOnError: false,
+              partialResults: true,
+            ),
+            onResult: (result) {
+              final words = result.recognizedWords.trim();
+              if (words.isNotEmpty) {
+                _sttRecognizedWords = words;
+                debugPrint('🎤 [VoiceCommand STT Partial Text]: "$_sttRecognizedWords"');
+              }
+            },
+          );
+        } else {
+          _handleError('Thiết bị chưa cấp quyền hoặc không hỗ trợ nhận diện giọng nói Google.');
+        }
+      } catch (sttErr) {
+        debugPrint('[VoiceCommand Native STT Init Error] $sttErr');
+        _handleError('Không thể khởi tạo nhận diện giọng nói: $sttErr');
+      }
+    } catch (e) {
+      debugPrint('[VoiceCommandController] Start recorder error: $e');
+      _setState(VoiceCommandState.idle);
+    } finally {
+      _isRecorderBusy = false;
     }
   }
 
@@ -193,7 +231,9 @@ class VoiceCommandController extends ChangeNotifier {
     // Giải phóng cờ ghi âm native Android ngay lập tức để sẵn sàng cho lần bấm tiếp theo
     VolumeButtonDetector.resetAndroidRecordingState();
 
-    if (_state != VoiceCommandState.listening) return;
+    if (_state != VoiceCommandState.listening && _state != VoiceCommandState.processing) {
+      return;
+    }
 
     _safetyTimer?.cancel();
     _safetyTimer = null;
@@ -201,42 +241,40 @@ class VoiceCommandController extends ChangeNotifier {
     _amplitudeSubscription?.cancel();
     _amplitudeSubscription = null;
 
-    final path = await _audioRecorder.stop();
-    if (path != null) {
-      final elapsedMs = _recordingStartTime != null
-          ? DateTime.now().difference(_recordingStartTime!).inMilliseconds
-          : 0;
-      _recordingStartTime = null;
+    // Phát âm thanh click nhẹ báo hiệu kết thúc nhận diện
+    try {
+      await SystemSound.play(SystemSoundType.click);
+    } catch (_) {}
 
-      // Nếu bấm giữ/chạm quá ngắn (dưới 200ms), coi như bấm nhầm và huỷ bỏ
-      if (elapsedMs < 200) {
-        debugPrint(
-          '[VoiceCommandController] Recording too short ($elapsedMs ms), cancelling.',
-        );
-        _setState(VoiceCommandState.idle);
-        return;
+    // Dừng Google Native STT Engine
+    try {
+      if (_speechToText.isListening) {
+        await _speechToText.stop();
       }
+    } catch (_) {}
 
-      // Phát thông báo không chặn (không await) để gửi lệnh ngay lập tức
+    // Chờ 350ms đệm cho event onResult cuối cùng của Android STT kịp đẩy từ vào _sttRecognizedWords
+    await Future.delayed(const Duration(milliseconds: 350));
+
+    final textCommand = _sttRecognizedWords.trim();
+    if (textCommand.isNotEmpty) {
+      debugPrint('');
+      debugPrint('========================================================');
+      debugPrint('🎤 [CÂU THOẠI CHUYỂN THÀNH TEXT TỪ MIC]: "$textCommand"');
+      debugPrint('📡 [GỬI TEXT SANG SERVER TRUNG GIAN D:\\ALS\\api\\deploy\\mobile\\latest]: /api/voice/assistant');
+      debugPrint('========================================================');
+      debugPrint('');
+
       unawaited(SystemSettingsManager.instance.speak('Đang xử lý...'));
-
-      // Đọc file và gửi lên server
-      final file = File(path);
-      final bytes = await file.readAsBytes();
-      final base64Audio = base64Encode(bytes);
-
-      // Xoá file tạm
-      if (await file.exists()) {
-        await file.delete();
-      }
-
-      // Thu thập ngữ cảnh hiện tại và gửi tới AI Assistant API
       final payload = AppContextCollector.instance.collectPayload();
-      await processAssistantAudio(base64Audio, payload: payload);
-    } else {
-      _recordingStartTime = null;
-      _setState(VoiceCommandState.idle);
+      await processAssistantText(textCommand, payload: payload);
+      return;
     }
+
+    // Nếu thực sự không thu được từ nào (người dùng nhả nút mà không nói)
+    _recordingStartTime = null;
+    _setState(VoiceCommandState.idle);
+    unawaited(SystemSettingsManager.instance.speak('Đã tắt chế độ điều khiển bằng giọng nói.'));
   }
 
   // ─── AI Voice Assistant commands ───────────────────────────────────────────
@@ -255,7 +293,23 @@ class VoiceCommandController extends ChangeNotifier {
         base64Audio,
         context: contextPayload,
       );
-      debugPrint('[VoiceCommandController] Assistant result: $result');
+
+      // Console Log kiểm tra câu thu âm được từ Micro
+      final recognizedText = result.userTranscript.isNotEmpty
+          ? result.userTranscript
+          : (result.parameters['transcript'] ??
+              result.parameters['query'] ??
+              result.parameters['text'] ??
+              'Không xác định / AI tự nhận diện trực tiếp qua Audio');
+
+      debugPrint('');
+      debugPrint('========================================================');
+      debugPrint('🎤 [STT RECOGNIZED / CÂU THOẠI THU ĐƯỢC TỪ MIC]: "$recognizedText"');
+      debugPrint('🎯 [AI INTENT]: ${result.intent}');
+      debugPrint('⚙️ [PARAMETERS]: ${result.parameters}');
+      debugPrint('🔊 [CÂU PHẢN HỒI PHÁT CHO NGƯỜI DÙNG]: "${result.speechResponse}"');
+      debugPrint('========================================================');
+      debugPrint('');
 
       onAssistantResult?.call(result);
 
@@ -286,6 +340,17 @@ class VoiceCommandController extends ChangeNotifier {
     _setState(VoiceCommandState.processing);
 
     try {
+      // 1. Kiểm tra bộ luật xử lý nhanh (Fast-Path Local Rule) trên Client trước khi gửi Server
+      final localResult = VoiceRuleMatcher.matchRule(text);
+      if (localResult != null) {
+        debugPrint('[VoiceCommandController] Local fast-path rule matched: "$text" -> intent=${localResult.intent}');
+        onAssistantResult?.call(localResult);
+        await VoiceActionExecutor.instance.execute(localResult);
+        _setState(VoiceCommandState.completed);
+        return;
+      }
+
+      // 2. Gửi văn bản + Context tới Server Trung gian
       final contextPayload =
           payload ?? AppContextCollector.instance.collectPayload();
       final result = await _service.assistantWithText(

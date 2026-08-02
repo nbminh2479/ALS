@@ -16,8 +16,18 @@ app = FastAPI(title="Recommendation System API", version="1.0.0")
 # Paths to models
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.environ.get("MODEL_DIR", os.path.join(BASE_DIR, "models"))
-MODEL_PATH = os.path.join(MODEL_DIR, 'recommendation_ranking_model_v2.pkl')
-ARTIFACTS_PATH = os.path.join(MODEL_DIR, 'recommendation_ranking_artifacts_v2.pkl')
+
+MODEL_CANDIDATES = [
+    'recommendation_ranking_model_v3.pkl',
+    'recommendation_ranking_model_v2.pkl'
+    
+]
+
+ARTIFACT_CANDIDATES = [
+    'recommendation_ranking_artifacts_v3.pkl',
+    'recommendation_ranking_artifacts_v2.pkl'
+
+]
 
 # Global variables to hold models
 model = None
@@ -27,19 +37,36 @@ artifacts = None
 async def load_models():
     global model, artifacts
     try:
-        logger.info(f"Loading models from {MODEL_DIR}...")
+        search_dirs = [MODEL_DIR, os.path.join(BASE_DIR, "ml"), BASE_DIR]
+        logger.info(f"Searching for models in {search_dirs}...")
         
-        if os.path.exists(MODEL_PATH):
-            model = joblib.load(MODEL_PATH)
-            logger.info("Ranking model loaded successfully.")
-        else:
-            logger.warning(f"Model file not found at {MODEL_PATH}")
+        for search_dir in search_dirs:
+            if not os.path.exists(search_dir):
+                continue
 
-        if os.path.exists(ARTIFACTS_PATH):
-            artifacts = joblib.load(ARTIFACTS_PATH)
-            logger.info("Artifacts loaded successfully.")
-        else:
-            logger.warning(f"Artifacts file not found at {ARTIFACTS_PATH}")
+            if model is None:
+                for fname in MODEL_CANDIDATES:
+                    p = os.path.join(search_dir, fname)
+                    if os.path.exists(p):
+                        model = joblib.load(p)
+                        logger.info(f"Loaded ranking model successfully: {p}")
+                        break
+
+            if artifacts is None:
+                for fname in ARTIFACT_CANDIDATES:
+                    p = os.path.join(search_dir, fname)
+                    if os.path.exists(p):
+                        artifacts = joblib.load(p)
+                        logger.info(f"Loaded artifacts successfully: {p}")
+                        break
+
+            if model is not None and artifacts is not None:
+                break
+                
+        if model is None:
+            logger.warning(f"No model file found in candidate search directories.")
+        if artifacts is None:
+            logger.warning(f"No artifacts file found in candidate search directories.")
             
     except Exception as e:
         logger.error(f"Error loading models: {e}")

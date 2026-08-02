@@ -1,0 +1,51 @@
+@startuml
+title Quy trình Vận hành Thuật toán Random Forest (Rừng ngẫu nhiên)
+
+' Định nghĩa style giao diện
+skinparam componentStyle rectangle
+skinparam shadowing true
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+
+rectangle "Tập dữ liệu huấn luyện gốc D\n(Gồm N mẫu dữ liệu, K thuộc tính)" as Dataset #E3F2FD
+
+package "Giai đoạn 1: Kỹ thuật Đóng bao (Bootstrap Aggregation)" #FFF3E0 {
+    rectangle "Tập con Bootstrap D1\n(N mẫu dữ liệu)" as D1
+    rectangle "Tập con Bootstrap D2\n(N mẫu dữ liệu)" as D2
+    rectangle "Tập con Bootstrap DM\n(N mẫu dữ liệu)" as DM
+}
+
+package "Giai đoạn 2: Lấy mẫu Thuộc tính Ngẫu nhiên & Huấn luyện Cây" #E8F5E9 {
+    rectangle "Cây quyết định T1\n(Chọn k < K thuộc tính)" as T1
+    rectangle "Cây quyết định T2\n(Chọn k < K thuộc tính)" as T2
+    rectangle "Cây quyết định TM\n(Chọn k < K thuộc tính)" as TM
+}
+
+package "Giai đoạn 3: Dự báo Độc lập & Tổng hợp Kết quả" #F3E5F5 {
+    rectangle "Dự báo y1" as Y1
+    rectangle "Dự báo y2" as Y2
+    rectangle "Dự báo yM" as YM
+    
+    rectangle "Bộ tổng hợp kết quả (Aggregator)\n• Phân loại: Biểu quyết đa số (Majority Voting)\n• Hồi quy: Trung bình cộng (Averaging)" as Aggregator #E1BEE7
+}
+
+rectangle "Dự báo cuối cùng y_final\n(Chỉ số khuyến nghị cá nhân hóa)" as FinalOutput #FFCDD2
+
+' Luồng dữ liệu và kết nối
+Dataset --> D1 : Lấy mẫu ngẫu nhiên có hoàn lại
+Dataset --> D2 : Lấy mẫu ngẫu nhiên có hoàn lại
+Dataset --> DM : Lấy mẫu ngẫu nhiên có hoàn lại
+
+D1 --> T1 : Huấn luyện trên D1
+D2 --> T2 : Huấn luyện trên D2
+DM --> TM : Huấn luyện trên DM
+
+T1 --> Y1 : Dự báo
+T2 --> Y2 : Dự báo
+TM --> YM : Dự báo
+
+Y1 --> Aggregator
+Y2 --> Aggregator
+YM --> Aggregator
+
+Aggregator --> FinalOutput : Xuất kết quả
+@enduml
