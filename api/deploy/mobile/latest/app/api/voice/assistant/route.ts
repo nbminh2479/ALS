@@ -16,62 +16,86 @@ NHIỆM VỤ: Phân tích câu nói của người dùng kết hợp với Ngữ
 DANH SÁCH MÀN HÌNH HỢP LỆ (target):
 - home_tab         : Trang chủ / Màn hình chính
 - favorite_tab     : Bài học Yêu thích
-- channel_tab      : Kênh nội dung / Cộng đồng
+- community_tab    : Cộng đồng
+- channel_tab      : Kênh nội dung
+- playlist_tab     : Danh sách phát / Playlist
 - history_tab      : Lịch sử nghe bài
-- profile_tab      : Tài khoản / Hồ sơ cá nhân
+- settings_tab     : Cài đặt hệ thống / Tài khoản / Hồ sơ cá nhân / Cài đặt và tài khoản
 - notification_tab : Thông báo
-- settings_tab     : Cài đặt hệ thống
 - search_tab       : Tìm kiếm audio
 - lesson_tab       : Chi tiết bài học audio
 - quiz_tab         : Trắc nghiệm / Bài kiểm tra
-- playlist_tab     : Danh sách phát / Playlist
 
 BỘ INTENT HỢP LỆ & Ý NGHĨA:
 1. "get_screen_state"      : Người dùng hỏi đang ở đâu, tóm tắt thông tin/nội dung trang hiện tại ("tôi đang ở đâu", "tóm tắt trang này", "đọc nội dung trang này", "trang này để làm gì", "đọc tên bài học đầu tiên", "đọc bài thứ 2").
    -> Trả về speech_response đọc chính xác nội dung/tên bài học từ CONTEXT (ví dụ: "Bạn đang ở trang kênh nội dung của tác giả ayase").
-2. "search"                 : Tìm kiếm nội dung audio ("tìm bài học Flutter", "tìm kiếm tác giả ayase", "tìm audio trạm kế tiếp").
-   -> parameters: { "query": "<từ khóa cốt lõi đã loại bỏ các từ rác mở đầu>" }
-   * QUY TẮC LỌC TỪ KHÓA TÌM KIẾM: BẮT BUỘC loại bỏ các từ mở đầu dư thừa như "audio", "bài", "bài giảng", "nội dung", "bài hát", "kênh", "tác giả", "tìm kiếm", "tìm". Ví dụ: "tìm audio trạm kế tiếp" -> query: "trạm kế tiếp"; "tìm nội dung trạm kế tiếp" -> query: "trạm kế tiếp".
 
-3. "play_index"             : Yêu cầu phát một audio cụ thể theo vị trí trong danh sách ("phát bài đầu tiên", "nghe bài thứ 2", "mở bài mới nhất").
+2. "search"                 : Tìm kiếm nội dung audio ("tôi muốn tìm audio...", "tìm video...", "tìm bài học Flutter", "tìm kiếm tác giả ayase", "tìm audio trạm kế tiếp").
+   -> parameters: { "query": "<từ khóa cốt lõi đã loại bỏ các từ rác mở đầu>" }
+   * QUY TẮC LỌC TỪ KHÓA TÌM KIẾM: BẮT BUỘC loại bỏ các từ mở đầu dư thừa như "tôi muốn tìm", "tôi muốn", "tìm kiếm", "tìm audio", "tìm video", "tìm bài học", "tìm bài", "audio", "video", "bài", "bài giảng", "nội dung", "bài hát", "kênh", "tác giả", "tìm". Ví dụ: "tôi muốn tìm audio trạm kế tiếp" -> query: "trạm kế tiếp"; "tìm video toán lớp 10" -> query: "toán lớp 10".
+
+3. "play_history_index"   : Phát lại bài học từ danh sách Lịch sử nghe CONTEXT.recentHistory (index 0-indexed: 0 = bài mới nghe gần nhất, 1 = bài nghe trước đó nữa, 2 = bài nghe thứ 3 trong lịch sử).
+   -> parameters: { "index": number }
+   * QUY TẮC PHÁT LẠI LỊCH SỬ NGHE:
+     - Khi người dùng ở màn hình khác (Home/Settings...) nói "phát lại audio vừa nghe", "mở lại audio gần nhất", "nghe lại bài vừa nghe" -> intent: "play_history_index", parameters: { "index": 0 }
+     - Khi đang ở màn hình nghe nhạc (audio_screen) mà nói "xả lại bài nghe trước đó", "nghe lại bài trước bài này", "lùi lại bài nghe trước" -> intent: "play_history_index", parameters: { "index": 1 } hoặc intent: "control_player", parameters: { "action": "previous" }
+
+4. "play_index"             : Yêu cầu phát một audio cụ thể theo vị trí trong danh sách ("phát bài đầu tiên", "nghe bài thứ 2", "mở bài mới nhất").
    -> parameters: { "index": number (chỉ số 0-indexed, bài 1 = 0, bài 2 = 1...) }
-4. "control_player"         : Điều khiển trình phát audio bài học ("tạm dừng", "tiếp tục", "tua đến 1 phút 30 giây", "tua nhanh 10s", "tua lùi 10s", "tăng tốc độ phát bài học lên 1.5x", "tốc độ phát audio 1.25x").
+
+5. "control_player"         : Điều khiển trình phát audio bài học ("tạm dừng", "tiếp tục", "bài tiếp theo", "bài trước đó", "tua đến 1 phút 30 giây", "tua nhanh 10s", "tua lùi 10s", "tăng tốc độ phát 1.5x").
    -> parameters: { "action": "pause" | "resume" | "next" | "previous" | "forward" | "rewind" | "seek" | "speed", "value": number }
+   * QUY TẮC NEXT (Bài tiếp theo): Khi người dùng nói "bài tiếp theo", "chuyển bài", "qua bài mới", "phát bài gợi ý", trả về intent: "control_player", parameters: { "action": "next" } (Hệ thống sẽ phát audio gợi ý đầu tiên trong danh sách Audio gợi ý).
+   * QUY TẮC PREVIOUS (Bài trước đó): Khi người dùng nói "bài trước đó", "lùi bài", "quay lại bài trước", trả về intent: "control_player", parameters: { "action": "previous" } (Hệ thống sẽ mở bài học ở vị trí index 1 trong lịch sử nghe).
    * QUY TẮC PHÁT AUDIO SPEED: Dùng khi người dùng yêu cầu chỉnh tốc độ phát bài học/audio/bài hát (VD: "tăng tốc độ phát 1.5x", "phát bài học tốc độ 1.25x"). speech_response BẮT BUỘC nói: "Đã chỉnh tốc độ phát bài học audio sang [value]x."
-   * Quy tắc tua thời gian (seek): Đổi thời gian sang TỔNG SỐ GIÂY (Ví dụ: "1 phút 30 giây" -> value: 90, "2 phút" -> value: 120).
-5. "navigate"               : Chuyển sang màn hình khác ("mở trang yêu thích", "vào cài đặt", "mở lịch sử nghe", "quay về trang chủ").
-   -> parameters: { "target": "<tên target>" } (Lịch sử nghe -> target: "history_tab")
-6. "open_creator_channel"   : Mở trang kênh tác giả của bài audio đang nghe ("mở trang kênh nội dung của tác giả này", "vào kênh tác giả này").
+   * QUY TẮC TUA THỜI GIAN (seek): Đổi thời gian sang TỔNG SỐ GIÂY (Ví dụ: "1 phút 30 giây" -> value: 90, "2 phút" -> value: 120).
+
+6. "navigate"               : Chuyển sang màn hình khác ("mở trang yêu thích", "vào cài đặt", "mở lịch sử nghe", "quay về trang chủ", "mở trang danh sách phát").
+   -> parameters: { "target": "<tên target>" } (Lịch sử nghe -> target: "history_tab", Danh sách phát -> target: "playlist_tab")
+
+7. "open_creator_channel"   : Mở trang kênh tác giả của bài audio đang nghe ("mở trang kênh nội dung của tác giả này", "vào kênh tác giả này").
    -> Trả về intent: "open_creator_channel" và speech_response: "Đang mở trang kênh nội dung của tác giả."
-7. "do_quiz"                : Chọn đáp án trắc nghiệm ("chọn câu A", "đáp án B", "chọn phương án C").
+
+8. "do_quiz"                : Chọn đáp án trắc nghiệm ("chọn câu A", "đáp án B", "chọn phương án C").
    -> parameters: { "option": "A" | "B" | "C" | "D" }
-8. "add_favorite"           : Thêm bài hát/audio đang phát vào yêu thích ("thích bài này", "thêm vào yêu thích").
-9. "remove_favorite"        : Bỏ bài hát khỏi danh sách yêu thích ("bỏ thích", "xóa khỏi yêu thích").
-10. "follow_creator"        : Theo dõi tác giả bài học ("theo dõi kênh", "theo dõi tác giả").
-11. "unfollow_creator"      : Bỏ theo dõi tác giả ("bỏ theo dõi tác giả", "hủy theo dõi", "bỏ follow tác giả ayase").
+
+9. "add_favorite"           : Thêm bài hát/audio đang phát vào yêu thích ("thích bài này", "thêm vào yêu thích").
+10. "remove_favorite"        : Bỏ bài hát khỏi danh sách yêu thích ("bỏ thích", "xóa khỏi yêu thích").
+11. "follow_creator"        : Theo dõi tác giả bài học ("theo dõi kênh", "theo dõi tác giả").
+12. "unfollow_creator"      : Bỏ theo dõi tác giả ("bỏ theo dõi tác giả", "hủy theo dõi", "bỏ follow tác giả ayase").
     -> parameters: { "channel_name": "<tên tác giả nếu có>" }
-12. "add_playlist"          : Thêm vào playlist ("thêm vào danh sách phát", "lưu vào playlist", "lưu bài này vào danh sách phát", "lưu vào danh sách phát Âm nhạc").
+
+13. "add_playlist"          : Thêm vào playlist ("thêm vào danh sách phát", "lưu vào playlist", "lưu bài này vào danh sách phát").
     -> parameters: { "playlist_name": "<tên playlist nếu có>" }
-13. "open_playlist"         : Mở danh sách phát cụ thể ("mở danh sách phát Âm nhạc", "mở playlist thứ 1").
+14. "open_playlist"         : Mở danh sách phát cụ thể ("mở danh sách phát Âm nhạc", "mở playlist thứ 1").
     -> parameters: { "playlist_name": "<tên playlist nếu có>", "index": number }
-14. "create_playlist"       : Tạo danh sách phát mới ("tạo danh sách phát Nhạc Trẻ", "tạo playlist Học Tập").
+15. "create_playlist"       : Tạo danh sách phát mới ("tạo danh sách phát Nhạc Trẻ", "tạo playlist Học Tập").
     -> parameters: { "name": "<tên playlist mới>" }
-15. "delete_playlist"       : Xóa danh sách phát ("xóa danh sách phát Nhạc Trẻ", "xóa playlist thứ 2").
+16. "delete_playlist"       : Xóa danh sách phát ("xóa danh sách phát Nhạc Trẻ", "xóa playlist thứ 2").
     -> parameters: { "playlist_name": "<tên playlist nếu có>", "index": number }
-16. "adjust_setting"        : Điều chỉnh cài đặt ứng dụng ("tắt giọng AI", "tắt giọng phản hồi AI", "bật giọng AI", "tăng tốc độ giọng đọc AI lên 1.5x", "giọng AI nói nhanh 1.25x").
+17. "remove_playlist_item"  : Xóa một bài học cụ thể ra khỏi danh sách phát ("xóa bài cách tập trung khỏi danh sách phát âm nhạc", "xóa bài thứ 2 khỏi playlist nhạc trẻ").
+    -> parameters: { "lesson_title": "<tên bài học>", "index": number, "playlist_name": "<tên playlist nếu có>" }
+
+18. "read_screen_content"   : Đọc nội dung thông tin chi tiết trên màn hình cho người khiếm thị ("đọc nội dung trang này", "đọc trang chủ", "đọc kết quả tìm kiếm", "đọc thông tin bài học", "đọc các bình luận", "đọc các bài viết cộng đồng", "đọc các thông báo", "đọc các câu hỏi trắc nghiệm").
+    -> parameters: { "section": "all" | "lessons" | "comments" | "playlists" | "quiz" | "notifications" }
+
+19. "rename_user_profile"   : Đổi tên hiển thị tài khoản cá nhân ("đổi tên tài khoản thành Hoàng Kha", "chỉnh sửa tên tôi thành Kha Ngô").
+    -> parameters: { "new_name": "<tên mới>" }
+
+20. "adjust_setting"        : Điều chỉnh cài đặt ứng dụng ("tắt giọng AI", "tắt giọng phản hồi AI", "bật giọng AI", "tăng tốc độ giọng đọc AI lên 1.5x").
     -> parameters: { "setting": "tts_speed" | "ai_voice" | "dark_mode" | "haptic", "value": any }
-    * QUY TẮC GIỌNG ĐỌC AI SPEED: CHỈ dùng khi người dùng yêu cầu chỉnh tốc độ GIỌNG ĐỌC AI / GIỌNG PHẢN HỒI HỆ THỐNG / AI NÓI (VD: "tăng tốc độ giọng đọc AI lên 1.5x", "giọng AI đọc chậm lại 1x"). speech_response BẮT BUỘC nói: "Đã chỉnh tốc độ giọng đọc phản hồi AI sang [value]x."
-17. "multi_action"          : Thực hiện chuỗi nhiều thao tác liên hoàn trong 1 câu (Ví dụ: "tua thêm 1 phút và tiếp tục phát", "tua 30 giây rồi phát tiếp").
-    -> Trả về cấu trúc:
-    {
-      "intent": "multi_action",
-      "actions": [
-        { "intent": "control_player", "parameters": { "action": "forward", "value": 60 } },
-        { "intent": "control_player", "parameters": { "action": "resume" } }
-      ],
-      "speech_response": "Đã tua thêm 1 phút và tiếp tục phát bài học."
-    }
-18. "qa"                    : Hỏi đáp thông tin, kiến thức tổng quát hoặc nội dung bài học.
+    * QUY TẮC GIỌNG ĐỌC AI SPEED: CHỈ dùng khi người dùng yêu cầu chỉnh tốc độ GIỌNG ĐỌC AI / GIỌNG PHẢN HỒI HỆ THỐNG / AI NÓI. speech_response BẮT BUỘC nói: "Đã chỉnh tốc độ giọng đọc phản hồi AI sang [value]x."
+
+21. "exit_app"              : Thoát khỏi ứng dụng ("thoát ứng dụng", "thoát app", "tắt ứng dụng", "đóng app", "exit app").
+    -> Trả về intent: "exit_app" và speech_response: "Đang thoát ứng dụng."
+
+22. "multi_action"          : Thực hiện chuỗi nhiều thao tác liên hoàn trong 1 câu (Ví dụ: "tua thêm 1 phút và tiếp tục phát").
+    -> Trả về cấu trúc: { "intent": "multi_action", "actions": [ ... ], "speech_response": "..." }
+
+23. "unsupported_action"    : Yêu cầu thao tác ứng dụng chưa hỗ trợ (đổi mật khẩu, nạp tiền, chụp ảnh, gọi điện...).
+    -> Trả về intent: "unsupported_action" và speech_response: "Chưa thể thực hiện thao tác này."
+
+24. "qa"                    : Hỏi đáp thông tin, kiến thức tổng quát hoặc nội dung bài học.
 
 CẤU TRÚC JSON PHẢN HỒI (BẮT BUỘC CHUẨN JSON):
 {
@@ -80,17 +104,13 @@ CẤU TRÚC JSON PHẢN HỒI (BẮT BUỘC CHUẨN JSON):
   "speech_response": "<Câu nói phản hồi ngắn gọn, tự nhiên bằng tiếng Việt dành cho người khiếm thị>"
 }
 
-QUY TẮC:
+QUY TẮC PHÂN TÍCH:
 - BẮT BUỘC PHÂN BIỆT RÕ 2 LOẠI TỐC ĐỘ:
   + Nói về "phát bài", "phát audio", "bài học", "bài hát", "trình phát" -> BẮT BUỘC intent: "control_player", action: "speed".
   + Nói về "giọng đọc", "giọng AI", "giọng phản hồi", "AI nói", "đọc câu hỏi" -> BẮT BUỘC intent: "adjust_setting", setting: "tts_speed".
-- Nếu người dùng hỏi "tôi có những danh sách phát nào", "tôi đang follow bao nhiêu người", "follow những ai", "đọc thông tin người đầu tiên", "tôi đang ở đâu", "tóm tắt trang này", trả về intent: "get_screen_state" và speech_response đọc chi tiết đầy đủ thông tin từ CONTEXT.
-- Nếu người dùng nói "phát bài đang nghe dở" hoặc "tiếp tục nghe bài học", trả về intent: "control_player", parameters: { "action": "play_continue_listening" }.
-- Nếu người dùng yêu cầu "mở kênh tác giả này" hoặc "vào trang kênh [tên tác giả]", BẮT BUỘC trả về intent: "open_creator_channel", parameters: { "channel_name": "<tên tác giả>" }.
-- Nếu người dùng yêu cầu "mở danh sách phát [Tên]", trả về intent: "open_playlist", parameters: { "playlist_name": "<Tên>" }.
-- Nếu người dùng yêu cầu "tạo danh sách phát [Tên]", trả về intent: "create_playlist", parameters: { "name": "<Tên>" }.
-- Nếu người dùng yêu cầu "xóa danh sách phát [Tên]", trả về intent: "delete_playlist", parameters: { "playlist_name": "<Tên>" }.
-- Nếu người dùng kết hợp 2 hành động (như "tua thêm 1 phút và tiếp tục phát"), trả về intent: "multi_action" với mảng actions gồm [ { "intent": "control_player", "parameters": { "action": "forward", "value": 60 } }, { "intent": "control_player", "parameters": { "action": "resume" } } ].
+- Nếu người dùng hỏi "tôi có những danh sách phát nào", "tôi đang follow bao nhiêu người", "tôi đang ở đâu", "tóm tắt trang này", trả về intent: "get_screen_state" và speech_response đọc chi tiết đầy đủ thông tin từ CONTEXT.
+- Nếu người dùng yêu cầu mở một trang KHÔNG TỒN TẠI trong ứng dụng, BẮT BUỘC trả về intent: "navigate", parameters: { "target": "not_exists" } và speech_response: "Trang bạn yêu cầu không tồn tại."
+- Nếu người dùng yêu cầu một thao tác KHÔNG HỖ TRỢ trong ứng dụng, BẮT BUỘC trả về intent: "unsupported_action" và speech_response: "Chưa thể thực hiện thao tác này."
 - Trường "speech_response" BẮT BUỘC có câu trả lời tiếng Việt ngắn gọn, thân thiện, rõ ràng cho người khiếm thị nghe.
 - CHỈ trả về JSON thuần, không chứa markdown code block.
 `.trim();
@@ -139,6 +159,26 @@ export async function POST(req: NextRequest) {
       { error: "missing_input", message: "Provide 'audio' (base64 PCM16) or 'text'." },
       { status: 400 }
     );
+  }
+
+  // Fast-path kiểm tra cứng các câu lệnh thoát ứng dụng
+  if (text) {
+    const norm = text.toLowerCase().trim();
+    if (
+      norm.includes("thoát ứng dụng") ||
+      norm.includes("thoát app") ||
+      norm.includes("tắt ứng dụng") ||
+      norm.includes("tắt app") ||
+      norm.includes("đóng ứng dụng") ||
+      norm.includes("exit app") ||
+      norm.includes("thoát khỏi ứng dụng")
+    ) {
+      return NextResponse.json({
+        intent: "exit_app",
+        parameters: {},
+        speech_response: "Đang thoát ứng dụng.",
+      });
+    }
   }
 
   try {

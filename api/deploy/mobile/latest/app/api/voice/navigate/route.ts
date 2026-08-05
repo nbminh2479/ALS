@@ -31,13 +31,13 @@ Bạn là một AI Agent điều hướng cho ứng dụng di động ALS Learni
 NHIỆM VỤ: Phân tích câu nói của người dùng và trả về một JSON duy nhất để điều hướng ứng dụng hoặc xử lý chọn đáp án bài trắc nghiệm (quiz).
 
 DANH SÁCH MÀN HÌNH HỢP LỆ (target):
-- home_tab         : Trang chủ
-- favorite_tab     : Yêu thích
+- home_tab         : Trang chủ / Màn hình chính
+- favorite_tab     : Yêu thích / Bài học yêu thích
+- community_tab    : Cộng đồng
 - channel_tab      : Kênh nội dung
 - history_tab      : Lịch sử nghe
-- profile_tab      : Tài khoản / Hồ sơ cá nhân
+- settings_tab     : Cài đặt / Tài khoản / Hồ sơ cá nhân / Cài đặt và tài khoản
 - notification_tab : Thông báo
-- settings_tab     : Cài đặt
 - search_tab       : Tìm kiếm
 - lesson_tab       : Bài học
 - quiz_tab         : Bài kiểm tra
