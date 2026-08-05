@@ -60,12 +60,14 @@ class VoiceAssistantResult {
     required this.intent,
     required this.parameters,
     required this.speechResponse,
+    this.userTranscript = '',
     this.actions = const [],
   });
 
   final String intent;
   final Map<String, dynamic> parameters;
   final String speechResponse;
+  final String userTranscript;
   final List<VoiceAssistantResult> actions;
 
   factory VoiceAssistantResult.fromJson(Map<String, dynamic> json) {
@@ -76,16 +78,34 @@ class VoiceAssistantResult {
           .toList();
     }
 
+    final params = Map<String, dynamic>.from((json['parameters'] as Map<String, dynamic>?) ?? {});
+    json.forEach((key, value) {
+      if (key != 'actions' && key != 'intent' && key != 'speech_response' && value != null) {
+        params[key] = value;
+      }
+    });
+
+    final transcript = (json['user_transcript'] ??
+            json['transcript'] ??
+            json['recognized_text'] ??
+            json['query'] ??
+            json['text'] ??
+            params['transcript'] ??
+            params['query'] ??
+            '')
+        .toString();
+
     return VoiceAssistantResult(
       intent: (json['intent'] ?? 'qa').toString(),
-      parameters: (json['parameters'] as Map<String, dynamic>?) ?? {},
-      speechResponse: (json['speech_response'] ?? '').toString(),
+      parameters: params,
+      speechResponse: (json['speech_response'] ?? json['speech'] ?? '').toString(),
+      userTranscript: transcript,
       actions: actionList,
     );
   }
 
   @override
-  String toString() => 'VoiceAssistantResult(intent=$intent, params=$parameters, speech=$speechResponse, actionsCount=${actions.length})';
+  String toString() => 'VoiceAssistantResult(intent=$intent, transcript="$userTranscript", params=$parameters, speech=$speechResponse, actionsCount=${actions.length})';
 }
 
 /// Kết quả lỗi rate-limit.
@@ -130,7 +150,7 @@ class VoiceCommandService {
     final urls = <String>[];
 
     // Ưu tiên Vercel Server mới đã được nâng cấp đầy đủ API Assistant
-    urls.add('https://als-rho.vercel.app');
+    urls.add('https://als-beige.vercel.app/');
 
     // Chỉ giữ _lastWorkingBaseUrl nếu không phải là server cũ đã ngưng hỗ trợ
     if (_lastWorkingBaseUrl != null &&

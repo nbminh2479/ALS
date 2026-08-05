@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'accessibility/system_settings_manager.dart';
 import 'config/routes/app_routes.dart';
 import 'core/services/home_data_cache.dart';
 import 'core/services/onboarding_service.dart';
@@ -13,7 +14,6 @@ import 'presentation/screens/favorite/favorite_items.dart';
 import 'presentation/screens/history/history_tab.dart';
 import 'presentation/screens/home/home_page.dart';
 import 'presentation/screens/onboarding/interactive_onboarding_screen.dart';
-import 'presentation/screens/profile/profile_page.dart';
 import 'presentation/widgets/global_voice_wrapper.dart';
 
 const String _kRunCommand =
@@ -26,6 +26,7 @@ Future<void> main() async {
 
   try {
     await SupabaseService.initialize();
+    await SystemSettingsManager.instance.init();
     await HomeDataCache.instance.init();
     hasCompletedOnboarding = await OnboardingService.hasCompletedOnboarding();
   } catch (error, stackTrace) {
@@ -84,9 +85,11 @@ class MyApp extends StatelessWidget {
         AppRoutes.login: (_) => const LoginScreen(),
         AppRoutes.home: (_) => const HomePageWidget(),
         AppRoutes.favorites: (_) => const FavorieItemsWidget(),
-        AppRoutes.profile: (_) => const ProfilePageWidget(),
+        AppRoutes.profile: (_) => const HomePageWidget(),
         AppRoutes.settings: (_) => const HomePageWidget(),
         AppRoutes.search: (_) => const HomePageWidget(),
+        AppRoutes.playlist: (_) => const HomePageWidget(),
+        AppRoutes.notification: (_) => const HomePageWidget(),
         AppRoutes.history: (_) => const HistoryTabScreen(),
       },
       home: startupHome,

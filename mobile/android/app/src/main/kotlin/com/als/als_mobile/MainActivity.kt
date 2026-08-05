@@ -20,6 +20,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        enableHighRefreshRate()
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel?.setMethodCallHandler { call, result ->
             if (call.method == "resetRecordingState") {
@@ -32,24 +33,78 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        enableHighRefreshRate()
+    }
+
+    private fun enableHighRefreshRate() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                val currentDisplay = display
+                if (currentDisplay != null) {
+                    val modes = currentDisplay.supportedModes
+                    var maxMode = modes[0]
+                    for (mode in modes) {
+                        if (mode.refreshRate > maxMode.refreshRate) {
+                            maxMode = mode
+                        }
+                    }
+                    val layoutParams = window.attributes
+                    layoutParams.preferredDisplayModeId = maxMode.modeId
+                    window.attributes = layoutParams
+                }
+            } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                val layoutParams = window.attributes
+                layoutParams.preferredRefreshRate = 60.0f
+                window.attributes = layoutParams
+            }
+        } catch (e: Exception) {
+            // Safe fallback
+        }
+    }
+
+    private var initialVolume = -1
+
     private val longPressRunnable = Runnable {
         if (isVolumeDownHeld && !isRecording) {
             longPressTriggered = true
             isRecording = true
+
+            // Khôi phục lại âm lượng gốc nếu hệ thống / TalkBack làm giảm âm lượng trong 1.5s giữ phím
+            if (initialVolume >= 0) {
+                try {
+                    val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, initialVolume, 0)
+                } catch (_: Exception) {}
+            }
+
             methodChannel?.invokeMethod("onVoiceCommandActivated", null)
         }
     }
 
+    private var lastKeyDownTime: Long = 0
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val now = System.currentTimeMillis()
+            if (now - lastKeyDownTime < 350) {
+                return true
+            }
+            lastKeyDownTime = now
+
             if (isRecording) {
-                // Nếu đang ghi âm mà bấm phím -> Chặn luôn để chuẩn bị tắt ở onKeyUp
                 return true
             }
 
             if (!isVolumeDownHeld) {
                 isVolumeDownHeld = true
                 longPressTriggered = false
+                try {
+                    val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    initialVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                } catch (_: Exception) {}
+                handler.removeCallbacks(longPressRunnable)
                 handler.postDelayed(longPressRunnable, 1500)
             }
             return true // Consume event to prevent immediate volume change

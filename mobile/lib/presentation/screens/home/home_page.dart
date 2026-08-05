@@ -7,6 +7,7 @@ import '../../../accessibility/system_settings_manager.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/voice_command_service.dart';
 import '../../../core/utils/app_navigator.dart';
+import '../community/community_tab.dart';
 import '../settings/settings_tab.dart';
 import '../channel/channel_tab.dart';
 import '../favorite/favorite_tab.dart';
@@ -37,17 +38,28 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
   static const List<String> _tabLabels = <String>[
     'Trang chủ',
+    'Cộng đồng',
     'Yêu thích',
-    'Kênh nội dung',
     'Cài đặt',
   ];
 
   /// Map target name → tab index cho điều hướng bằng giọng nói.
   static const Map<String, int> _targetToTabIndex = <String, int>{
     'home_tab': 0,
-    'favorite_tab': 1,
-    'channel_tab': 2,
-    'history_tab': 3,
+    'home': 0,
+    'community_tab': 1,
+    'community': 1,
+    'favorite_tab': 2,
+    'favorite': 2,
+    'favorites': 2,
+    'settings_tab': 3,
+    'settings': 3,
+    'profile_tab': 3,
+    'profile': 3,
+    'channel_tab': 3,
+    'channel': 3,
+    'playlist_tab': 3,
+    'playlist': 3,
   };
 
   final scaffoldKey = GlobalKey<ScaffoldState>();
@@ -64,6 +76,11 @@ class _HomePageWidgetState extends State<HomePageWidget>
     _model.searchFieldFocusNode ??= FocusNode();
 
     AppNavigator.homeTabIndexNotifier.addListener(_onHomeTabNotifierChanged);
+    SystemSettingsManager.instance.addListener(_onSettingsChanged);
+  }
+
+  void _onSettingsChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onHomeTabNotifierChanged() {
@@ -97,6 +114,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
   @override
   void dispose() {
+    SystemSettingsManager.instance.removeListener(_onSettingsChanged);
     AppNavigator.homeTabIndexNotifier.removeListener(_onHomeTabNotifierChanged);
     _tabController.animation?.removeListener(_handleTabAnimation);
     _tabController.removeListener(_handleTabChanged);
@@ -127,6 +145,9 @@ class _HomePageWidgetState extends State<HomePageWidget>
     if (result.isNavigate) {
       final tabIndex = _targetToTabIndex[result.target];
       if (tabIndex != null) {
+        if (tabIndex == 0) {
+          GlobalSearchController.instance.clearSearch();
+        }
         setState(() {
           _currentTabIndex = tabIndex;
           _lastAnnouncedTabIndex = tabIndex;
@@ -384,20 +405,26 @@ class _HomePageWidgetState extends State<HomePageWidget>
                     actionButtonSize: 44,
                     sectionSpacing: 12,
                   ),
+                  const CommunityTab(),
                   const FavoriteTab(),
-                  const ChannelTab(),
                   const SettingsTab(),
                 ],
               ),
             ),
 
             // ─── Floating Mic AI Notch Placeholder ─────────────────────────
-            floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-            floatingActionButton: const SizedBox(width: 76, height: 76),
+            floatingActionButtonLocation: SystemSettingsManager.instance.showFloatingMic
+                ? FloatingActionButtonLocation.centerDocked
+                : null,
+            floatingActionButton: SystemSettingsManager.instance.showFloatingMic
+                ? const SizedBox(width: 76, height: 76)
+                : null,
 
             // ─── Bottom Navigation Bar với Notch Lõm Đáy ───────────────────
             bottomNavigationBar: BottomAppBar(
-              shape: const CircularNotchedRectangle(),
+              shape: SystemSettingsManager.instance.showFloatingMic
+                  ? const CircularNotchedRectangle()
+                  : null,
               notchMargin: 8.0,
               color: Colors.white,
               elevation: 10.0,
@@ -406,24 +433,25 @@ class _HomePageWidgetState extends State<HomePageWidget>
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
-                  // Left 2 items
+                  // Left items
                   Expanded(
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
                         _buildNavItem(0, Icons.home_rounded, 'Trang chủ'),
-                        _buildNavItem(1, Icons.favorite_rounded, 'Yêu thích'),
+                        _buildNavItem(1, Icons.groups_rounded, 'Cộng đồng'),
                       ],
                     ),
                   ),
-                  // Notch Gap cho Nút Mic giữa
-                  const SizedBox(width: 76),
-                  // Right 2 items
+                  // Notch Gap cho Nút Mic giữa (chỉ hiển thị nếu BẬT trong Cài đặt)
+                  if (SystemSettingsManager.instance.showFloatingMic)
+                    const SizedBox(width: 76),
+                  // Right items
                   Expanded(
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
-                        _buildNavItem(2, Icons.radio_rounded, 'Kênh follow'),
+                        _buildNavItem(2, Icons.favorite_rounded, 'Yêu thích'),
                         _buildNavItem(3, Icons.settings_rounded, 'Cài đặt'),
                       ],
                     ),
@@ -442,7 +470,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
     final tabLabel = label == 'Kênh follow' ? 'Kênh nội dung' : label;
 
     void selectTab() {
-      if (index == 0 && GlobalSearchController.instance.isSearchActive.value) {
+      if (index == 0) {
         GlobalSearchController.instance.clearSearch();
       }
       if (_currentTabIndex == index) return;
@@ -470,7 +498,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
               child: Icon(
                 icon,
                 color: isSelected ? const Color(0xFFFACC15) : Colors.grey.shade600,
-                size: 30,
+                size: (icon == Icons.groups_rounded || icon == Icons.people_rounded) ? 35.0 : 30.0,
               ),
             ),
           ),

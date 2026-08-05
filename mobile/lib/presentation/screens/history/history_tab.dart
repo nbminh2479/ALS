@@ -161,9 +161,13 @@ class _HistoryTabState extends State<HistoryTab>
           'creatorName': item.channelName,
         }).toList(),
       );
-      if (_items.isNotEmpty) {
-        AppContextCollector.instance.setContinueListeningLessonId(_items.first.lessonId);
-      }
+      AppContextCollector.instance.setRecentHistory(
+        _items.map((item) => {
+          'id': item.lessonId,
+          'title': item.title,
+          'creatorName': item.channelName,
+        }).toList(),
+      );
     } catch (error) {
       if (!mounted) return;
       setState(() {

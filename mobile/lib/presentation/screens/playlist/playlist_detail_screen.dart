@@ -187,9 +187,12 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
         _isLoading = false;
       });
 
-      AppContextCollector.instance.setVisibleAudioItems(
-        _items.map((e) => {
+      AppContextCollector.instance.setActivePlaylist(
+        id: widget.playlistId,
+        name: widget.playlistName,
+        items: _items.map((e) => {
           'id': e.lessonId,
+          'lesson_id': e.lessonId,
           'title': e.title,
           'creatorName': e.creatorName,
           'playlistItemId': e.playlistItemId,

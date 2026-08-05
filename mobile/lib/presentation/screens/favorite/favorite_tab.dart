@@ -217,61 +217,51 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
               mainAxisSize: MainAxisSize.min,
               children: [
                 const SizedBox(height: 8),
-                Semantics(
-                  textField: true,
-                  label: 'Tên danh sách phát',
-                  hint: 'Nhập tên cho danh sách phát mới của bạn',
-                  child: TextFormField(
-                    controller: nameController,
-                    autofocus: true,
-                    style: GoogleFonts.lexend(fontSize: 17, color: _textDark, fontWeight: FontWeight.w500),
-                    decoration: InputDecoration(
-                      labelText: 'Tên danh sách phát (*)',
-                      labelStyle: GoogleFonts.lexend(color: _amberDark, fontWeight: FontWeight.bold, fontSize: 15),
-                      hintText: 'Ví dụ: Bài học Kỹ năng sống, Truyện cổ tích...',
-                      hintStyle: GoogleFonts.lexend(fontSize: 14, color: Colors.grey.shade500),
-                      filled: true,
-                      fillColor: Colors.amber.shade50.withValues(alpha: 0.5),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(color: _yellowBorder, width: 1.5),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(color: _yellowPrimary, width: 2),
-                      ),
+                TextFormField(
+                  controller: nameController,
+                  autofocus: true,
+                  style: GoogleFonts.lexend(fontSize: 17, color: _textDark, fontWeight: FontWeight.w500),
+                  decoration: InputDecoration(
+                    labelText: 'Tên danh sách phát (*)',
+                    labelStyle: GoogleFonts.lexend(color: _amberDark, fontWeight: FontWeight.bold, fontSize: 15),
+                    hintText: 'Ví dụ: Bài học Kỹ năng sống, Truyện cổ tích...',
+                    hintStyle: GoogleFonts.lexend(fontSize: 14, color: Colors.grey.shade500),
+                    filled: true,
+                    fillColor: Colors.amber.shade50.withValues(alpha: 0.5),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(color: _yellowBorder, width: 1.5),
                     ),
-                    validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
-                        return 'Vui lòng nhập tên danh sách phát';
-                      }
-                      return null;
-                    },
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(color: _yellowPrimary, width: 2),
+                    ),
                   ),
+                  validator: (value) {
+                    if (value == null || value.trim().isEmpty) {
+                      return 'Vui lòng nhập tên danh sách phát';
+                    }
+                    return null;
+                  },
                 ),
                 const SizedBox(height: 20),
-                Semantics(
-                  textField: true,
-                  label: 'Mô tả ngắn',
-                  hint: 'Nhập mô tả thêm cho danh sách phát nếu muốn',
-                  child: TextFormField(
-                    controller: descController,
-                    style: GoogleFonts.lexend(fontSize: 16, color: _textDark),
-                    decoration: InputDecoration(
-                      labelText: 'Mô tả (không bắt buộc)',
-                      labelStyle: GoogleFonts.lexend(color: Colors.grey.shade700, fontSize: 15),
-                      filled: true,
-                      fillColor: Colors.grey.shade50,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        borderSide: BorderSide(color: Colors.grey.shade300),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(color: _yellowPrimary, width: 2),
-                      ),
+                TextFormField(
+                  controller: descController,
+                  style: GoogleFonts.lexend(fontSize: 16, color: _textDark),
+                  decoration: InputDecoration(
+                    labelText: 'Mô tả (không bắt buộc)',
+                    labelStyle: GoogleFonts.lexend(color: Colors.grey.shade700, fontSize: 15),
+                    filled: true,
+                    fillColor: Colors.grey.shade50,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: Colors.grey.shade300),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(color: _yellowPrimary, width: 2),
                     ),
                   ),
                 ),

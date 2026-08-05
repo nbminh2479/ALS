@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_navigator.dart';
+import '../channel/channel_screen.dart';
 import '../history/history_tab.dart';
 
 import '../../../accessibility/system_settings_manager.dart';
@@ -46,6 +46,8 @@ class _SettingsTabState extends State<SettingsTab>
   bool _isProfileLoading = _cachedFullName == null;
 
   bool _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
+  bool _showFloatingMic = SystemSettingsManager.instance.showFloatingMic;
+  bool _isNotificationsEnabled = SystemSettingsManager.instance.isNotificationsEnabled;
   double _speechRate = SystemSettingsManager.instance.speechRate; // 0.75, 1.0, 1.25, 1.5, 2.0
 
   final List<double> _speechRateOptions = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -73,16 +75,20 @@ class _SettingsTabState extends State<SettingsTab>
     setState(() {
       _speechRate = SystemSettingsManager.instance.speechRate;
       _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
+      _showFloatingMic = SystemSettingsManager.instance.showFloatingMic;
+      _isNotificationsEnabled = SystemSettingsManager.instance.isNotificationsEnabled;
     });
   }
 
   Future<void> _loadSettings() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
+      await SystemSettingsManager.instance.init();
       if (!mounted) return;
       setState(() {
-        _isAiVoiceEnabled = prefs.getBool(_prefAiVoiceEnabledKey) ?? true;
-        _speechRate = prefs.getDouble(_prefSpeechRateKey) ?? 1.0;
+        _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
+        _showFloatingMic = SystemSettingsManager.instance.showFloatingMic;
+        _isNotificationsEnabled = SystemSettingsManager.instance.isNotificationsEnabled;
+        _speechRate = SystemSettingsManager.instance.speechRate;
       });
     } catch (e) {
       debugPrint('[SettingsTab] Load settings error: $e');
@@ -96,6 +102,16 @@ class _SettingsTabState extends State<SettingsTab>
     final announcement = enabled
         ? 'Đã bật giọng AI phản hồi'
         : 'Đã tắt giọng AI phản hồi';
+    SemanticsService.announce(announcement, TextDirection.ltr);
+  }
+
+  Future<void> _saveShowFloatingMic(bool enabled) async {
+    HapticFeedback.mediumImpact();
+    await SystemSettingsManager.instance.setShowFloatingMic(enabled);
+
+    final announcement = enabled
+        ? 'Đã bật Nút Mic AI giữa thanh điều hướng'
+        : 'Đã tắt Nút Mic AI giữa thanh điều hướng';
     SemanticsService.announce(announcement, TextDirection.ltr);
   }
 
@@ -336,6 +352,15 @@ class _SettingsTabState extends State<SettingsTab>
     }
   }
 
+  void _openChannelScreen() {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const ChannelTabScreen(),
+      ),
+    );
+  }
+
   void _openHistoryScreen() {
     HapticFeedback.lightImpact();
     Navigator.of(context).push(
@@ -456,7 +481,64 @@ class _SettingsTabState extends State<SettingsTab>
               ),
               const SizedBox(height: 12),
 
-              // CARD 2: Lịch sử nghe (Nằm ngay dưới Hồ sơ người dùng)
+              // CARD 2: Kênh nội dung (Nằm trên Lịch sử nghe)
+              _buildCardContainer(
+                child: InkWell(
+                  onTap: _openChannelScreen,
+                  borderRadius: BorderRadius.circular(14),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(11),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFCCFBF1),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(
+                            Icons.radio_rounded,
+                            color: Color(0xFF00897B),
+                            size: 26,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Kênh nội dung',
+                                style: GoogleFonts.inter(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                  color: _textDark,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Xem các kênh nội dung bạn đang theo dõi',
+                                style: GoogleFonts.inter(
+                                  fontSize: 13.5,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(
+                          Icons.arrow_forward_ios_rounded,
+                          size: 18,
+                          color: Colors.grey,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // CARD 3: Lịch sử nghe (Nằm dưới Kênh nội dung)
               _buildCardContainer(
                 child: InkWell(
                   onTap: _openHistoryScreen,
@@ -555,6 +637,64 @@ class _SettingsTabState extends State<SettingsTab>
                         value: _isAiVoiceEnabled,
                         activeTrackColor: _amberDark,
                         onChanged: _saveAiVoiceEnabled,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Bật / Tắt Nút Mic AI ở giữa thanh điều hướng đáy
+                    Semantics(
+                      label: 'Bật hoặc tắt nút Mic AI ở giữa thanh điều hướng',
+                      selected: _showFloatingMic,
+                      child: SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          'Nút Mic AI ở giữa thanh điều hướng',
+                          style: GoogleFonts.inter(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: _textDark,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Hiển thị nút Mic tròn nổi ở đáy màn hình',
+                          style: GoogleFonts.inter(fontSize: 13.5, color: Colors.grey.shade600),
+                        ),
+                        value: _showFloatingMic,
+                        activeTrackColor: _amberDark,
+                        onChanged: _saveShowFloatingMic,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Bật / Tắt Thông báo bài học & Lộ trình
+                    Semantics(
+                      label: 'Bật hoặc tắt thông báo bài học mới và nhắc nhở lộ trình',
+                      selected: _isNotificationsEnabled,
+                      child: SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          'Thông báo bài học & Lộ trình',
+                          style: GoogleFonts.inter(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: _textDark,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Nhận thông báo bài học mới từ chủ kênh và nhắc nhở 24h khi lộ trình chưa hoàn thành',
+                          style: GoogleFonts.inter(fontSize: 13.5, color: Colors.grey.shade600),
+                        ),
+                        value: _isNotificationsEnabled,
+                        activeTrackColor: _amberDark,
+                        onChanged: (val) async {
+                          HapticFeedback.mediumImpact();
+                          setState(() {
+                            _isNotificationsEnabled = val;
+                          });
+                          await SystemSettingsManager.instance.setNotificationsEnabled(val);
+                          final msg = val ? 'Đã bật thông báo bài học và lộ trình' : 'Đã tắt thông báo bài học và lộ trình';
+                          SemanticsService.announce(msg, TextDirection.ltr);
+                        },
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -662,8 +802,8 @@ class _SettingsTabState extends State<SettingsTab>
                   ),
                 ),
               ),
-              // Đệm dưới 110px để không bao giờ bị nút AI Voice che khuất
-              const SizedBox(height: 110),
+              // Đệm dưới 140px để không bao giờ bị nút AI Voice và BottomAppBar che khuất
+              const SizedBox(height: 140),
             ],
           ),
         ),

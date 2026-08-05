@@ -347,82 +347,71 @@ class _FavorieItemsWidgetState extends State<FavorieItemsWidget> {
               final actionButtonSize = (contentWidth * 0.12).clamp(42.0, 52.0).toDouble();
               final sectionSpacing = (contentWidth * 0.03).clamp(10.0, 18.0).toDouble();
 
-              return Semantics(
-                container: true,
-                explicitChildNodes: true,
-                label: 'Màn hình danh sách bài học $_displayPlaylistName',
-                child: Center(
-                  child: SizedBox(
-                    width: contentWidth,
-                    child: Column(
-                      children: [
-                        // Thanh Tìm kiếm & Nút Back
-                        Container(
-                          height: searchBarHeight,
-                          color: colorScheme.surface,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Row(
-                            children: [
-                              AccessibleActionButton(
-                                icon: Icons.arrow_back,
-                                semanticLabel: 'Quay lại',
-                                buttonSize: actionButtonSize,
-                                fillColor: _primaryBlue,
-                                borderRadius: 8,
-                                onPressed: () {
-                                  AppNavigator.goBack(context);
-                                },
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Semantics(
-                                  textField: true,
-                                  label: 'Ô tìm kiếm bài học yêu thích',
-                                  hint: 'Nhập tên bài học hoặc kênh để tìm kiếm',
-                                  child: SizedBox(
-                                    width: searchFieldWidth,
-                                    child: TextFormField(
-                                      controller: _searchFieldTextController,
-                                      focusNode: _searchFieldFocusNode,
-                                      autofocus: false,
-                                      decoration: InputDecoration(
-                                        isDense: true,
-                                        hintText: 'Nhập nội dung cần tìm',
-                                        hintStyle: textTheme.labelMedium?.copyWith(
-                                          fontFamily: GoogleFonts.inter().fontFamily,
-                                          fontSize: 16,
-                                        ),
-                                        enabledBorder: OutlineInputBorder(
-                                          borderSide: const BorderSide(
-                                            color: _primaryBlue,
-                                            width: 1,
-                                          ),
-                                          borderRadius: BorderRadius.circular(10),
-                                        ),
-                                        focusedBorder: OutlineInputBorder(
-                                          borderSide: const BorderSide(
-                                            color: _primaryBlue,
-                                            width: 2,
-                                          ),
-                                          borderRadius: BorderRadius.circular(10),
-                                        ),
-                                        filled: true,
-                                        fillColor: colorScheme.surface,
-                                      ),
-                                      style: textTheme.bodyMedium?.copyWith(
-                                        fontFamily: GoogleFonts.roboto().fontFamily,
-                                      ),
+              return Center(
+                child: SizedBox(
+                  width: contentWidth,
+                  child: Column(
+                    children: [
+                      // Thanh Tìm kiếm & Nút Back
+                      Container(
+                        height: searchBarHeight,
+                        color: colorScheme.surface,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Row(
+                          children: [
+                            AccessibleActionButton(
+                              icon: Icons.arrow_back,
+                              semanticLabel: 'Quay lại',
+                              buttonSize: actionButtonSize,
+                              fillColor: _primaryBlue,
+                              borderRadius: 8,
+                              onPressed: () {
+                                AppNavigator.goBack(context);
+                              },
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: SizedBox(
+                                width: searchFieldWidth,
+                                child: TextFormField(
+                                  controller: _searchFieldTextController,
+                                  focusNode: _searchFieldFocusNode,
+                                  autofocus: false,
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    hintText: 'Nhập nội dung cần tìm',
+                                    hintStyle: textTheme.labelMedium?.copyWith(
+                                      fontFamily: GoogleFonts.inter().fontFamily,
+                                      fontSize: 16,
                                     ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderSide: const BorderSide(
+                                        color: _primaryBlue,
+                                        width: 1,
+                                      ),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    focusedBorder: OutlineInputBorder(
+                                      borderSide: const BorderSide(
+                                        color: _primaryBlue,
+                                        width: 2,
+                                      ),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    filled: true,
+                                    fillColor: colorScheme.surface,
+                                  ),
+                                  style: textTheme.bodyMedium?.copyWith(
+                                    fontFamily: GoogleFonts.roboto().fontFamily,
                                   ),
                                 ),
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                        SizedBox(height: sectionSpacing),
-
-                        // Body danh sách bài học
-                        Expanded(
+                      ),
+                      SizedBox(height: sectionSpacing),
+                      Expanded(
                           child: Container(
                             color: colorScheme.surface,
                             child: _isLoading
@@ -648,12 +637,11 @@ class _FavorieItemsWidgetState extends State<FavorieItemsWidget> {
                       ],
                     ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
-      ),
-    );
+      );
   }
 }

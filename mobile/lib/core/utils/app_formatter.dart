@@ -42,3 +42,9 @@ String formatDurationShort(dynamic seconds) {
   }
   return '$minsStr:$secsStr';
 }
+
+/// Định dạng số nguyên có dấu phẩy phân cách hàng nghìn (VD: 15,000)
+String formatNumber(num value) {
+  final str = value.toString();
+  return str.replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
+}

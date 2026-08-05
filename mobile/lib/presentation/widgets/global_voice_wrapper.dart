@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import 'package:permission_handler/permission_handler.dart';
+
 import '../../accessibility/app_context_collector.dart';
 import '../../accessibility/global_search_controller.dart';
 import '../../accessibility/system_settings_manager.dart';
@@ -13,6 +15,7 @@ import '../../config/routes/app_routes.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/voice_command_service.dart';
 import '../../core/utils/app_navigator.dart';
+import '../../data/models/lesson_model.dart';
 import '../screens/audio/audio_screen.dart';
 import 'voice_command_overlay.dart';
 
@@ -34,13 +37,19 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
   static const Map<String, int> _targetToTabIndex = <String, int>{
     'home_tab': 0,
     'home': 0,
-    'favorite_tab': 1,
-    'favorite': 1,
-    'favorites': 1,
-    'channel_tab': 2,
-    'channel': 2,
+    'community_tab': 1,
+    'community': 1,
+    'favorite_tab': 2,
+    'favorite': 2,
+    'favorites': 2,
     'settings_tab': 3,
     'settings': 3,
+    'profile_tab': 3,
+    'profile': 3,
+    'channel_tab': 3,
+    'channel': 3,
+    'playlist_tab': 3,
+    'playlist': 3,
   };
 
   StreamSubscription? _authSubscription;
@@ -51,9 +60,8 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     VoiceActionExecutor.instance.registerDelegate(this);
     _voiceController = VoiceCommandController(
       onStateChanged: (state) {
-        if (state == VoiceCommandState.listening) {
-          SystemSettingsManager.instance.stop();
-        }
+        if (!mounted) return;
+        setState(() {});
       },
       onNavigationResult: _handleGlobalVoiceNavigation,
       onError: (msg) {
@@ -63,10 +71,59 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     );
     _voiceController.startListeningForVolumeButton();
 
+    _checkAndRequestMicPermissionOnFirstLaunch();
+
     AppNavigator.observer.currentRouteName.addListener(_onRouteOrAuthChanged);
+    SystemSettingsManager.instance.addListener(_onSettingsChanged);
     _authSubscription = SupabaseService.client.auth.onAuthStateChange.listen((data) {
       _onRouteOrAuthChanged();
     });
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  Future<void> _checkAndRequestMicPermissionOnFirstLaunch() async {
+    try {
+      // 1. Xin quyền Micro cho Voice Command & Nút Mic AI rảnh tay
+      final micStatus = await Permission.microphone.status;
+      if (!micStatus.isGranted) {
+        debugPrint('[Permission] Requesting microphone permission on app launch...');
+        final result = await Permission.microphone.request();
+        if (result.isGranted) {
+          debugPrint('[Permission] Microphone permission granted!');
+          SemanticsService.announce(
+            'Đã cấp quyền Micro thành công. Bạn có thể sử dụng tính năng điều hướng bằng giọng nói và nút Mic AI rảnh tay!',
+            TextDirection.ltr,
+          );
+        } else {
+          debugPrint('[Permission] Microphone permission denied.');
+          SemanticsService.announce(
+            'Vui lòng cấp quyền Micro trong Cài đặt thiết bị để ứng dụng hỗ trợ bạn điều hướng rảnh tay bằng giọng nói.',
+            TextDirection.ltr,
+          );
+        }
+      }
+
+      // 2. Xin quyền Thông báo cho Bài học mới & Lộ trình chưa hoàn thành
+      final notifStatus = await Permission.notification.status;
+      if (!notifStatus.isGranted) {
+        debugPrint('[Permission] Requesting notification permission on app launch...');
+        final result = await Permission.notification.request();
+        if (result.isGranted) {
+          debugPrint('[Permission] Notification permission granted!');
+          await SystemSettingsManager.instance.setNotificationsEnabled(true);
+          SemanticsService.announce(
+            'Đã bật thông báo bài học mới và nhắc nhở lộ trình thành công.',
+            TextDirection.ltr,
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('[Permission] Error checking permissions: $e');
+    }
   }
 
   void _onRouteOrAuthChanged() {
@@ -79,6 +136,7 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
 
   @override
   void dispose() {
+    SystemSettingsManager.instance.removeListener(_onSettingsChanged);
     VoiceActionExecutor.instance.unregisterDelegate(this);
     AppNavigator.observer.currentRouteName.removeListener(_onRouteOrAuthChanged);
     _authSubscription?.cancel();
@@ -96,13 +154,25 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
   @override
   void onPlayIndex(int index) {
     debugPrint('[GlobalVoiceWrapper] Playing audio index: $index');
-    final lessonId = AppContextCollector.instance.getLessonIdAtIndex(index);
+    final item = AppContextCollector.instance.getLessonItemAtIndex(index);
+    final lessonId = item?['id']?.toString() ?? AppContextCollector.instance.getLessonIdAtIndex(index);
     if (lessonId != null) {
       final navState = AppNavigator.navigatorKey.currentState;
       if (navState != null) {
+        LessonModel? initialLesson;
+        if (item != null) {
+          try {
+            initialLesson = LessonModel.fromJson(item);
+          } catch (_) {}
+        }
         navState.push(
           MaterialPageRoute(
-            builder: (_) => AudioScreenWidget(lessonId: lessonId),
+            builder: (_) => AudioScreenWidget(
+              lessonId: lessonId,
+              initialLesson: initialLesson,
+              initialListenCount: (item?['listen_count'] as num?)?.toInt(),
+              initialLikeCount: (item?['like_count'] as num?)?.toInt(),
+            ),
           ),
         );
       }
@@ -152,7 +222,8 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
 
     if (result.isNotExists) {
       await SystemSettingsManager.instance.stop();
-      SemanticsService.announce('Trang bạn yêu cầu chuyển đến không tồn tại trong hệ thống.', TextDirection.ltr);
+      const msg = 'Trang không tồn tại.';
+      await SystemSettingsManager.instance.speakAndWait(msg);
       return;
     }
 
@@ -161,23 +232,26 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
       final tabIndex = _targetToTabIndex[target];
       final targetName = _getTargetName(target);
 
-      // Ngắt âm thanh "Đang xử lý..." trước đó
-      await SystemSettingsManager.instance.stop();
-
       final navState = AppNavigator.navigatorKey.currentState;
 
       try {
+        final announceText = 'Đã mở trang $targetName.';
+
         if (tabIndex != null) {
           AppNavigator.homeTabIndexNotifier.value = tabIndex;
           AppContextCollector.instance.setCurrentScreen(target);
+
+          // Nếu về Trang chủ (tabIndex == 0), xóa từ khóa tìm kiếm và làm mới trang chủ
+          if (tabIndex == 0) {
+            GlobalSearchController.instance.clearSearch();
+          }
 
           // Pop các màn hình con (AudioScreen...) để trở về HomePage ngay lập tức
           if (navState != null && navState.canPop()) {
             navState.popUntil((route) => route.settings.name == AppRoutes.home || route.isFirst);
           }
 
-          // Thông báo TalkBack/VoiceOver chuẩn xác 1 lần duy nhất
-          SemanticsService.announce('Đã chuyển đến trang $targetName thành công.', TextDirection.ltr);
+          await SystemSettingsManager.instance.speakAndWait(announceText);
         } else {
           final routeMap = <String, String>{
             'profile_tab': AppRoutes.profile,
@@ -185,19 +259,20 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
             'settings_tab': AppRoutes.settings,
             'search_tab': AppRoutes.search,
             'playlist_tab': AppRoutes.playlist,
+            'playlist': AppRoutes.playlist,
             'history_tab': AppRoutes.history,
             'history': AppRoutes.history,
           };
           if (routeMap.containsKey(target) && navState != null) {
             navState.pushNamed(routeMap[target]!);
-            SemanticsService.announce('Đã chuyển đến trang $targetName thành công.', TextDirection.ltr);
+            await SystemSettingsManager.instance.speakAndWait(announceText);
           } else {
-            SemanticsService.announce('Trang bạn yêu cầu chuyển đến không tồn tại.', TextDirection.ltr);
+            const notFoundMsg = 'Trang không tồn tại.';
+            await SystemSettingsManager.instance.speakAndWait(notFoundMsg);
           }
         }
       } catch (e) {
         debugPrint('[GlobalVoiceWrapper] Safe Navigation Fallback due to: $e');
-        // Tránh treo App: Tự động chuyển về Home tab
         AppNavigator.homeTabIndexNotifier.value = 0;
       }
     }
@@ -206,22 +281,36 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
   String _getTargetName(String target) {
     const map = {
       'home_tab': 'trang chủ',
-      'favorite_tab': 'yêu thích',
+      'home': 'trang chủ',
+      'favorite_tab': 'bài học yêu thích',
+      'favorite': 'bài học yêu thích',
+      'favorites': 'bài học yêu thích',
       'channel_tab': 'kênh nội dung',
-      'history_tab': 'lịch sử',
-      'profile_tab': 'tài khoản',
+      'channel': 'kênh nội dung',
+      'history_tab': 'lịch sử nghe',
+      'history': 'lịch sử nghe',
+      'profile_tab': 'tài khoản cá nhân',
+      'profile': 'tài khoản cá nhân',
       'notification_tab': 'thông báo',
-      'settings_tab': 'cài đặt',
-      'search_tab': 'tìm kiếm',
-      'lesson_tab': 'bài học',
+      'notification': 'thông báo',
+      'settings_tab': 'cài đặt hệ thống',
+      'settings': 'cài đặt hệ thống',
+      'search_tab': 'tìm kiếm bài học',
+      'search': 'tìm kiếm bài học',
+      'lesson_tab': 'chi tiết bài học',
       'playlist_tab': 'danh sách phát',
+      'playlist': 'danh sách phát',
+      'quiz_tab': 'trắc nghiệm kiểm tra',
     };
     return map[target] ?? target;
   }
 
   @override
   Widget build(BuildContext context) {
-    final hideVoiceButton = _isLoginScreen();
+    final isLogin = _isLoginScreen();
+    final isVoiceActive = !_voiceController.isIdle;
+    final shouldShowMicButton = !isLogin && (SystemSettingsManager.instance.showFloatingMic || isVoiceActive);
+    final shouldShowOverlay = !isLogin && isVoiceActive;
 
     return VoiceCommandScope(
       controller: _voiceController,
@@ -230,8 +319,8 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
           // Content màn hình hiện tại
           widget.child,
 
-          // Nút AI Voice Nổi Toàn Cầu (Ẩn hoàn toàn nếu ở trang Đăng nhập)
-          if (!hideVoiceButton)
+          // Nút AI Voice Nổi Toàn Cầu (Hiển thị cố định nếu bật setting, HOẶC hiển thị tạm thời khi đè Volume Down 1.5s)
+          if (shouldShowMicButton)
             Positioned(
               bottom: 24,
               left: 0,
@@ -301,15 +390,9 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
             ),
 
           // Overlay hiệu ứng khi Voice Controller đang nghe/xử lý
-          if (!hideVoiceButton)
-            ListenableBuilder(
-              listenable: _voiceController,
-              builder: (context, _) {
-                if (_voiceController.isIdle) return const SizedBox.shrink();
-                return Positioned.fill(
-                  child: VoiceCommandOverlay(controller: _voiceController),
-                );
-              },
+          if (shouldShowOverlay)
+            Positioned.fill(
+              child: VoiceCommandOverlay(controller: _voiceController),
             ),
         ],
       ),
