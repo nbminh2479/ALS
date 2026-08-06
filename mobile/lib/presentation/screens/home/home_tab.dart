@@ -1119,7 +1119,7 @@ class _HomeTabState extends State<HomeTab>
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            // 1. Thanh tìm kiếm nằm trên cùng của vùng kết quả
+            // 1. Thanh tìm kiếm nằm trên cùng của vùng kết quả (Luôn hiển thị)
             SliverToBoxAdapter(
               child: _buildSearchBar(),
             ),
@@ -1129,177 +1129,178 @@ class _HomeTabState extends State<HomeTab>
               child: SizedBox(height: 8),
             ),
 
+            // NẾU KHÔNG CÓ KẾT QUẢ TÌM KIẾM
             if (!hasCreators && !hasLessons)
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: _buildEmptySearchState(),
+                child: _buildEmptySearchStateContent(),
               )
             else ...[
               // 3. Phân phần 1: KÊNH TÁC GIẢ (Nếu có nội dung trùng khớp)
-            if (hasCreators) ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFCCFBF1),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Icon(
-                          Icons.account_circle_rounded,
-                          size: 20,
-                          color: Color(0xFF00897B),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Kênh tác giả',
-                        style: GoogleFonts.inter(
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                          color: _textDark,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF00897B),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '${_searchCreatorResults.length}',
-                          style: GoogleFonts.inter(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
+              if (hasCreators) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFCCFBF1),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(
+                            Icons.account_circle_rounded,
+                            size: 20,
+                            color: Color(0xFF00897B),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    return _buildCreatorChannelCard(_searchCreatorResults[index]);
-                  },
-                  childCount: _searchCreatorResults.length,
-                ),
-              ),
-            ],
-
-            // 4. Phân phần 2: AUDIO BÀI GIẢNG (Nếu có nội dung trùng khớp)
-            if (hasLessons) ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF3C7),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Icon(
-                          Icons.headphones_rounded,
-                          size: 20,
-                          color: _amberAccent,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Audio bài giảng',
-                        style: GoogleFonts.inter(
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                          color: _textDark,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: _amberAccent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '${_searchLessonResults.length}',
+                        const SizedBox(width: 8),
+                        Text(
+                          'Kênh tác giả',
                           style: GoogleFonts.inter(
-                            fontSize: 12,
+                            fontSize: 17,
                             fontWeight: FontWeight.bold,
-                            color: Colors.white,
+                            color: _textDark,
                           ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF00897B),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${_searchCreatorResults.length}',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.only(bottom: 24),
-                sliver: SliverList(
+                SliverList(
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
-                      final displayedCount = _searchLessonResults.length < _searchLessonDisplayLimit
-                          ? _searchLessonResults.length
-                          : _searchLessonDisplayLimit;
+                      return _buildCreatorChannelCard(_searchCreatorResults[index]);
+                    },
+                    childCount: _searchCreatorResults.length,
+                  ),
+                ),
+              ],
 
-                      if (index < displayedCount) {
-                        return _buildLessonCard(_searchLessonResults[index]);
-                      }
-
-                      // Nút Tải thêm bài giảng audio
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        child: Semantics(
-                          button: true,
-                          label: 'Tải thêm 12 bài giảng audio tiếp theo',
-                          hint: 'Chạm đúp để xem thêm các bài giảng audio khác',
-                          child: OutlinedButton.icon(
-                            onPressed: () {
-                              HapticFeedback.lightImpact();
-                              setState(() {
-                                _searchLessonDisplayLimit += 12;
-                              });
-                            },
-                            icon: const Icon(Icons.expand_more_rounded, color: _textDark, size: 20),
-                            label: Text(
-                              'Tải thêm bài giảng audio (${_searchLessonResults.length - displayedCount} còn lại)',
-                              style: GoogleFonts.inter(
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                                color: _textDark,
-                              ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              side: const BorderSide(color: Color(0xFFE5E3ED), width: 1.2),
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              // 4. Phân phần 2: AUDIO BÀI GIẢNG (Nếu có nội dung trùng khớp)
+              if (hasLessons) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(
+                            Icons.headphones_rounded,
+                            size: 20,
+                            color: _amberAccent,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Audio bài giảng',
+                          style: GoogleFonts.inter(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                            color: _textDark,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: _amberAccent,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${_searchLessonResults.length}',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
                             ),
                           ),
                         ),
-                      );
-                    },
-                    childCount: _searchLessonResults.length > _searchLessonDisplayLimit
-                        ? _searchLessonDisplayLimit + 1
-                        : _searchLessonResults.length,
+                      ],
+                    ),
                   ),
                 ),
-              ),
+                SliverPadding(
+                  padding: const EdgeInsets.only(bottom: 24),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final displayedCount = _searchLessonResults.length < _searchLessonDisplayLimit
+                            ? _searchLessonResults.length
+                            : _searchLessonDisplayLimit;
+
+                        if (index < displayedCount) {
+                          return _buildLessonCard(_searchLessonResults[index]);
+                        }
+
+                        // Nút Tải thêm bài giảng audio
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          child: Semantics(
+                            button: true,
+                            label: 'Tải thêm 12 bài giảng audio tiếp theo',
+                            hint: 'Chạm đúp để xem thêm các bài giảng audio khác',
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                HapticFeedback.lightImpact();
+                                setState(() {
+                                  _searchLessonDisplayLimit += 12;
+                                });
+                              },
+                              icon: const Icon(Icons.expand_more_rounded, color: _textDark, size: 20),
+                              label: Text(
+                                'Tải thêm bài giảng audio (${_searchLessonResults.length - displayedCount} còn lại)',
+                                style: GoogleFonts.inter(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                  color: _textDark,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                side: const BorderSide(color: Color(0xFFE5E3ED), width: 1.2),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      childCount: _searchLessonResults.length > _searchLessonDisplayLimit
+                          ? _searchLessonDisplayLimit + 1
+                          : _searchLessonResults.length,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ],
-        ],
+        ),
       ),
-    ),
-  );
-}
+    );
+  }
 
   /// Thẻ Kênh Tác giả trong Kết quả Tìm kiếm
   Widget _buildCreatorChannelCard(_MatchedChannel channel) {
@@ -1323,169 +1324,160 @@ class _HomeTabState extends State<HomeTab>
         hint: 'Chạm hai lần để xem trang kênh tác giả',
         child: ExcludeSemantics(
           child: InkWell(
-          onTap: () {
-            HapticFeedback.lightImpact();
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => CreatorChannelDetailScreen(
-                  creatorId: channel.id,
-                  creatorName: channel.name,
-                  creatorAvatarUrl: channel.avatarUrl,
+            onTap: () {
+              HapticFeedback.lightImpact();
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => CreatorChannelDetailScreen(
+                    creatorId: channel.id,
+                    creatorName: channel.name,
+                    creatorAvatarUrl: channel.avatarUrl,
+                  ),
                 ),
-              ),
-            );
-          },
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 24,
-                  backgroundColor: const Color(0xFF00897B).withValues(alpha: 0.15),
-                  backgroundImage: channel.avatarUrl != null && channel.avatarUrl!.isNotEmpty
-                      ? NetworkImage(channel.avatarUrl!)
-                      : null,
-                  child: channel.avatarUrl == null || channel.avatarUrl!.isEmpty
-                      ? Text(
-                          channel.name.isNotEmpty ? channel.name[0].toUpperCase() : 'K',
-                          style: GoogleFonts.inter(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: const Color(0xFF00897B),
-                          ),
-                        )
-                      : null,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        channel.name,
-                        style: GoogleFonts.inter(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.bold,
-                          color: _textDark,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          const Icon(Icons.mic_rounded, size: 14, color: Color(0xFF00897B)),
-                          const SizedBox(width: 4),
-                          Text(
-                            'Kênh tác giả',
+              );
+            },
+            borderRadius: BorderRadius.circular(16),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 24,
+                    backgroundColor: const Color(0xFF00897B).withValues(alpha: 0.15),
+                    backgroundImage: channel.avatarUrl != null && channel.avatarUrl!.isNotEmpty
+                        ? NetworkImage(channel.avatarUrl!)
+                        : null,
+                    child: channel.avatarUrl == null || channel.avatarUrl!.isEmpty
+                        ? Text(
+                            channel.name.isNotEmpty ? channel.name[0].toUpperCase() : 'K',
                             style: GoogleFonts.inter(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
                               color: const Color(0xFF00897B),
                             ),
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          channel.name,
+                          style: GoogleFonts.inter(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.bold,
+                            color: _textDark,
                           ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF3F3F8),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFE5E3ED)),
-                  ),
-                  child: Row(
-                    children: [
-                      Text(
-                        'Vào kênh',
-                        style: GoogleFonts.inter(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: _textDark,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: _textDark),
-                    ],
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            const Icon(Icons.mic_rounded, size: 14, color: Color(0xFF00897B)),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Kênh tác giả',
+                              style: GoogleFonts.inter(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF00897B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF3F3F8),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFE5E3ED)),
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          'Vào kênh',
+                          style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: _textDark,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: _textDark),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
   }
 
-  /// Trạng thái Không tìm thấy Kết quả
-  Widget _buildEmptySearchState() {
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragEnd: (details) {
-        if (details.primaryVelocity != null && details.primaryVelocity! > 200) {
-          _clearSearchAndReturnHome();
-        }
-      },
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: const BoxDecoration(
-                  color: Color(0xFFFEF3C7),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.search_off_rounded,
-                  size: 48,
-                  color: _amberAccent,
-                ),
+  /// Trạng thái Nội dung Không tìm thấy Kết quả
+  Widget _buildEmptySearchStateContent() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: const BoxDecoration(
+                color: Color(0xFFFEF3C7),
+                shape: BoxShape.circle,
               ),
-              const SizedBox(height: 16),
-              Text(
-                'Không tìm thấy kết quả',
-                style: GoogleFonts.inter(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: _textDark,
-                ),
+              child: const Icon(
+                Icons.search_off_rounded,
+                size: 48,
+                color: _amberAccent,
               ),
-              const SizedBox(height: 8),
-              Text(
-                'Không có kênh tác giả hoặc bài giảng audio nào khớp với từ khóa "$_searchQuery".',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.inter(
-                  fontSize: 14,
-                  color: const Color(0xFF6B7280),
-                  height: 1.4,
-                ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Không tìm thấy kết quả',
+              style: GoogleFonts.inter(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: _textDark,
               ),
-              const SizedBox(height: 20),
-              ElevatedButton.icon(
-                onPressed: _clearSearchAndReturnHome,
-                icon: const Icon(Icons.home_rounded, size: 20),
-                label: Text(
-                  'Trở về Trang chủ',
-                  style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.bold),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _primaryInk,
-                  foregroundColor: _textDark,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Không có kênh tác giả hoặc bài giảng audio nào khớp với từ khóa "$_searchQuery".',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: 14,
+                color: const Color(0xFF6B7280),
+                height: 1.4,
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              onPressed: _clearSearchAndReturnHome,
+              icon: const Icon(Icons.home_rounded, size: 20),
+              label: Text(
+                'Trở về Trang chủ',
+                style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _amberAccent,
+                foregroundColor: _textDark,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+          ],
         ),
       ),
     );

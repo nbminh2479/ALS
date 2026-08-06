@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
@@ -68,24 +72,24 @@ class VoiceCommandController extends ChangeNotifier {
 
   VolumeButtonDetector? _volumeDetector;
   VoiceCommandState _state = VoiceCommandState.idle;
+  final ValueNotifier<double> soundLevelNotifier = ValueNotifier<double>(0.0);
+  Timer? _silenceTimer;
+  bool _isVirtualButtonActivated = false;
+
   String? _recordFilePath;
   bool _isDisposed = false;
 
   bool _isSttInitialized = false;
   String _sttRecognizedWords = '';
-  double _soundLevel = 0.0;
-  bool _hasSpoken = false;
 
   StreamSubscription<Amplitude>? _amplitudeSubscription;
   DateTime? _recordingStartTime;
   Timer? _safetyTimer;
-  Timer? _silenceTimer;
 
   VoiceCommandState get state => _state;
   bool get isIdle => _state == VoiceCommandState.idle;
   bool get isListening => _state == VoiceCommandState.listening;
   bool get isProcessing => _state == VoiceCommandState.processing;
-  double get soundLevel => _soundLevel;
 
   // ─── Lifecycle ─────────────────────────────────────────────────────────────
 
@@ -93,7 +97,7 @@ class VoiceCommandController extends ChangeNotifier {
   void startListeningForVolumeButton() {
     _volumeDetector?.dispose();
     _volumeDetector = VolumeButtonDetector(
-      onActivated: _onVolumeButtonActivated,
+      onActivated: () => _onVolumeButtonActivated(isVirtualButton: false),
       onDeactivated: _onVolumeButtonDeactivated,
     );
     _volumeDetector!.start();
@@ -111,7 +115,7 @@ class VoiceCommandController extends ChangeNotifier {
   /// Kích hoạt/dừng thu âm bằng tay (dùng cho Nút AI Mic cảm ứng trên màn hình)
   Future<void> toggleRecording() async {
     if (_state == VoiceCommandState.idle) {
-      await _onVolumeButtonActivated();
+      await _onVolumeButtonActivated(isVirtualButton: true);
     } else if (_state == VoiceCommandState.listening) {
       await _onVolumeButtonDeactivated();
     }
@@ -121,11 +125,13 @@ class VoiceCommandController extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _silenceTimer?.cancel();
     _safetyTimer?.cancel();
     _amplitudeSubscription?.cancel();
     _volumeDetector?.dispose();
     _volumeDetector = null;
     _audioRecorder.dispose();
+    soundLevelNotifier.dispose();
     try {
       if (_speechToText.isListening) {
         _speechToText.stop();
@@ -139,8 +145,28 @@ class VoiceCommandController extends ChangeNotifier {
 
   bool _isRecorderBusy = false;
 
+  void _resetSilenceTimer() {
+    _silenceTimer?.cancel();
+    if (_isVirtualButtonActivated) {
+      _silenceTimer = Timer(const Duration(milliseconds: 1500), () {
+        debugPrint('[VoiceCommandController] 1.5s silence detected, auto finishing recording.');
+        _onVolumeButtonDeactivated();
+      });
+    }
+  }
+
+  void _handleSoundLevel(double level) {
+    final normalized = ((level + 2.0) / 12.0).clamp(0.0, 1.0);
+    if (normalized > 0.08) {
+      soundLevelNotifier.value = normalized;
+      _resetSilenceTimer();
+    } else {
+      soundLevelNotifier.value = 0.0;
+    }
+  }
+
   // ─── Volume button callback ────────────────────────────────────────────────
-  Future<void> _onVolumeButtonActivated() async {
+  Future<void> _onVolumeButtonActivated({bool isVirtualButton = false}) async {
     if (_state != VoiceCommandState.idle || _isRecorderBusy) {
       debugPrint(
         '[VoiceCommandController] Ignoring rapid activation spam — state=$_state, busy=$_isRecorderBusy',
@@ -148,6 +174,7 @@ class VoiceCommandController extends ChangeNotifier {
       return;
     }
     _isRecorderBusy = true;
+    _isVirtualButtonActivated = isVirtualButton;
 
     try {
       // Dừng ngay lập tức mọi giọng đọc TTS đang phát trên hệ thống trước khi bắt đầu luồng mới
@@ -163,11 +190,9 @@ class VoiceCommandController extends ChangeNotifier {
       onVoiceActivated?.call();
 
       _setState(VoiceCommandState.listening);
-      _soundLevel = 0.0;
-      _hasSpoken = false;
-      _silenceTimer?.cancel();
+      soundLevelNotifier.value = 0.0;
 
-      // 1. Phản hồi rung mạnh + âm báo Click khởi động (Không phát câu nói phụ âm)
+      // 1. Phản hồi rung mạnh + âm báo chuông Click khi BẬT (KHÔNG có đọc thoại TTS)
       await HapticFeedback.heavyImpact();
       try {
         await SystemSound.play(SystemSoundType.click);
@@ -176,7 +201,7 @@ class VoiceCommandController extends ChangeNotifier {
       // 2. Đánh dấu mốc thời gian thu âm thực tế của người dùng
       _recordingStartTime = DateTime.now();
 
-      // Hủy timer cũ nếu có
+      _silenceTimer?.cancel();
       _safetyTimer?.cancel();
       // Đặt giới hạn thời gian ghi âm tối đa là 10 giây
       _safetyTimer = Timer(const Duration(seconds: 10), () {
@@ -205,15 +230,15 @@ class VoiceCommandController extends ChangeNotifier {
               listenMode: stt.ListenMode.dictation,
               cancelOnError: false,
               partialResults: true,
+              onDevice: true,
             ),
-            onSoundLevelChange: (level) {
-              _onSoundLevelChanged(level);
-            },
+            onSoundLevelChange: _handleSoundLevel,
             onResult: (result) {
               final words = result.recognizedWords.trim();
               if (words.isNotEmpty) {
                 _sttRecognizedWords = words;
-                _hasSpoken = true;
+                soundLevelNotifier.value = 0.6;
+                _resetSilenceTimer();
                 debugPrint('🎤 [VoiceCommand STT Partial Text]: "$_sttRecognizedWords"');
               }
             },
@@ -233,30 +258,6 @@ class VoiceCommandController extends ChangeNotifier {
     }
   }
 
-  void _onSoundLevelChanged(double level) {
-    if (_state != VoiceCommandState.listening) return;
-
-    final normalized = (level.clamp(-2.0, 10.0) + 2.0) / 12.0;
-
-    if (normalized > 0.12) {
-      _soundLevel = normalized.clamp(0.0, 1.0);
-      _hasSpoken = true;
-
-      // Đặt timer 1.5s im lặng tự động ngắt sau khi nói
-      _silenceTimer?.cancel();
-      _silenceTimer = Timer(const Duration(milliseconds: 1500), () {
-        if (_state == VoiceCommandState.listening && _hasSpoken) {
-          debugPrint('[VoiceCommandController] 1.5s silence detected after speaking -> auto finishing.');
-          _onVolumeButtonDeactivated();
-        }
-      });
-    } else {
-      _soundLevel = 0.0;
-    }
-
-    notifyListeners();
-  }
-
   Future<void> _onVolumeButtonDeactivated() async {
     // Giải phóng cờ ghi âm native Android ngay lập tức để sẵn sàng cho lần bấm tiếp theo
     VolumeButtonDetector.resetAndroidRecordingState();
@@ -265,18 +266,20 @@ class VoiceCommandController extends ChangeNotifier {
       return;
     }
 
-    _safetyTimer?.cancel();
-    _safetyTimer = null;
     _silenceTimer?.cancel();
     _silenceTimer = null;
 
+    _safetyTimer?.cancel();
+    _safetyTimer = null;
+
     _amplitudeSubscription?.cancel();
     _amplitudeSubscription = null;
-    _soundLevel = 0.0;
 
-    // Phát âm thanh chuông kết thúc + rung nhẹ báo hiệu dừng ghi âm và bắt đầu xử lý
+    soundLevelNotifier.value = 0.0;
+
+    // Phản hồi rung nhẹ + âm báo chuông Click khi TẮT (KHÔNG có đọc thoại TTS)
     try {
-      await HapticFeedback.mediumImpact();
+      await HapticFeedback.lightImpact();
       await SystemSound.play(SystemSoundType.click);
     } catch (_) {}
 
@@ -287,19 +290,18 @@ class VoiceCommandController extends ChangeNotifier {
       }
     } catch (_) {}
 
-    // Chờ 350ms đệm cho event onResult cuối cùng của Android STT kịp đẩy từ vào _sttRecognizedWords
-    await Future.delayed(const Duration(milliseconds: 350));
+    // Chờ 300ms đệm cho event onResult cuối cùng của Android STT kịp đẩy từ vào _sttRecognizedWords
+    await Future.delayed(const Duration(milliseconds: 300));
 
     final textCommand = _sttRecognizedWords.trim();
     if (textCommand.isNotEmpty) {
       debugPrint('');
       debugPrint('========================================================');
       debugPrint('🎤 [CÂU THOẠI CHUYỂN THÀNH TEXT TỪ MIC]: "$textCommand"');
-      debugPrint('📡 [GỬI TEXT SANG SERVER TRUNG GIAN]: /api/voice/assistant');
+      debugPrint('📡 [GỬI TEXT SANG SERVER TRUNG GIAN D:\\ALS\\api\\deploy\\mobile\\latest]: /api/voice/assistant');
       debugPrint('========================================================');
       debugPrint('');
 
-      unawaited(SystemSettingsManager.instance.speak('Đang xử lý...'));
       final payload = AppContextCollector.instance.collectPayload();
       await processAssistantText(textCommand, payload: payload);
       return;

@@ -20,20 +20,6 @@ class AppContextCollector {
   Map<String, dynamic>? _activeQuiz;
   String? _channelName;
 
-  // Trạng thái Playlist chi tiết đang mở
-  String? _activePlaylistId;
-  String? _activePlaylistName;
-  List<Map<String, dynamic>> _activePlaylistItems = [];
-
-  // Trạng thái Kênh tác giả chi tiết đang mở
-  String? _activeCreatorId;
-  String? _activeCreatorName;
-  List<Map<String, dynamic>> _activeCreatorItems = [];
-
-  // Trạng thái Bình luận & Thông báo
-  List<String> _activeComments = [];
-  List<Map<String, dynamic>> _notificationsList = [];
-
   /// Đặt tên màn hình hiện tại
   void setCurrentScreen(String screenName, {String? channelName}) {
     _currentScreen = screenName;
@@ -53,54 +39,8 @@ class AppContextCollector {
     _visibleAudioTitles = List.from(titles);
   }
 
-  /// Đặt thông tin Playlist chi tiết đang xem
-  void setActivePlaylist({
-    required String id,
-    required String name,
-    required List<Map<String, dynamic>> items,
-  }) {
-    _activePlaylistId = id;
-    _activePlaylistName = name;
-    _activePlaylistItems = List.from(items);
-    setCurrentScreen('playlist_detail');
-  }
-
-  void clearActivePlaylist() {
-    _activePlaylistId = null;
-    _activePlaylistName = null;
-    _activePlaylistItems = [];
-  }
-
-  /// Đặt thông tin Kênh tác giả chi tiết đang xem
-  void setActiveCreatorChannel({
-    required String id,
-    required String name,
-    required List<Map<String, dynamic>> items,
-  }) {
-    _activeCreatorId = id;
-    _activeCreatorName = name;
-    _activeCreatorItems = List.from(items);
-    setCurrentScreen('channel_detail', channelName: name);
-  }
-
-  /// Cập nhật danh sách bình luận bài học
-  void setActiveComments(List<String> comments) {
-    _activeComments = List.from(comments);
-  }
-
-  /// Cập nhật danh sách thông báo hệ thống
-  void setNotificationsList(List<Map<String, dynamic>> notifs) {
-    _notificationsList = List.from(notifs);
-  }
-
   /// Lấy ID bài học theo vị trí chỉ số 0-indexed trong danh sách hiển thị hoặc lịch sử
   String? getLessonIdAtIndex(int index) {
-    if (_currentScreen == 'playlist_detail' && index >= 0 && index < _activePlaylistItems.length) {
-      return _activePlaylistItems[index]['id']?.toString() ?? _activePlaylistItems[index]['lesson_id']?.toString();
-    }
-    if (_currentScreen == 'channel_detail' && index >= 0 && index < _activeCreatorItems.length) {
-      return _activeCreatorItems[index]['id']?.toString();
-    }
     if (index >= 0 && index < _visibleAudioItems.length) {
       return _visibleAudioItems[index]['id']?.toString();
     }
@@ -112,12 +52,6 @@ class AppContextCollector {
 
   /// Lấy Map chi tiết bài học theo vị trí chỉ số 0-indexed
   Map<String, dynamic>? getLessonItemAtIndex(int index) {
-    if (_currentScreen == 'playlist_detail' && index >= 0 && index < _activePlaylistItems.length) {
-      return _activePlaylistItems[index];
-    }
-    if (_currentScreen == 'channel_detail' && index >= 0 && index < _activeCreatorItems.length) {
-      return _activeCreatorItems[index];
-    }
     if (index >= 0 && index < _visibleAudioItems.length) {
       return _visibleAudioItems[index];
     }
@@ -214,16 +148,8 @@ class AppContextCollector {
 
   List<Map<String, dynamic>> get visiblePlaylists => _visiblePlaylists;
   List<Map<String, dynamic>> get followedChannels => _followedChannels;
-  String? get activePlaylistId => _activePlaylistId;
-  String? get activePlaylistName => _activePlaylistName;
-  List<Map<String, dynamic>> get activePlaylistItems => _activePlaylistItems;
-  String? get activeCreatorId => _activeCreatorId;
-  String? get activeCreatorName => _activeCreatorName;
-  List<Map<String, dynamic>> get activeCreatorItems => _activeCreatorItems;
-  List<String> get activeComments => _activeComments;
-  List<Map<String, dynamic>> get notificationsList => _notificationsList;
 
-  /// Lấy toàn bộ Map ngữ cảnh để gửi lên Server Gemini AI
+  /// Lấy toàn bộ Map ngữ cảnh để gửi lên Server Gemini AI (Rút gọn tối ưu dung lượng)
   Map<String, dynamic> collectPayload() {
     final payload = <String, dynamic>{
       'currentScreen': _currentScreen,
@@ -257,28 +183,6 @@ class AppContextCollector {
     }
     if (_channelName != null) {
       payload['channelName'] = _channelName;
-    }
-    if (_activePlaylistName != null) {
-      payload['activePlaylist'] = {
-        'id': _activePlaylistId,
-        'name': _activePlaylistName,
-        'itemsCount': _activePlaylistItems.length,
-        'itemTitles': _activePlaylistItems.map((e) => (e['title'] ?? e['name'] ?? '').toString()).toList(),
-      };
-    }
-    if (_activeCreatorName != null) {
-      payload['activeCreatorChannel'] = {
-        'id': _activeCreatorId,
-        'name': _activeCreatorName,
-        'itemsCount': _activeCreatorItems.length,
-        'itemTitles': _activeCreatorItems.map((e) => (e['title'] ?? '').toString()).toList(),
-      };
-    }
-    if (_activeComments.isNotEmpty) {
-      payload['activeComments'] = _activeComments.take(5).toList();
-    }
-    if (_notificationsList.isNotEmpty) {
-      payload['notificationsList'] = _notificationsList.take(5).map((n) => (n['title'] ?? n['message'] ?? '').toString()).toList();
     }
     if (_activeQuiz != null) {
       payload['activeQuiz'] = _activeQuiz;

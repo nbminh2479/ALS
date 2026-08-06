@@ -5,11 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_navigator.dart';
-import '../channel/channel_screen.dart';
+import '../channel/channel_tab.dart';
 import '../history/history_tab.dart';
 
 import '../../../accessibility/system_settings_manager.dart';
@@ -356,7 +357,7 @@ class _SettingsTabState extends State<SettingsTab>
     HapticFeedback.lightImpact();
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => const ChannelTabScreen(),
+        builder: (_) => const ChannelScreen(),
       ),
     );
   }
@@ -483,112 +484,114 @@ class _SettingsTabState extends State<SettingsTab>
 
               // CARD 2: Kênh nội dung (Nằm trên Lịch sử nghe)
               _buildCardContainer(
-                child: InkWell(
-                  onTap: _openChannelScreen,
-                  borderRadius: BorderRadius.circular(14),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(11),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFCCFBF1),
-                            borderRadius: BorderRadius.circular(12),
+                child: Semantics(
+                  button: true,
+                  label: 'Kênh nội dung',
+                  hint: 'Chạm hai lần để xem danh sách các kênh bạn đang theo dõi',
+                  child: InkWell(
+                    onTap: _openChannelScreen,
+                    borderRadius: BorderRadius.circular(14),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE0F2FE),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.radio_rounded,
+                              color: Color(0xFF0284C7),
+                              size: 26,
+                            ),
                           ),
-                          child: const Icon(
-                            Icons.radio_rounded,
-                            color: Color(0xFF00897B),
-                            size: 26,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Kênh nội dung',
-                                style: GoogleFonts.inter(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.bold,
-                                  color: _textDark,
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Kênh nội dung',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: _textDark,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Xem các kênh nội dung bạn đang theo dõi',
-                                style: GoogleFonts.inter(
-                                  fontSize: 13.5,
-                                  color: Colors.grey.shade600,
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Xem các kênh nội dung bạn đang theo dõi',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    color: Colors.grey.shade600,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        const Icon(
-                          Icons.arrow_forward_ios_rounded,
-                          size: 18,
-                          color: Colors.grey,
-                        ),
-                      ],
+                          Icon(Icons.chevron_right_rounded, size: 24, color: Colors.grey.shade400),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
               const SizedBox(height: 12),
 
-              // CARD 3: Lịch sử nghe (Nằm dưới Kênh nội dung)
+              // CARD 3: Lịch sử nghe
               _buildCardContainer(
-                child: InkWell(
-                  onTap: _openHistoryScreen,
-                  borderRadius: BorderRadius.circular(14),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(11),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFEF3C7),
-                            borderRadius: BorderRadius.circular(12),
+                child: Semantics(
+                  button: true,
+                  label: 'Lịch sử nghe',
+                  hint: 'Chạm hai lần để xem các bài giảng đã nghe gần đây',
+                  child: InkWell(
+                    onTap: _openHistoryScreen,
+                    borderRadius: BorderRadius.circular(14),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.history_rounded,
+                              color: _amberDark,
+                              size: 26,
+                            ),
                           ),
-                          child: const Icon(
-                            Icons.history_rounded,
-                            color: _amberDark,
-                            size: 26,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Lịch sử nghe',
-                                style: GoogleFonts.inter(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.bold,
-                                  color: _textDark,
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Lịch sử nghe',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: _textDark,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Xem lại các bài giảng đã nghe gần đây',
-                                style: GoogleFonts.inter(
-                                  fontSize: 13.5,
-                                  color: Colors.grey.shade600,
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Xem lại các bài giảng đã nghe gần đây',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    color: Colors.grey.shade600,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        const Icon(
-                          Icons.arrow_forward_ios_rounded,
-                          size: 18,
-                          color: Colors.grey,
-                        ),
-                      ],
+                          Icon(Icons.chevron_right_rounded, size: 24, color: Colors.grey.shade400),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -802,8 +805,8 @@ class _SettingsTabState extends State<SettingsTab>
                   ),
                 ),
               ),
-              // Đệm dưới 140px để không bao giờ bị nút AI Voice và BottomAppBar che khuất
-              const SizedBox(height: 140),
+              // Đệm dưới 110px để không bao giờ bị nút AI Voice che khuất
+              const SizedBox(height: 110),
             ],
           ),
         ),
@@ -828,6 +831,63 @@ class _SettingsTabState extends State<SettingsTab>
         ],
       ),
       child: child,
+    );
+  }
+}
+
+/// Màn hình Kênh nội dung — Mở từ tùy chọn trong Cài đặt.
+/// Hỗ trợ nút Back trên Header và thao tác vuốt ngang từ trái sang phải để quay lại Cài đặt.
+class ChannelScreen extends StatelessWidget {
+  const ChannelScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragEnd: (details) {
+        if (details.primaryVelocity != null && details.primaryVelocity! > 200) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF6F5FA),
+        appBar: PreferredSize(
+          preferredSize: const Size.fromHeight(60),
+          child: Semantics(
+            header: true,
+            label: 'Màn hình Kênh nội dung',
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              color: const Color(0xFFFACC15),
+              child: SafeArea(
+                bottom: false,
+                child: Row(
+                  children: [
+                    Semantics(
+                      button: true,
+                      label: 'Trở về trang Cài đặt',
+                      child: IconButton(
+                        icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Color(0xFF111827)),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Kênh nội dung',
+                      style: GoogleFonts.inter(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF111827),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        body: const ChannelTab(),
+      ),
     );
   }
 }

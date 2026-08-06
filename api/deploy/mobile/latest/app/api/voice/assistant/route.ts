@@ -20,8 +20,9 @@ DANH SÁCH MÀN HÌNH HỢP LỆ (target):
 - channel_tab      : Kênh nội dung
 - playlist_tab     : Danh sách phát / Playlist
 - history_tab      : Lịch sử nghe bài
-- settings_tab     : Cài đặt hệ thống / Tài khoản / Hồ sơ cá nhân / Cài đặt và tài khoản
+- profile_tab      : Tài khoản / Hồ sơ cá nhân
 - notification_tab : Thông báo
+- settings_tab     : Cài đặt hệ thống
 - search_tab       : Tìm kiếm audio
 - lesson_tab       : Chi tiết bài học audio
 - quiz_tab         : Trắc nghiệm / Bài kiểm tra
@@ -73,29 +74,21 @@ BỘ INTENT HỢP LỆ & Ý NGHĨA:
     -> parameters: { "name": "<tên playlist mới>" }
 16. "delete_playlist"       : Xóa danh sách phát ("xóa danh sách phát Nhạc Trẻ", "xóa playlist thứ 2").
     -> parameters: { "playlist_name": "<tên playlist nếu có>", "index": number }
-17. "remove_playlist_item"  : Xóa một bài học cụ thể ra khỏi danh sách phát ("xóa bài cách tập trung khỏi danh sách phát âm nhạc", "xóa bài thứ 2 khỏi playlist nhạc trẻ").
-    -> parameters: { "lesson_title": "<tên bài học>", "index": number, "playlist_name": "<tên playlist nếu có>" }
 
-18. "read_screen_content"   : Đọc nội dung thông tin chi tiết trên màn hình cho người khiếm thị ("đọc nội dung trang này", "đọc trang chủ", "đọc kết quả tìm kiếm", "đọc thông tin bài học", "đọc các bình luận", "đọc các bài viết cộng đồng", "đọc các thông báo", "đọc các câu hỏi trắc nghiệm").
-    -> parameters: { "section": "all" | "lessons" | "comments" | "playlists" | "quiz" | "notifications" }
-
-19. "rename_user_profile"   : Đổi tên hiển thị tài khoản cá nhân ("đổi tên tài khoản thành Hoàng Kha", "chỉnh sửa tên tôi thành Kha Ngô").
-    -> parameters: { "new_name": "<tên mới>" }
-
-20. "adjust_setting"        : Điều chỉnh cài đặt ứng dụng ("tắt giọng AI", "tắt giọng phản hồi AI", "bật giọng AI", "tăng tốc độ giọng đọc AI lên 1.5x").
+17. "adjust_setting"        : Điều chỉnh cài đặt ứng dụng ("tắt giọng AI", "tắt giọng phản hồi AI", "bật giọng AI", "tăng tốc độ giọng đọc AI lên 1.5x").
     -> parameters: { "setting": "tts_speed" | "ai_voice" | "dark_mode" | "haptic", "value": any }
     * QUY TẮC GIỌNG ĐỌC AI SPEED: CHỈ dùng khi người dùng yêu cầu chỉnh tốc độ GIỌNG ĐỌC AI / GIỌNG PHẢN HỒI HỆ THỐNG / AI NÓI. speech_response BẮT BUỘC nói: "Đã chỉnh tốc độ giọng đọc phản hồi AI sang [value]x."
 
-21. "exit_app"              : Thoát khỏi ứng dụng ("thoát ứng dụng", "thoát app", "tắt ứng dụng", "đóng app", "exit app").
+18. "exit_app"              : Thoát khỏi ứng dụng ("thoát ứng dụng", "thoát app", "tắt ứng dụng", "đóng app", "exit app").
     -> Trả về intent: "exit_app" và speech_response: "Đang thoát ứng dụng."
 
-22. "multi_action"          : Thực hiện chuỗi nhiều thao tác liên hoàn trong 1 câu (Ví dụ: "tua thêm 1 phút và tiếp tục phát").
+19. "multi_action"          : Thực hiện chuỗi nhiều thao tác liên hoàn trong 1 câu (Ví dụ: "tua thêm 1 phút và tiếp tục phát").
     -> Trả về cấu trúc: { "intent": "multi_action", "actions": [ ... ], "speech_response": "..." }
 
-23. "unsupported_action"    : Yêu cầu thao tác ứng dụng chưa hỗ trợ (đổi mật khẩu, nạp tiền, chụp ảnh, gọi điện...).
+20. "unsupported_action"    : Yêu cầu thao tác ứng dụng chưa hỗ trợ (đổi mật khẩu, nạp tiền, chụp ảnh, gọi điện...).
     -> Trả về intent: "unsupported_action" và speech_response: "Chưa thể thực hiện thao tác này."
 
-24. "qa"                    : Hỏi đáp thông tin, kiến thức tổng quát hoặc nội dung bài học.
+21. "qa"                    : Hỏi đáp thông tin, kiến thức tổng quát hoặc nội dung bài học.
 
 CẤU TRÚC JSON PHẢN HỒI (BẮT BUỘC CHUẨN JSON):
 {

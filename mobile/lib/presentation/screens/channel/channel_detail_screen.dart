@@ -247,10 +247,8 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
         _isLoading = false;
       });
 
-      AppContextCollector.instance.setActiveCreatorChannel(
-        id: widget.creatorId,
-        name: channel.name,
-        items: _lessons.map((l) => {
+      AppContextCollector.instance.setVisibleAudioItems(
+        _lessons.map((l) => {
           'id': l.id,
           'title': l.title,
           'creatorName': channel.name,

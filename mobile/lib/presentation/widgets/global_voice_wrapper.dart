@@ -50,6 +50,8 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     'channel': 3,
     'playlist_tab': 3,
     'playlist': 3,
+    'history_tab': 3,
+    'history': 3,
   };
 
   StreamSubscription? _authSubscription;

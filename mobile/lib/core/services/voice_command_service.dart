@@ -150,7 +150,7 @@ class VoiceCommandService {
     final urls = <String>[];
 
     // Ưu tiên Vercel Server mới đã được nâng cấp đầy đủ API Assistant
-    urls.add('https://als-beige.vercel.app/');
+    urls.add('https://als-rho.vercel.app');
 
     // Chỉ giữ _lastWorkingBaseUrl nếu không phải là server cũ đã ngưng hỗ trợ
     if (_lastWorkingBaseUrl != null &&

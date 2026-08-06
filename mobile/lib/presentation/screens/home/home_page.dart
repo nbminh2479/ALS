@@ -46,20 +46,16 @@ class _HomePageWidgetState extends State<HomePageWidget>
   /// Map target name → tab index cho điều hướng bằng giọng nói.
   static const Map<String, int> _targetToTabIndex = <String, int>{
     'home_tab': 0,
-    'home': 0,
     'community_tab': 1,
-    'community': 1,
     'favorite_tab': 2,
     'favorite': 2,
     'favorites': 2,
     'settings_tab': 3,
-    'settings': 3,
     'profile_tab': 3,
-    'profile': 3,
     'channel_tab': 3,
-    'channel': 3,
     'playlist_tab': 3,
     'playlist': 3,
+    'history_tab': 3,
   };
 
   final scaffoldKey = GlobalKey<ScaffoldState>();
@@ -498,7 +494,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
               child: Icon(
                 icon,
                 color: isSelected ? const Color(0xFFFACC15) : Colors.grey.shade600,
-                size: (icon == Icons.groups_rounded || icon == Icons.people_rounded) ? 35.0 : 30.0,
+                size: index == 1 ? 34.0 : 30.0,
               ),
             ),
           ),
