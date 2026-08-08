@@ -177,7 +177,7 @@ export default function MyLessonsPage() {
         .in("role", ["admin", "content_reviewer"]);
 
       if (reviewers && reviewers.length > 0) {
-        const notifs = reviewers.map((r) => ({
+        const notifs = reviewers.map((r: any) => ({
           user_id: r.id,
           type: "lesson_appeal_submitted",
           title: "📢 Đơn khiếu nại phê duyệt bài học mới",

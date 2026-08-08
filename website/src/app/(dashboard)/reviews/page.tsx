@@ -48,7 +48,7 @@ function LessonQuizReview({ lessonId }: { lessonId: string }) {
       .select("*")
       .eq("lesson_id", lessonId)
       .order("order_index")
-      .then(({ data }) => {
+      .then(({ data }: any) => {
         setQuestions(data || []);
         setLoading(false);
       });

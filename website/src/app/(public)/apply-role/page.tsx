@@ -65,12 +65,13 @@ export default function ApplyRolePage() {
       
       if (user) {
         setUser(user);
-        const { data: profile } = await supabase.from("profiles").select("full_name").eq("id", user.id).single();
+        const { data: profile } = await supabase.from("profiles").select("full_name, contact_email").eq("id", user.id).single();
+        const realEmail = profile?.contact_email || (user.email && !user.email.endsWith("@als.internal") ? user.email : "");
         
         setFormData(prev => ({
           ...prev,
           fullName: profile?.full_name || "",
-          email: user.email || ""
+          email: realEmail
         }));
 
         const { data } = await supabase
@@ -427,7 +428,7 @@ export default function ApplyRolePage() {
                   <FileText className="w-10 h-10 text-cyan-500" />
                 </div>
                 <h3 className="text-2xl font-bold text-gray-900 mb-2">Chưa có hồ sơ</h3>
-                <p className="text-base text-gray-500 max-w-sm mb-4">Bạn chưa gửi hồ sơ ứng tuyển nào. Kéo thả file hồ sơ vào đây hoặc click để bắt đầu hành trình cùng ALS.</p>
+                <p className="text-base text-gray-500 max-w-sm mb-4">Bạn chưa gửi hồ sơ ứng tuyển nào. Kéo thả file hồ sơ vào đây hoặc click để bắt đầu hành trình cùng Audify.</p>
                 <span className="text-xs text-indigo-500 font-semibold bg-indigo-50 px-3 py-1.5 rounded-full border border-indigo-100 animate-bounce mb-6">
                   Kéo thả nhiều file hỗ trợ PDF, Ảnh (Tối đa 10MB)
                 </span>

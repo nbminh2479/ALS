@@ -7,7 +7,9 @@ import '../../../accessibility/app_context_collector.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_formatter.dart';
 import '../../../core/utils/app_navigator.dart';
+import '../../widgets/skeleton_loading.dart';
 import '../audio/audio_screen.dart';
+import '../favorite/favorite_tab.dart';
 
 /// Item bài học trong Danh sách phát
 class _PlaylistItem {
@@ -60,6 +62,12 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     super.initState();
     AppContextCollector.instance.setCurrentScreen('playlist_detail', channelName: widget.playlistName);
     _loadPlaylistItems();
+  }
+
+  @override
+  void dispose() {
+    AppContextCollector.instance.setActivePlaylist(null, []);
+    super.dispose();
   }
 
   Future<void> _loadPlaylistItems() async {
@@ -187,14 +195,15 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
         _isLoading = false;
       });
 
-      AppContextCollector.instance.setVisibleAudioItems(
-        _items.map((e) => {
-          'id': e.lessonId,
-          'title': e.title,
-          'creatorName': e.creatorName,
-          'playlistItemId': e.playlistItemId,
-        }).toList(),
-      );
+      final itemMaps = _items.map((e) => {
+        'id': e.lessonId,
+        'title': e.title,
+        'creatorName': e.creatorName,
+        'playlistItemId': e.playlistItemId,
+      }).toList();
+
+      AppContextCollector.instance.setVisibleAudioItems(itemMaps);
+      AppContextCollector.instance.setActivePlaylist(widget.playlistName, itemMaps, id: widget.playlistId);
 
       SemanticsService.announce(
         'Danh sách phát ${widget.playlistName} có ${_items.length} bài audio.',
@@ -248,6 +257,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
           .delete()
           .eq('id', item.playlistItemId);
 
+      FavoriteTab.markDirty();
       HapticFeedback.mediumImpact();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -347,6 +357,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
           .delete()
           .eq('id', widget.playlistId);
 
+      FavoriteTab.markDirty();
       HapticFeedback.mediumImpact();
       if (!mounted) return;
 
@@ -444,12 +455,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
 
   Widget _buildBody(TextTheme textTheme) {
     if (_isLoading) {
-      return Center(
-        child: Semantics(
-          label: 'Đang tải danh sách bài học',
-          child: const CircularProgressIndicator(color: _primaryBlue),
-        ),
-      );
+      return const PlaylistDetailSkeleton();
     }
 
     if (_error != null) {
@@ -739,6 +745,122 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Skeleton Loading Animation Widget cho Tab Yêu thích / Danh sách phát (Hallmark Redesign)
+class _PlaylistSkeletonWidget extends StatefulWidget {
+  const _PlaylistSkeletonWidget();
+
+  @override
+  State<_PlaylistSkeletonWidget> createState() => _PlaylistSkeletonWidgetState();
+}
+
+class _PlaylistSkeletonWidgetState extends State<_PlaylistSkeletonWidget>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat(reverse: true);
+    _animation = Tween<double>(begin: 0.35, end: 0.95).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _buildBox({required double width, required double height, double borderRadius = 8, Color? color}) {
+    return AnimatedBuilder(
+      animation: _animation,
+      builder: (context, child) {
+        final baseColor = color ?? const Color(0xFFE2E8F0);
+        return Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: baseColor.withValues(alpha: _animation.value),
+            borderRadius: BorderRadius.circular(borderRadius),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Header Info Card Skeleton
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFE5E3ED)),
+          ),
+          child: Row(
+            children: [
+              _buildBox(width: 48, height: 48, borderRadius: 12),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildBox(width: 160, height: 18, borderRadius: 6),
+                    const SizedBox(height: 8),
+                    _buildBox(width: 100, height: 13, borderRadius: 4),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 16),
+
+        // List Items Skeleton (4 items)
+        ...List.generate(4, (index) {
+          return Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE5E3ED)),
+            ),
+            child: Row(
+              children: [
+                _buildBox(width: 48, height: 48, borderRadius: 24),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildBox(width: double.infinity, height: 16, borderRadius: 6),
+                      const SizedBox(height: 8),
+                      _buildBox(width: 120, height: 13, borderRadius: 4),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                _buildBox(width: 40, height: 26, borderRadius: 8),
+              ],
+            ),
+          );
+        }),
+      ],
     );
   }
 }

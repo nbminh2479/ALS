@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../accessibility/app_context_collector.dart';
 import '../../accessibility/system_settings_manager.dart';
 import '../../data/models/quiz_question_model.dart';
 
@@ -21,6 +22,10 @@ class InteractiveQuizDialog extends StatefulWidget {
   final Function(int selectedIndex, bool isCorrect) onSubmitted;
   final VoidCallback onSkipped;
   final bool allowSkip;
+
+  static void Function(int optionIndex)? activeQuizOptionHandler;
+  static VoidCallback? activeQuizReadHandler;
+  static VoidCallback? activeQuizSkipHandler;
 
   @override
   State<InteractiveQuizDialog> createState() => _InteractiveQuizDialogState();
@@ -41,11 +46,52 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
   @override
   void initState() {
     super.initState();
+    InteractiveQuizDialog.activeQuizOptionHandler = (int idx) {
+      if (mounted && idx >= 0 && idx < widget.question.options.length) {
+        _handleOptionTap(idx);
+      }
+    };
+    InteractiveQuizDialog.activeQuizReadHandler = () {
+      if (mounted) {
+        _loadSettingsAndSpeak();
+      }
+    };
+    InteractiveQuizDialog.activeQuizSkipHandler = () {
+      if (mounted) {
+        _handleSkip();
+      }
+    };
+    _syncQuizContext();
     _loadSettingsAndSpeak();
+  }
+
+  void _syncQuizContext() {
+    final prefixLabels = ['A', 'B', 'C', 'D', 'E', 'F'];
+    final optionsList = <Map<String, String>>[];
+    for (int i = 0; i < widget.question.options.length; i++) {
+      final prefix = i < prefixLabels.length ? prefixLabels[i] : '${i + 1}';
+      optionsList.add({
+        'prefix': prefix,
+        'text': widget.question.options[i],
+      });
+    }
+
+    AppContextCollector.instance.setActiveQuiz({
+      'questionText': widget.question.questionText,
+      'options': optionsList,
+      'allowSkip': widget.allowSkip,
+      'autoSkipCountdown': _autoSkipCountdown,
+      'isAnswered': _isAnswered,
+      'isCorrect': _isCorrect,
+    });
   }
 
   @override
   void dispose() {
+    InteractiveQuizDialog.activeQuizOptionHandler = null;
+    InteractiveQuizDialog.activeQuizReadHandler = null;
+    InteractiveQuizDialog.activeQuizSkipHandler = null;
+    AppContextCollector.instance.setActiveQuiz(null);
     _autoSkipTimer?.cancel();
     SystemSettingsManager.instance.stop();
     super.dispose();
@@ -201,7 +247,9 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
                 children: [
                   Semantics(
                     header: true,
-                    label: 'Câu hỏi kiểm tra bài học',
+                    container: true,
+                    label: 'Câu hỏi kiểm tra bài học: ${widget.question.questionText}',
+                    hint: widget.allowSkip ? 'Có thể bỏ qua câu hỏi này' : 'Đây là câu hỏi bắt buộc',
                     child: Row(
                       children: [
                         const Icon(Icons.help_outline_rounded, color: _amberDark, size: 24),

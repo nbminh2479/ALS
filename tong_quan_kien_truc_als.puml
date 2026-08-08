@@ -1,0 +1,78 @@
+@startuml
+!theme plain
+top to bottom direction
+
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 10
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam arrowColor #1E293B
+skinparam arrowThickness 1.8
+skinparam packageStyle rectangle
+
+title <b>KIEN TRUC TONG THE HE THONG NEN TANG HOC TAP AM THANH TRO NANG (ALS)</b>\n<size:11><color:#64748B>Mo hinh Phan tan: Flutter Mobile, Next.js 15 Web, FastAPI Microservice, Google Gemini AI & Supabase Cloud</color></size>
+
+' ==============================================================================
+' TANG 1: TAC NHAN NGUOI DUNG
+' ==============================================================================
+package "TANG 1: DOI TUONG VA TAC NHAN HE THONG (USER PERSONAS)" as SEC_USERS {
+  rectangle "Hoc vien Khiem thi\n(Learner / End-User)" as ACT_BLIND #FEF3C7
+  rectangle "Tac gia Noi dung\n(Content Creator)" as ACT_CREATOR #FEF3C7
+  rectangle "Nguoi Kiem duyet\n(Content Reviewer)" as ACT_REVIEWER #FEF3C7
+  rectangle "Quan tri vien\n(System Admin)" as ACT_ADMIN #FEF3C7
+}
+
+' ==============================================================================
+' TANG 2: PHAN HE GIAO DIEN CLIENT
+' ==============================================================================
+package "TANG 2: PHAN HE UNG DUNG DAU CUOI (CLIENT APPLICATIONS)" as SEC_CLIENTS {
+  
+  rectangle "<b>FLUTTER MOBILE APP (Danh cho Nguoi khiem thi)</b>\n---\n* <b>Accessibility Engine:</b> Giu Volume Down 1.5s kich hoat Mic\n* <b>Context Collector:</b> Thu thap ngu canh man hinh dong\n* <b>VoiceActionExecutor:</b> Dieu huong, phat bai va lam Quiz giong noi\n* <b>Audio Engine:</b> Trinh phat audio khoa tua, chong nhay coc\n* <b>Gamification:</b> Diem kinh nghiem (Audio XP) va Dua Top Mua giai" as APP_MOBILE #E0F2FE
+
+  rectangle "<b>NEXT.JS 15 WEB PORTAL (Danh cho Quan tri va Sang tao)</b>\n---\n* <b>Next.js 15 App Router, React 19, TypeScript:</b> Hieu nang cao\n* <b>Creator Studio:</b> Dang tai Audio, tao Quiz va theo doi thinh gia\n* <b>Reviewer Portal:</b> Tham dinh bai nghe theo quy chuan tro nang\n* <b>Admin Dashboard:</b> Quan ly 4 phan cap vai tro va Trong tai mua giai\n* <b>Public Portal:</b> Dang ky va tra cuu ho so ung tuyen truc tuyen" as APP_WEB #E0F2FE
+
+}
+
+' ==============================================================================
+' TANG 3: PHAN HE TRI TUE NHAN TAO & MICROSERVICES
+' ==============================================================================
+package "TANG 3: DICH VU TRI TUE NHAN TAO VA MICROSERVICES (AI & BACKEND)" as SEC_AI {
+
+  rectangle "<b>FASTAPI RECOMMENDATION MICROSERVICE (Render Cloud)</b>\n---\n* <b>Random Forest Regressor:</b> Huan luyen tren 150 cay quyet dinh\n* <b>Pipeline 4 tang:</b> Phan tang -> Cham diem -> Gumbel Diversity (tau=0.08)\n* <b>Endpoint RESTful:</b> POST /predict phan hoi sieu toc <b>37.8 ms</b>\n* <b>Nhiem vu:</b> Goi y lo trinh bai hoc ca nhan hoa cho hoc vien" as AI_RF #F3E8FF
+
+  rectangle "<b>GOOGLE GEMINI AI ENGINE (Generative AI)</b>\n---\n* <b>CV Analyzer:</b> Danh gia nang luc ho so ung tuyen CTV\n* <b>Smart Moderation:</b> Kiem duyet binh luan doc hai tu dong\n* <b>Auto-Reply:</b> Tu dong sinh cau tra loi su pham cho Creator\n* <b>Strict JSON Schema:</b> Phan tich y dinh cau lenh giong noi di dong" as AI_GEMINI #F3E8FF
+
+}
+
+' ==============================================================================
+' TANG 4: HA TANG DU LIEU & LUU TRU DAM MAY
+' ==============================================================================
+package "TANG 4: CO SO DU LIEU VA HA TANG DAM MAY (SUPABASE POSTGRESQL)" as SEC_DATA {
+
+  rectangle "<b>PostgreSQL CSDL Quan he (29 Bang)</b>\n---\n* Phan he Nguoi dung va Phan quyen (users, role_applications...)\n* Phan he Bai giang va Am thanh (lessons, topics, audio_files...)\n* Phan he Tuong tac (listening_history, quiz_attempts, user_logs)\n* Phan he Cong dong va Gamification (communities, season_racing)" as DB_POSTGRES #DCFCE7
+
+  rectangle "<b>Bao mat va Dich vu Nen tang (Platform Services)</b>\n---\n* <b>Row Level Security (RLS):</b> 50+ chinh sach kiem soat du lieu tai hang\n* <b>Storage CDN:</b> Luu tru va phan phoi tep MP3 va hinh anh an toan\n* <b>Realtime Websocket:</b> Cap nhat Bang xep hang Dua top truc tiep\n* <b>Supabase Auth:</b> Xac thuc JWT va phan quyen RBAC da cap bac" as DB_SERVICES #DCFCE7
+
+}
+
+' ==============================================================================
+' LIEN KET LUONG DU LIEU TOAN HE THONG
+' ==============================================================================
+ACT_BLIND --> APP_MOBILE : Thao tac giong noi va Phim cung
+ACT_CREATOR --> APP_WEB : Quan ly bai giang va Quiz
+ACT_REVIEWER --> APP_WEB : Kiem duyet am thanh
+ACT_ADMIN --> APP_WEB : Dieu hanh he thong
+
+APP_MOBILE --> AI_RF : Goi y bai hoc (HTTPS)
+APP_MOBILE --> AI_GEMINI : Chi thi giong noi (STT)
+APP_MOBILE --> DB_POSTGRES : Ghi lich su nghe va Diem Quiz
+APP_MOBILE --> DB_SERVICES : Nghe Audio MP3 tu CDN
+
+APP_WEB --> AI_GEMINI : Phan tich CV va Kiem duyet
+APP_WEB --> DB_POSTGRES : Quan ly bai hoc va Mua giai
+APP_WEB --> DB_SERVICES : Xac thuc va Upload Audio
+
+AI_RF ..> DB_POSTGRES : Dong bo log de Tai huan luyen
+
+@enduml

@@ -12,10 +12,10 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
       <header className="sticky top-0 z-50 bg-white/70 backdrop-blur-xl border-b border-gray-200/50 shadow-sm transition-all duration-300">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-3 group">
-            <div className="w-10 h-10 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-xl flex items-center justify-center shadow-lg shadow-cyan-500/20 group-hover:scale-105 transition-transform">
-              <Activity className="w-6 h-6 text-white" />
+            <div className="w-10 h-10 rounded-xl flex items-center justify-center shadow-lg shadow-cyan-500/20 group-hover:scale-105 transition-transform bg-white overflow-hidden border border-amber-400/30 p-0.5">
+              <img src="/audify-logo.png" alt="Audify Logo" className="w-full h-full object-cover rounded-lg" />
             </div>
-            <span className="font-bold text-2xl text-gray-900 tracking-tight">ALS</span>
+            <span className="font-bold text-2xl text-gray-900 tracking-tight">Audify</span>
           </Link>
           
           <nav className="flex items-center gap-1 sm:gap-4">

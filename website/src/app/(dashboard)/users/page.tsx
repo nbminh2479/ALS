@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { Search, UserPlus, Shield, Ban, MoreVertical, ChevronLeft, ChevronRight, Key } from "lucide-react";
 import { formatRoleName, formatDateTime } from "@/lib/utils/format";
@@ -12,6 +13,7 @@ import { useToast } from "@/components/ui/Toast";
  * - Tạo tài khoản, đổi role, vô hiệu hóa
  */
 export default function UsersPage() {
+  const router = useRouter();
   const supabase = createClient();
   const { showToast } = useToast();
   const [users, setUsers] = useState<any[]>([]);
@@ -27,24 +29,35 @@ export default function UsersPage() {
   // Lấy danh sách users
   const fetchUsers = useCallback(async () => {
     setLoading(true);
-    let query = supabase
-      .from("profiles")
-      .select("*", { count: "exact" })
-      .order("updated_at", { ascending: false })
-      .range(page * pageSize, (page + 1) * pageSize - 1);
+    try {
+      let query = supabase
+        .from("profiles")
+        .select("*", { count: "exact" })
+        .order("updated_at", { ascending: false })
+        .range(page * pageSize, (page + 1) * pageSize - 1);
 
-    if (search) {
-      query = query.or(`username.ilike.%${search}%,full_name.ilike.%${search}%`);
-    }
-    if (roleFilter) {
-      query = query.eq("role", roleFilter);
-    }
+      if (search) {
+        query = query.or(`username.ilike.%${search}%,full_name.ilike.%${search}%`);
+      }
+      if (roleFilter) {
+        query = query.eq("role", roleFilter);
+      }
 
-    const { data, count } = await query;
-    setUsers(data || []);
-    setTotal(count || 0);
-    setLoading(false);
-  }, [page, search, roleFilter]);
+      const { data, count, error } = await query;
+      if (error) {
+        console.error("[UsersPage] Error fetching users:", error);
+        showToast("error", "Lỗi khi tải danh sách người dùng: " + error.message);
+      } else {
+        setUsers(data || []);
+        setTotal(count || 0);
+      }
+    } catch (err: any) {
+      console.error("[UsersPage] Exception during fetchUsers:", err);
+      showToast("error", "Lỗi kết nối tới máy chủ");
+    } finally {
+      setLoading(false);
+    }
+  }, [page, search, roleFilter, showToast]);
 
   useEffect(() => { fetchUsers(); }, [fetchUsers]);
 
@@ -196,13 +209,20 @@ export default function UsersPage() {
                 <tr key={u.id} 
                   className="border-b hover:bg-gray-50 transition-colors cursor-pointer" 
                   style={{ borderColor: "var(--border-light)" }}
-                  onClick={() => window.location.href = `/users/${u.id}`}
+                  onClick={() => router.push(`/users/${u.id}`)}
                 >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
-                        style={{ background: "linear-gradient(135deg, #6366f1, #818cf8)" }}>
-                        {u.full_name?.charAt(0)?.toUpperCase() || u.username?.charAt(0)?.toUpperCase() || "U"}
+                      <div className="w-9 h-9 rounded-full flex items-center justify-center text-white text-xs font-bold flex-shrink-0 overflow-hidden shadow-xs border border-gray-100 bg-indigo-500">
+                        {u.avatar_url ? (
+                          <img
+                            src={u.avatar_url}
+                            alt={u.full_name || u.username || "Avatar"}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          (u.full_name || u.username || "U").charAt(0).toUpperCase()
+                        )}
                       </div>
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-gray-900 truncate">{u.full_name || u.username || "—"}</p>

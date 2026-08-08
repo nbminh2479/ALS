@@ -1,10 +1,13 @@
 /* Hallmark · genre: utilitarian · theme: warm-amber */
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../accessibility/app_context_collector.dart';
+import '../../../accessibility/system_settings_manager.dart';
 import '../../../core/services/supabase_service.dart';
+import '../../widgets/skeleton_loading.dart';
 import '../audio/audio_screen.dart';
 
 /// Màn hình Lịch sử Nghe độc lập với Top Bar Vàng thương hiệu & cử chỉ vuốt ngang đóng màn hình
@@ -60,6 +63,9 @@ class HistoryTabScreen extends StatelessWidget {
 class HistoryTab extends StatefulWidget {
   const HistoryTab({super.key});
 
+  static VoidCallback? activeClearHistoryHandler;
+  static Function(String lessonId)? activeRemoveItemHandler;
+
   @override
   State<HistoryTab> createState() => _HistoryTabState();
 }
@@ -85,8 +91,69 @@ class _HistoryTabState extends State<HistoryTab>
   @override
   void initState() {
     super.initState();
+    HistoryTab.activeClearHistoryHandler = () {
+      if (mounted) _clearAllHistory();
+    };
+    HistoryTab.activeRemoveItemHandler = (lessonId) {
+      if (mounted) _deleteHistoryItem(lessonId);
+    };
+
     AppContextCollector.instance.setCurrentScreen('history_tab');
     _loadHistory();
+  }
+
+  @override
+  void dispose() {
+    HistoryTab.activeClearHistoryHandler = null;
+    HistoryTab.activeRemoveItemHandler = null;
+    super.dispose();
+  }
+
+  Future<void> _deleteHistoryItem(String lessonId) async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return;
+    try {
+      await SupabaseService.client
+          .from('listening_history')
+          .delete()
+          .eq('user_id', userId)
+          .eq('lesson_id', lessonId);
+
+      HapticFeedback.mediumImpact();
+      if (!SystemSettingsManager.instance.isAiVoiceEnabled) {
+        SemanticsService.announce('Đã xóa bài học khỏi lịch sử thành công.', TextDirection.ltr);
+      }
+      if (!mounted) return;
+      setState(() {
+        _items.removeWhere((item) => item.lessonId == lessonId);
+      });
+      _updateHistoryContext();
+    } catch (e) {
+      debugPrint('[HistoryTab] Error deleting history item: $e');
+    }
+  }
+
+  Future<void> _clearAllHistory() async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return;
+    try {
+      await SupabaseService.client
+          .from('listening_history')
+          .delete()
+          .eq('user_id', userId);
+
+      HapticFeedback.mediumImpact();
+      if (!SystemSettingsManager.instance.isAiVoiceEnabled) {
+        SemanticsService.announce('Đã xóa toàn bộ lịch sử nghe thành công.', TextDirection.ltr);
+      }
+      if (!mounted) return;
+      setState(() {
+        _items.clear();
+      });
+      _updateHistoryContext();
+    } catch (e) {
+      debugPrint('[HistoryTab] Error clearing history: $e');
+    }
   }
 
   Future<void> _loadHistory() async {
@@ -154,20 +221,7 @@ class _HistoryTabState extends State<HistoryTab>
         _items = dedup.values.toList();
       });
 
-      AppContextCollector.instance.setVisibleAudioItems(
-        _items.map((item) => {
-          'id': item.lessonId,
-          'title': item.title,
-          'creatorName': item.channelName,
-        }).toList(),
-      );
-      AppContextCollector.instance.setRecentHistory(
-        _items.map((item) => {
-          'id': item.lessonId,
-          'title': item.title,
-          'creatorName': item.channelName,
-        }).toList(),
-      );
+      _updateHistoryContext();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -180,6 +234,36 @@ class _HistoryTabState extends State<HistoryTab>
         });
       }
     }
+  }
+
+  void _updateHistoryContext() {
+    final grouped = _groupItemsByDate(_items);
+    final historyPayload = grouped.map((dateLabel, items) => MapEntry(
+      dateLabel,
+      items.map((item) => {
+        'lessonId': item.lessonId,
+        'title': item.title,
+        'channelName': item.channelName,
+        'lastPositionSeconds': item.lastPositionSeconds,
+        'listenedAtHour': _formatExactTime(item.listenedAt),
+      }).toList(),
+    ));
+
+    AppContextCollector.instance.setVisibleAudioItems(
+      _items.map((item) => {
+        'id': item.lessonId,
+        'title': item.title,
+        'creatorName': item.channelName,
+      }).toList(),
+    );
+    AppContextCollector.instance.setRecentHistory(
+      _items.map((item) => {
+        'id': item.lessonId,
+        'title': item.title,
+        'creatorName': item.channelName,
+      }).toList(),
+    );
+    AppContextCollector.instance.setHistoryGroupedContext(historyPayload);
   }
 
   /// Phân chia các bài học nghe theo ngày (Hôm nay, Hôm qua, Ngày dd/MM/yyyy)
@@ -242,7 +326,7 @@ class _HistoryTabState extends State<HistoryTab>
         onRefresh: _loadHistory,
         color: _amberDark,
         child: _isLoading
-            ? const Center(child: CircularProgressIndicator(color: _amberDark))
+            ? const HistoryTabSkeleton()
             : _error != null
                 ? ListView(
                     physics: const AlwaysScrollableScrollPhysics(),

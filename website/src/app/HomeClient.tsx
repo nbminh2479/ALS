@@ -83,10 +83,10 @@ export default function HomeClient({ user }: { user: any }) {
           <div className="flex justify-between items-center h-20">
             {/* Logo */}
             <div className="flex-shrink-0 flex items-center gap-3 z-50">
-              <div className="w-10 h-10 bg-cyan-600 rounded-xl flex items-center justify-center shadow-[0_0_15px_rgba(8,145,178,0.5)]">
-                <Activity className="w-6 h-6 text-white" />
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center shadow-[0_0_15px_rgba(234,179,8,0.3)] bg-white overflow-hidden border border-amber-400/30 p-0.5">
+                <img src="/audify-logo.png" alt="Audify Logo" className="w-full h-full object-cover rounded-lg" />
               </div>
-              <span className="font-bold text-2xl tracking-tight text-white">ALS</span>
+              <span className="font-bold text-2xl tracking-tight text-white">Audify</span>
             </div>
 
             {/* Desktop Navigation */}
@@ -204,7 +204,7 @@ export default function HomeClient({ user }: { user: any }) {
             </h1>
 
             <p className="hero-anim mt-8 max-w-3xl mx-auto text-lg sm:text-xl md:text-2xl text-gray-400 leading-relaxed mb-12">
-              Sử dụng chính giọng nói của bạn để tạo ra những kho tàng kiến thức. Trở thành một phần của hệ thống ALS, hỗ trợ cộng đồng người khiếm thị.
+              Sử dụng chính giọng nói của bạn để tạo ra những kho tàng kiến thức. Trở thành một phần của hệ thống Audify, hỗ trợ cộng đồng người khiếm thị.
             </p>
 
             <div className="hero-anim flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 w-full px-4 sm:px-0">
@@ -224,7 +224,7 @@ export default function HomeClient({ user }: { user: any }) {
             <div className="text-center max-w-4xl mx-auto mb-16 sm:mb-24 guide-card">
               <h2 className="text-4xl md:text-5xl font-bold text-white mb-6">Quy trình ứng tuyển tiêu chuẩn</h2>
               <p className="text-lg md:text-xl text-gray-400">
-                Chỉ với 3 bước bảo mật và rõ ràng, bạn sẽ nhanh chóng gia nhập đội ngũ sáng tạo nội dung và kiểm duyệt viên của ALS.
+                Chỉ với 3 bước bảo mật và rõ ràng, bạn sẽ nhanh chóng gia nhập đội ngũ sáng tạo nội dung và kiểm duyệt viên của Audify.
               </p>
             </div>
 
@@ -237,7 +237,7 @@ export default function HomeClient({ user }: { user: any }) {
                 </div>
                 <h3 className="text-2xl font-bold text-white mb-4">1. Chuẩn bị file Demo</h3>
                 <p className="text-gray-400 leading-relaxed text-base sm:text-lg">
-                  Đặc thù của ALS là học tập bằng âm thanh. Bạn cần chuẩn bị một bản Voice Demo định dạng MP3 (đọc diễn cảm) hoặc một CV điện tử.
+                  Đặc thù của Audify là học tập bằng âm thanh. Bạn cần chuẩn bị một bản Voice Demo định dạng MP3 (đọc diễn cảm) hoặc một CV điện tử.
                 </p>
               </div>
 
@@ -275,8 +275,10 @@ export default function HomeClient({ user }: { user: any }) {
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-10 gap-8">
             <div className="flex flex-col gap-4">
               <div className="flex items-center gap-3">
-                <Activity className="w-8 h-8 text-cyan-500" />
-                <span className="font-bold text-2xl text-white tracking-wide">ALS SYSTEM</span>
+                <div className="w-8 h-8 rounded-lg overflow-hidden border border-amber-400/30 bg-white p-0.5 shadow-sm">
+                  <img src="/audify-logo.png" alt="Audify Logo" className="w-full h-full object-cover rounded" />
+                </div>
+                <span className="font-bold text-2xl text-white tracking-wide">AUDIFY SYSTEM</span>
               </div>
               <p className="text-gray-400 text-base max-w-sm">Hệ thống học tập và sáng tạo nội dung giáo dục bằng âm thanh chuyên nghiệp.</p>
             </div>
@@ -297,7 +299,7 @@ export default function HomeClient({ user }: { user: any }) {
 
           <div className="pt-8 border-t border-white/5 flex flex-col md:flex-row justify-between items-center gap-4">
             <p className="text-gray-500 text-sm">
-              © {new Date().getFullYear()} ALS Audio Learning. All rights reserved.
+              © {new Date().getFullYear()} Audify Audio Learning. All rights reserved.
             </p>
             <div className="flex gap-4">
               <a href="#" className="text-gray-500 hover:text-cyan-400 transition-colors">Facebook</a>

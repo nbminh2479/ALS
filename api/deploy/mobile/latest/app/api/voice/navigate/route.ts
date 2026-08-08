@@ -66,6 +66,18 @@ QUY TẮC:
 function normaliseTarget(raw: string): string {
   if (!raw || raw === "not_exists") return "not_exists";
   const lower = raw.toLowerCase().trim();
+  if (
+    lower === "back" ||
+    lower === "previous" ||
+    lower === "go_back" ||
+    lower === "pop" ||
+    lower === "trở về" ||
+    lower === "quay về" ||
+    lower.includes("trước") ||
+    lower.includes("quay lại")
+  ) {
+    return "back";
+  }
   if (SCREEN_ALIASES[lower]) return SCREEN_ALIASES[lower];
   if (lower.endsWith("_tab")) {
     const base = lower.replace(/_tab$/, "");

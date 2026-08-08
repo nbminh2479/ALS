@@ -68,12 +68,13 @@ export async function POST(request: Request) {
         }
       }
     } else {
-      // For authenticated user, get their email and name if not provided
-      const { data: profile } = await supabase.from("profiles").select("full_name").eq("id", user.id).single();
-      if (!fullName && profile) {
-        // use profile data
+      // For authenticated user, get their profile data
+      const { data: profile } = await supabase.from("profiles").select("full_name, contact_email").eq("id", user.id).single();
+      if (!fullName && profile?.full_name) {
+        // use profile data if not provided
       }
-      finalEmail = user.email || email;
+      const userRealEmail = profile?.contact_email || (user.email && !user.email.endsWith("@als.internal") ? user.email : null);
+      finalEmail = email || userRealEmail || "";
     }
 
     // 2. Handle CV Upload and deduplication

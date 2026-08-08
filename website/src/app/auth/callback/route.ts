@@ -4,13 +4,13 @@ import { NextResponse } from "next/server";
 /**
  * Auth callback route — xử lý redirect từ Supabase Auth:
  * - Xác thực email → redirect trang thành công
- * - Reset password → redirect overview
+ * - Reset password → redirect /reset-password
  */
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
   const type = searchParams.get("type");
-  const next = searchParams.get("next") ?? "/overview";
+  const next = searchParams.get("next") ?? (type === "recovery" ? "/reset-password" : "/overview");
 
   if (code) {
     const supabase = await createClient();
@@ -22,7 +22,11 @@ export async function GET(request: Request) {
         await supabase.auth.signOut();
         return NextResponse.redirect(`${origin}/verify-success`);
       }
-      // Recovery hoặc khác → redirect dashboard
+      // Recovery (Quên mật khẩu) → chuyển trực tiếp tới trang đặt lại mật khẩu mới
+      if (type === "recovery") {
+        return NextResponse.redirect(`${origin}/reset-password`);
+      }
+      // Chuyển hướng tới trang kế tiếp
       return NextResponse.redirect(`${origin}${next}`);
     }
   }

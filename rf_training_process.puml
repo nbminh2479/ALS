@@ -1,0 +1,35 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 12
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 13
+skinparam ActivityBorderColor #0284C7
+skinparam ActivityBackgroundColor #F0F9FF
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 2
+
+title <b>QUY TRÌNH HUẤN LUYỆN MÔ HÌNH RANDOM FOREST (BƯỚC 2)</b>
+
+start
+
+:<b>1. Phân chia Dữ liệu Chặt chẽ (70% - 15% - 15%)</b>
+• Tách tập Train (70%), Validation (15%), Test (15%)
+• Gom nhóm theo chủ đề nguồn (Zero-Overlap tránh rò rỉ);
+
+:<b>2. Cơ chế Ngẫu nhiên kép (Double Randomization)</b>
+• <b>Lớp 1:</b> Lấy mẫu ngẫu nhiên có hoàn lại (Bootstrap)
+• <b>Lớp 2:</b> Chọn ngẫu nhiên tập con 5 đặc trưng tại mỗi nhánh;
+
+:<b>3. Huấn luyện Tập hợp 150 Cây Quyết định</b>
+• 150 cây mọc song song theo tiêu chuẩn giảm sai số (MSE)
+• Bình chọn trung bình để ra điểm gợi ý cuối cùng (Average Voting);
+
+:<b>4. Đóng gói & Đầu ra của Mô hình (Model Outputs)</b>
+• <b>Tệp mô hình (.pkl):</b> Trọng số 150 cây + Siêu dữ liệu đặc trưng
+• <b>Giá trị dự báo đầu ra (Output):</b> Điểm tương quan liên tục <b>ŷ ∈ [0.0, 1.0]</b>
+• <b>Ứng dụng:</b> Nạp vào FastAPI sẵn sàng chấm điểm gợi ý thời gian thực;
+
+stop
+@enduml

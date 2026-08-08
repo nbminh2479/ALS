@@ -283,7 +283,7 @@ export default function ReportsPage() {
               <Bot className="w-3.5 h-3.5" /> AI Integrated
             </span>
           </div>
-          <p className="text-sm text-gray-500 mt-1">Kiểm duyệt và xử lý vi phạm quy tắc ứng xử trên toàn bộ hệ thống audio ALS</p>
+          <p className="text-sm text-gray-500 mt-1">Kiểm duyệt và xử lý vi phạm quy tắc ứng xử trên toàn bộ hệ thống audio Audify</p>
         </div>
 
         {/* AI Moderation Admin Settings Controls */}

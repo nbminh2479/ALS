@@ -257,7 +257,7 @@ export default function AdminSeasonsPage() {
               Quản Lý <span className="text-amber-400">Mùa Giải Thi Đua</span>
             </h1>
             <p className="text-sm text-slate-300 max-w-2xl font-medium">
-              Chốt kết quả Mùa Giải cũ, vinh danh Đội Vô Địch, xem chi tiết bảng xếp hạng và khởi động Mùa Giải mới cho toàn bộ các Cộng đồng Kênh trên ALS.
+              Chốt kết quả Mùa Giải cũ, vinh danh Đội Vô Địch, xem chi tiết bảng xếp hạng và khởi động Mùa Giải mới cho toàn bộ các Cộng đồng Kênh trên Audify.
             </p>
           </div>
 
@@ -526,7 +526,7 @@ export default function AdminSeasonsPage() {
                       <div>
                         <span className="text-[10px] font-black text-purple-400 uppercase tracking-wider">Hội Viên Gánh Đội Xuất Sắc Nhất Mùa (MVP)</span>
                         <h5 className="font-extrabold text-sm text-white">
-                          {seasonDetail.topMember.profile?.full_name || seasonDetail.topMember.profile?.username || "Độc giả ALS"}
+                          {seasonDetail.topMember.profile?.full_name || seasonDetail.topMember.profile?.username || "Độc giả Audify"}
                         </h5>
                       </div>
                     </div>

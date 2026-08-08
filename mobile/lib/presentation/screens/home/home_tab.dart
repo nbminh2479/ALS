@@ -1,20 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
-import 'package:record/record.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../../../core/services/home_data_cache.dart';
 import '../../../core/services/supabase_service.dart';
-import '../../../core/services/voice_command_service.dart';
 import '../../../core/utils/app_formatter.dart';
 import '../../../core/utils/app_navigator.dart';
 import '../../../data/models/lesson_model.dart';
@@ -22,7 +19,6 @@ import '../../../data/models/topic_model.dart';
 import '../../../accessibility/app_context_collector.dart';
 import '../../../accessibility/global_search_controller.dart';
 import '../../../accessibility/system_settings_manager.dart';
-import '../../widgets/global_voice_wrapper.dart';
 import '../audio/audio_screen.dart';
 import '../channel/channel_detail_screen.dart';
 
@@ -46,6 +42,13 @@ class HomeTab extends StatefulWidget {
   final double searchFieldWidth;
   final double actionButtonSize;
   final double sectionSpacing;
+
+  static void Function(String? topicId, String topicName)? activeSelectTopicHandler;
+  static VoidCallback? activeContinueListeningHandler;
+  static VoidCallback? activeOpenTopicListHandler;
+  static VoidCallback? activeCloseTopicListHandler;
+  static bool isTopicModalOpen = false;
+  static BuildContext? activeTopicModalContext;
 
   @override
   State<HomeTab> createState() => _HomeTabState();
@@ -109,6 +112,47 @@ class _HomeTabState extends State<HomeTab>
   @override
   void initState() {
     super.initState();
+    HomeTab.activeSelectTopicHandler = (String? id, String name) {
+      if (mounted) {
+        _onSelectTopic(id, name);
+      }
+    };
+    HomeTab.activeContinueListeningHandler = () {
+      if (mounted && _continueListeningLesson != null) {
+        final lessonId = _continueListeningLesson!['id']?.toString();
+        if (lessonId != null) {
+          final navState = AppNavigator.navigatorKey.currentState;
+          navState?.push(
+            MaterialPageRoute(
+              builder: (_) => AudioScreenWidget(lessonId: lessonId),
+            ),
+          );
+        }
+      }
+    };
+    HomeTab.activeOpenTopicListHandler = () {
+      if (mounted) {
+        FocusScope.of(context).unfocus();
+        if (HomeTab.isTopicModalOpen) {
+          SystemSettingsManager.instance.speak('Danh sách chọn chủ đề đang được mở trên màn hình.');
+        } else {
+          _showTopicSelectionModal();
+        }
+      }
+    };
+    HomeTab.activeCloseTopicListHandler = () {
+      if (mounted) {
+        if (HomeTab.isTopicModalOpen && HomeTab.activeTopicModalContext != null) {
+          Navigator.of(HomeTab.activeTopicModalContext!).pop();
+          HomeTab.isTopicModalOpen = false;
+          HomeTab.activeTopicModalContext = null;
+          AppContextCollector.instance.resetToCurrentTabScreen();
+          SystemSettingsManager.instance.speak('Đã đóng danh sách chọn chủ đề.');
+        } else {
+          SystemSettingsManager.instance.speak('Danh sách chọn chủ đề chưa được mở.');
+        }
+      }
+    };
     GlobalSearchController.instance.registerDelegate(this);
     widget.searchFieldController?.addListener(_handleSearchChanged);
     AppNavigator.refreshHomeNotifier.addListener(_onRefreshRequested);
@@ -122,9 +166,18 @@ class _HomeTabState extends State<HomeTab>
       _baseLessons = cache.personalizedLessons ?? [];
       _lessons = List.from(_baseLessons);
       _isLoading = false;
+      _syncTopicsToContext();
     }
 
     _loadHomeDataFast();
+  }
+
+  void _syncTopicsToContext() {
+    final list = _topics.map((t) => {'id': t.id, 'name': t.name}).toList();
+    final selectedName = _selectedTopicId == null
+        ? 'Tất cả'
+        : _topics.firstWhere((t) => t.id == _selectedTopicId, orElse: () => TopicModel(id: '', name: '', createdAt: DateTime.now())).name;
+    AppContextCollector.instance.setVisibleTopics(list, selectedTopicName: selectedName);
   }
 
   @override
@@ -140,10 +193,23 @@ class _HomeTabState extends State<HomeTab>
     _clearSearchAndReturnHome();
   }
 
-  void _onRefreshRequested() {
-    if (mounted) {
-      _loadHomeDataFast();
+  void _safeSetState(VoidCallback fn) {
+    if (!mounted) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase != SchedulerPhase.idle) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(fn);
+      });
+    } else {
+      setState(fn);
     }
+  }
+
+  void _onRefreshRequested() {
+    _safeSetState(() {
+      _syncContinueListeningFromMemory();
+    });
+    _loadHomeDataFast();
   }
 
   @override
@@ -157,6 +223,10 @@ class _HomeTabState extends State<HomeTab>
 
   @override
   void dispose() {
+    HomeTab.activeSelectTopicHandler = null;
+    HomeTab.activeContinueListeningHandler = null;
+    HomeTab.activeOpenTopicListHandler = null;
+    HomeTab.activeCloseTopicListHandler = null;
     GlobalSearchController.instance.unregisterDelegate(this);
     widget.searchFieldController?.removeListener(_handleSearchChanged);
     AppNavigator.refreshHomeNotifier.removeListener(_onRefreshRequested);
@@ -208,6 +278,7 @@ class _HomeTabState extends State<HomeTab>
           _topics = list;
           _isTopicsLoading = false;
         });
+        _syncTopicsToContext();
       }
     } catch (e) {
       debugPrint('[HomeTab] Error fetching topics: $e');
@@ -217,7 +288,37 @@ class _HomeTabState extends State<HomeTab>
     }
   }
 
+  void _syncContinueListeningFromMemory() {
+    final active = AppContextCollector.instance.activePlayingLesson;
+    if (active != null && active['title'] != null) {
+      _safeSetState(() {
+        _continueListeningLesson = active;
+      });
+      HomeDataCache.instance.updateContinueListening(active);
+      return;
+    }
+
+    final cached = HomeDataCache.instance.continueListeningLesson;
+    if (cached != null && cached['title'] != null) {
+      _safeSetState(() {
+        _continueListeningLesson = cached;
+      });
+      return;
+    }
+
+    final history = AppContextCollector.instance.recentHistory;
+    if (history.isNotEmpty) {
+      final topHistory = history.first;
+      _safeSetState(() {
+        _continueListeningLesson = topHistory;
+      });
+      HomeDataCache.instance.updateContinueListening(topHistory);
+    }
+  }
+
   Future<void> _fetchContinueListening() async {
+    _syncContinueListeningFromMemory();
+
     final userId = SupabaseService.currentUserId;
     if (userId == null) return;
     try {
@@ -234,33 +335,31 @@ class _HomeTabState extends State<HomeTab>
 
       if (historyResponse.isNotEmpty) {
         Map<String, dynamic>? selectedLessonData;
-        // Ưu tiên chọn bài học chưa hoàn thành gần nhất
+
+        // Lấy bài nghe gần đây nhất theo mốc thời gian listened_at mới nhất
         for (final item in historyResponse) {
           final lessonData = item['lessons'];
           if (lessonData is Map<String, dynamic>) {
-            final isCompleted = item['completed'] == true;
-            if (!isCompleted) {
-              selectedLessonData = lessonData;
-              break;
-            }
+            selectedLessonData = Map<String, dynamic>.from(lessonData);
+            break;
           }
         }
 
-        // Nếu tất cả các bài đều đã nghe xong, lấy bài nghe gần đây nhất
-        if (selectedLessonData == null) {
-          for (final item in historyResponse) {
-            final lessonData = item['lessons'];
-            if (lessonData is Map<String, dynamic>) {
-              selectedLessonData = lessonData;
-              break;
-            }
-          }
-        }
+        if (selectedLessonData != null) {
+          final currentActiveId = AppContextCollector.instance.activePlayingLesson?['id']?.toString() ??
+              _continueListeningLesson?['id']?.toString();
+          final dbLessonId = selectedLessonData['id']?.toString();
 
-        if (selectedLessonData != null && mounted) {
-          setState(() {
+          // Nếu bộ nhớ RAM đang giữ bài X mới nghe, nhưng Supabase trả về bài Y cũ hơn (do độ trễ sync mạng), giữ nguyên bài X
+          if (currentActiveId != null && currentActiveId.isNotEmpty && dbLessonId != currentActiveId) {
+            debugPrint('[HomeTab] Protection active: Keep recent lesson ($currentActiveId) over older DB record ($dbLessonId)');
+            return;
+          }
+
+          _safeSetState(() {
             _continueListeningLesson = selectedLessonData;
           });
+          HomeDataCache.instance.updateContinueListening(selectedLessonData);
           unawaited(_fetchLikeCountsForLessons([selectedLessonData]));
         }
       }
@@ -269,17 +368,32 @@ class _HomeTabState extends State<HomeTab>
     }
   }
 
-  void _onSelectTopic(String? topicId, String topicName) {
+  void _onSelectTopic(String? topicId, String topicName, {bool announceAccessibility = false}) {
     HapticFeedback.lightImpact();
+
+    // Nếu bảng chọn danh sách chủ đề đang mở, tự động đóng lại
+    if (HomeTab.isTopicModalOpen && HomeTab.activeTopicModalContext != null) {
+      try {
+        Navigator.of(HomeTab.activeTopicModalContext!).pop();
+      } catch (e) {
+        debugPrint('[HomeTab] Error popping topic modal: $e');
+      }
+      HomeTab.isTopicModalOpen = false;
+      HomeTab.activeTopicModalContext = null;
+      AppContextCollector.instance.resetToCurrentTabScreen();
+    }
+
     setState(() {
       _selectedTopicId = topicId;
       _isLoading = true;
     });
 
-    final announceMsg = topicId == null
-        ? 'Đã chọn hiển thị tất cả bài học gợi ý.'
-        : 'Đã chọn chủ đề $topicName. Đang tải danh sách bài học.';
-    SemanticsService.announce(announceMsg, TextDirection.ltr);
+    if (announceAccessibility) {
+      final announceMsg = topicId == null
+          ? 'Đã chọn hiển thị tất cả bài học gợi ý.'
+          : 'Đã chọn chủ đề $topicName. Đang tải danh sách bài học.';
+      SemanticsService.announce(announceMsg, TextDirection.ltr);
+    }
 
     if (topicId == null) {
       _fetchPersonalizedLessons().then((_) {
@@ -683,6 +797,7 @@ class _HomeTabState extends State<HomeTab>
         _lessons = publicOnly;
       }
     });
+    AppContextCollector.instance.setVisibleAudioItems(publicOnly);
     unawaited(_fetchLikeCountsForLessons(publicOnly));
   }
 
@@ -701,6 +816,7 @@ class _HomeTabState extends State<HomeTab>
     GlobalSearchController.instance.isSearchActive.value = false;
     AppContextCollector.instance.setCurrentScreen('home_tab');
     AppContextCollector.instance.setVisibleAudioItems(_baseLessons);
+    AppContextCollector.instance.setSearchContext(query: null, channelNames: []);
     setState(() {
       _selectedTopicId = null;
       _searchQuery = '';
@@ -840,6 +956,10 @@ class _HomeTabState extends State<HomeTab>
     GlobalSearchController.instance.isSearchActive.value = true;
     AppContextCollector.instance.setCurrentScreen('search_tab');
     AppContextCollector.instance.setVisibleAudioItems(matchedLessons);
+    AppContextCollector.instance.setSearchContext(
+      query: rawQuery,
+      channelNames: creatorMap.values.map((c) => c.name).toList(),
+    );
 
     if (!mounted) return;
     setState(() {
@@ -979,6 +1099,13 @@ class _HomeTabState extends State<HomeTab>
       orElse: () => <String, dynamic>{},
     );
 
+    if (item.isNotEmpty && mounted) {
+      setState(() {
+        _continueListeningLesson = item;
+      });
+      AppContextCollector.instance.setContinueListeningLessonId(lessonId);
+    }
+
     LessonModel? initialLesson;
     if (item.isNotEmpty) {
       try {
@@ -1003,7 +1130,8 @@ class _HomeTabState extends State<HomeTab>
     );
 
     if (!mounted) return;
-    unawaited(_refreshHomeStatsSilent());
+    await _refreshHomeStatsSilent();
+    if (mounted) setState(() {});
   }
 
   String _formatDuration(dynamic seconds) {
@@ -1047,56 +1175,57 @@ class _HomeTabState extends State<HomeTab>
             // Spacer
             const SliverToBoxAdapter(child: SizedBox(height: 12)),
 
-            // 2. Section Bài học đang nghe dở (Spotlight Hero)
-            if (_continueListeningLesson != null && _searchQuery.trim().isEmpty)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _buildContinueListeningCard(),
-                ),
-              ),
-
-            // 3. Section Carousel Chọn Chủ Đề Học Tập
-            if (_searchQuery.trim().isEmpty)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: _buildTopicSelectorSection(),
-                ),
-              ),
-
-            // 4. Tiêu đề danh sách bài học
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 4, 18, 10),
-                child: _buildSectionHeader(),
-              ),
-            ),
-
-            // 5. Danh sách bài học audio dạng Hallmark Accessible List
+            // Nếu đang trong trạng thái tải dữ liệu ban đầu -> Hiển thị Skeleton Loading toàn trang
             if (_isLoading)
-              const SliverFillRemaining(
-                child: Center(
-                  child: CircularProgressIndicator(color: _primaryInk),
-                ),
+              const SliverToBoxAdapter(
+                child: _HomeSkeletonWidget(),
               )
-            else if (_lessons.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: _buildEmptyState(textTheme),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.only(bottom: 24),
-                sliver: SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      return _buildLessonCard(_lessons[index]);
-                    },
-                    childCount: _lessons.length,
+            else ...[
+              // 2. Section Bài học đang nghe dở (Spotlight Hero)
+              if (_continueListeningLesson != null && _searchQuery.trim().isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: _buildContinueListeningCard(),
                   ),
                 ),
+
+              // 3. Section Carousel Chọn Chủ Đề Học Tập
+              if (_searchQuery.trim().isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: _buildTopicSelectorSection(),
+                  ),
+                ),
+
+              // 4. Tiêu đề danh sách bài học
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 10),
+                  child: _buildSectionHeader(),
+                ),
               ),
+
+              // 5. Danh sách bài học audio dạng Hallmark Accessible List
+              if (_lessons.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _buildEmptyState(textTheme),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.only(bottom: 24),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        return _buildLessonCard(_lessons[index]);
+                      },
+                      childCount: _lessons.length,
+                    ),
+                  ),
+                ),
+            ],
           ],
         ),
       ),
@@ -1109,10 +1238,6 @@ class _HomeTabState extends State<HomeTab>
   Widget _buildSearchResultsBody() {
     final hasCreators = _searchCreatorResults.isNotEmpty;
     final hasLessons = _searchLessonResults.isNotEmpty;
-
-    if (!hasCreators && !hasLessons) {
-      return _buildEmptySearchState();
-    }
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -1128,7 +1253,7 @@ class _HomeTabState extends State<HomeTab>
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            // 1. Thanh tìm kiếm nằm trên cùng của vùng kết quả
+            // 1. Thanh tìm kiếm nằm trên cùng của vùng kết quả (Luôn hiển thị)
             SliverToBoxAdapter(
               child: _buildSearchBar(),
             ),
@@ -1138,164 +1263,172 @@ class _HomeTabState extends State<HomeTab>
               child: SizedBox(height: 8),
             ),
 
-            // 3. Phân phần 1: KÊNH TÁC GIẢ (Nếu có nội dung trùng khớp)
-            if (hasCreators) ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFCCFBF1),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Icon(
-                          Icons.account_circle_rounded,
-                          size: 20,
-                          color: Color(0xFF00897B),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Kênh tác giả',
-                        style: GoogleFonts.inter(
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                          color: _textDark,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF00897B),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '${_searchCreatorResults.length}',
-                          style: GoogleFonts.inter(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
+            // NẾU KHÔNG CÓ KẾT QUẢ TÌM KIẾM
+            if (!hasCreators && !hasLessons)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: _buildEmptySearchStateContent(),
+              )
+            else ...[
+              // 3. Phân phần 1: KÊNH TÁC GIẢ (Nếu có nội dung trùng khớp)
+              if (hasCreators) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFCCFBF1),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(
+                            Icons.account_circle_rounded,
+                            size: 20,
+                            color: Color(0xFF00897B),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    return _buildCreatorChannelCard(_searchCreatorResults[index]);
-                  },
-                  childCount: _searchCreatorResults.length,
-                ),
-              ),
-            ],
-
-            // 4. Phân phần 2: AUDIO BÀI GIẢNG (Nếu có nội dung trùng khớp)
-            if (hasLessons) ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF3C7),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Icon(
-                          Icons.headphones_rounded,
-                          size: 20,
-                          color: _amberAccent,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Audio bài giảng',
-                        style: GoogleFonts.inter(
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                          color: _textDark,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: _amberAccent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '${_searchLessonResults.length}',
+                        const SizedBox(width: 8),
+                        Text(
+                          'Kênh tác giả',
                           style: GoogleFonts.inter(
-                            fontSize: 12,
+                            fontSize: 17,
                             fontWeight: FontWeight.bold,
-                            color: Colors.white,
+                            color: _textDark,
                           ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF00897B),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${_searchCreatorResults.length}',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.only(bottom: 24),
-                sliver: SliverList(
+                SliverList(
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
-                      final displayedCount = _searchLessonResults.length < _searchLessonDisplayLimit
-                          ? _searchLessonResults.length
-                          : _searchLessonDisplayLimit;
+                      return _buildCreatorChannelCard(_searchCreatorResults[index]);
+                    },
+                    childCount: _searchCreatorResults.length,
+                  ),
+                ),
+              ],
 
-                      if (index < displayedCount) {
-                        return _buildLessonCard(_searchLessonResults[index]);
-                      }
-
-                      // Nút Tải thêm bài giảng audio
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        child: Semantics(
-                          button: true,
-                          label: 'Tải thêm 12 bài giảng audio tiếp theo',
-                          hint: 'Chạm đúp để xem thêm các bài giảng audio khác',
-                          child: OutlinedButton.icon(
-                            onPressed: () {
-                              HapticFeedback.lightImpact();
-                              setState(() {
-                                _searchLessonDisplayLimit += 12;
-                              });
-                            },
-                            icon: const Icon(Icons.expand_more_rounded, color: _textDark, size: 20),
-                            label: Text(
-                              'Tải thêm bài giảng audio (${_searchLessonResults.length - displayedCount} còn lại)',
-                              style: GoogleFonts.inter(
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                                color: _textDark,
-                              ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              side: const BorderSide(color: Color(0xFFE5E3ED), width: 1.2),
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              // 4. Phân phần 2: AUDIO BÀI GIẢNG (Nếu có nội dung trùng khớp)
+              if (hasLessons) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(
+                            Icons.headphones_rounded,
+                            size: 20,
+                            color: _amberAccent,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Audio bài giảng',
+                          style: GoogleFonts.inter(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                            color: _textDark,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: _amberAccent,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${_searchLessonResults.length}',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
                             ),
                           ),
                         ),
-                      );
-                    },
-                    childCount: _searchLessonResults.length > _searchLessonDisplayLimit
-                        ? _searchLessonDisplayLimit + 1
-                        : _searchLessonResults.length,
+                      ],
+                    ),
                   ),
                 ),
-              ),
+                SliverPadding(
+                  padding: const EdgeInsets.only(bottom: 24),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final displayedCount = _searchLessonResults.length < _searchLessonDisplayLimit
+                            ? _searchLessonResults.length
+                            : _searchLessonDisplayLimit;
+
+                        if (index < displayedCount) {
+                          return _buildLessonCard(_searchLessonResults[index]);
+                        }
+
+                        // Nút Tải thêm bài giảng audio
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          child: Semantics(
+                            button: true,
+                            label: 'Tải thêm 12 bài giảng audio tiếp theo',
+                            hint: 'Chạm đúp để xem thêm các bài giảng audio khác',
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                HapticFeedback.lightImpact();
+                                setState(() {
+                                  _searchLessonDisplayLimit += 12;
+                                });
+                              },
+                              icon: const Icon(Icons.expand_more_rounded, color: _textDark, size: 20),
+                              label: Text(
+                                'Tải thêm bài giảng audio (${_searchLessonResults.length - displayedCount} còn lại)',
+                                style: GoogleFonts.inter(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                  color: _textDark,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                side: const BorderSide(color: Color(0xFFE5E3ED), width: 1.2),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      childCount: _searchLessonResults.length > _searchLessonDisplayLimit
+                          ? _searchLessonDisplayLimit + 1
+                          : _searchLessonResults.length,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ],
         ),
@@ -1325,169 +1458,160 @@ class _HomeTabState extends State<HomeTab>
         hint: 'Chạm hai lần để xem trang kênh tác giả',
         child: ExcludeSemantics(
           child: InkWell(
-          onTap: () {
-            HapticFeedback.lightImpact();
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => CreatorChannelDetailScreen(
-                  creatorId: channel.id,
-                  creatorName: channel.name,
-                  creatorAvatarUrl: channel.avatarUrl,
+            onTap: () {
+              HapticFeedback.lightImpact();
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => CreatorChannelDetailScreen(
+                    creatorId: channel.id,
+                    creatorName: channel.name,
+                    creatorAvatarUrl: channel.avatarUrl,
+                  ),
                 ),
-              ),
-            );
-          },
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 24,
-                  backgroundColor: const Color(0xFF00897B).withValues(alpha: 0.15),
-                  backgroundImage: channel.avatarUrl != null && channel.avatarUrl!.isNotEmpty
-                      ? NetworkImage(channel.avatarUrl!)
-                      : null,
-                  child: channel.avatarUrl == null || channel.avatarUrl!.isEmpty
-                      ? Text(
-                          channel.name.isNotEmpty ? channel.name[0].toUpperCase() : 'K',
-                          style: GoogleFonts.inter(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: const Color(0xFF00897B),
-                          ),
-                        )
-                      : null,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        channel.name,
-                        style: GoogleFonts.inter(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.bold,
-                          color: _textDark,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          const Icon(Icons.mic_rounded, size: 14, color: Color(0xFF00897B)),
-                          const SizedBox(width: 4),
-                          Text(
-                            'Kênh tác giả',
+              );
+            },
+            borderRadius: BorderRadius.circular(16),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 24,
+                    backgroundColor: const Color(0xFF00897B).withValues(alpha: 0.15),
+                    backgroundImage: channel.avatarUrl != null && channel.avatarUrl!.isNotEmpty
+                        ? NetworkImage(channel.avatarUrl!)
+                        : null,
+                    child: channel.avatarUrl == null || channel.avatarUrl!.isEmpty
+                        ? Text(
+                            channel.name.isNotEmpty ? channel.name[0].toUpperCase() : 'K',
                             style: GoogleFonts.inter(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
                               color: const Color(0xFF00897B),
                             ),
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          channel.name,
+                          style: GoogleFonts.inter(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.bold,
+                            color: _textDark,
                           ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF3F3F8),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFE5E3ED)),
-                  ),
-                  child: Row(
-                    children: [
-                      Text(
-                        'Vào kênh',
-                        style: GoogleFonts.inter(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: _textDark,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: _textDark),
-                    ],
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            const Icon(Icons.mic_rounded, size: 14, color: Color(0xFF00897B)),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Kênh tác giả',
+                              style: GoogleFonts.inter(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF00897B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF3F3F8),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFE5E3ED)),
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          'Vào kênh',
+                          style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: _textDark,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: _textDark),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
   }
 
-  /// Trạng thái Không tìm thấy Kết quả
-  Widget _buildEmptySearchState() {
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragEnd: (details) {
-        if (details.primaryVelocity != null && details.primaryVelocity! > 200) {
-          _clearSearchAndReturnHome();
-        }
-      },
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: const BoxDecoration(
-                  color: Color(0xFFFEF3C7),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.search_off_rounded,
-                  size: 48,
-                  color: _amberAccent,
-                ),
+  /// Trạng thái Nội dung Không tìm thấy Kết quả
+  Widget _buildEmptySearchStateContent() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: const BoxDecoration(
+                color: Color(0xFFFEF3C7),
+                shape: BoxShape.circle,
               ),
-              const SizedBox(height: 16),
-              Text(
-                'Không tìm thấy kết quả',
-                style: GoogleFonts.inter(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: _textDark,
-                ),
+              child: const Icon(
+                Icons.search_off_rounded,
+                size: 48,
+                color: _amberAccent,
               ),
-              const SizedBox(height: 8),
-              Text(
-                'Không có kênh tác giả hoặc bài giảng audio nào khớp với từ khóa "$_searchQuery".',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.inter(
-                  fontSize: 14,
-                  color: const Color(0xFF6B7280),
-                  height: 1.4,
-                ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Không tìm thấy kết quả',
+              style: GoogleFonts.inter(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: _textDark,
               ),
-              const SizedBox(height: 20),
-              ElevatedButton.icon(
-                onPressed: _clearSearchAndReturnHome,
-                icon: const Icon(Icons.home_rounded, size: 20),
-                label: Text(
-                  'Trở về Trang chủ',
-                  style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.bold),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _primaryInk,
-                  foregroundColor: _textDark,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Không có kênh tác giả hoặc bài giảng audio nào khớp với từ khóa "$_searchQuery".',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: 14,
+                color: const Color(0xFF6B7280),
+                height: 1.4,
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              onPressed: _clearSearchAndReturnHome,
+              icon: const Icon(Icons.home_rounded, size: 20),
+              label: Text(
+                'Trở về Trang chủ',
+                style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _amberAccent,
+                foregroundColor: _textDark,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1529,7 +1653,9 @@ class _HomeTabState extends State<HomeTab>
             if (!speech.isListening && !isDone) {
               speech.listen(
                 listenOptions: stt.SpeechListenOptions(
+                  localeId: 'vi_VN',
                   listenMode: stt.ListenMode.search,
+                  onDevice: false,
                 ),
                 onResult: (result) {
                   final words = result.recognizedWords.trim();
@@ -2052,7 +2178,14 @@ class _HomeTabState extends State<HomeTab>
 
   /// Mở Modal Bottom Sheet danh sách chủ đề theo chiều dọc chuẩn Trợ năng
   void _showTopicSelectionModal() {
+    if (HomeTab.isTopicModalOpen) {
+      SystemSettingsManager.instance.speak('Danh sách chọn chủ đề đang được mở trên màn hình.');
+      return;
+    }
+
     HapticFeedback.mediumImpact();
+    HomeTab.isTopicModalOpen = true;
+    AppContextCollector.instance.setCurrentScreen('home_topic_modal');
     final modalHeight = MediaQuery.of(context).size.height * 0.55;
 
     showModalBottomSheet<void>(
@@ -2065,6 +2198,7 @@ class _HomeTabState extends State<HomeTab>
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (modalContext) {
+        HomeTab.activeTopicModalContext = modalContext;
         return StatefulBuilder(
           builder: (context, setModalState) {
             final validTopics = _topics
@@ -2177,7 +2311,11 @@ class _HomeTabState extends State<HomeTab>
           },
         );
       },
-    );
+    ).whenComplete(() {
+      HomeTab.isTopicModalOpen = false;
+      HomeTab.activeTopicModalContext = null;
+      AppContextCollector.instance.resetToCurrentTabScreen();
+    });
   }
 
   /// Tiêu đề section cho danh sách bài học
@@ -2437,4 +2575,195 @@ class _MatchedChannel {
   final String name;
   final String? avatarUrl;
   final int lessonCount;
+}
+
+/// Skeleton Loading Animation Widget cho Trang chủ (Hallmark Redesign & Accessibility Compliant)
+class _HomeSkeletonWidget extends StatefulWidget {
+  const _HomeSkeletonWidget();
+
+  @override
+  State<_HomeSkeletonWidget> createState() => _HomeSkeletonWidgetState();
+}
+
+class _HomeSkeletonWidgetState extends State<_HomeSkeletonWidget>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat(reverse: true);
+    _animation = Tween<double>(begin: 0.35, end: 0.95).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _buildBox({required double width, required double height, double borderRadius = 8, Color? color}) {
+    return AnimatedBuilder(
+      animation: _animation,
+      builder: (context, child) {
+        final baseColor = color ?? const Color(0xFFE2E8F0);
+        return Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: baseColor.withValues(alpha: _animation.value),
+            borderRadius: BorderRadius.circular(borderRadius),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      physics: const NeverScrollableScrollPhysics(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 1. Continue Listening Hero Card Skeleton (Đồng nhất tone màu xám trắng với toàn trang)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: AnimatedBuilder(
+              animation: _animation,
+              builder: (context, child) {
+                return Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFE5E3ED), width: 1.2),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x06000000),
+                        blurRadius: 8,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildBox(width: 120, height: 22, borderRadius: 8, color: const Color(0xFFCBD5E1)),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _buildBox(width: double.infinity, height: 18, borderRadius: 6),
+                                const SizedBox(height: 8),
+                                _buildBox(width: 140, height: 14, borderRadius: 6),
+                                const SizedBox(height: 8),
+                                _buildBox(width: 110, height: 12, borderRadius: 6),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          _buildBox(width: 48, height: 48, borderRadius: 24, color: const Color(0xFFCBD5E1)),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+
+          const SizedBox(height: 14),
+
+          // 2. Topic Selector Section Skeleton
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFE5E3ED)),
+              ),
+              child: Row(
+                children: [
+                  _buildBox(width: 42, height: 42, borderRadius: 12),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildBox(width: 60, height: 12, borderRadius: 4),
+                        const SizedBox(height: 6),
+                        _buildBox(width: 160, height: 16, borderRadius: 6),
+                      ],
+                    ),
+                  ),
+                  _buildBox(width: 36, height: 36, borderRadius: 18),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // 3. Section Header Skeleton
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Row(
+              children: [
+                _buildBox(width: 24, height: 24, borderRadius: 6),
+                const SizedBox(width: 8),
+                _buildBox(width: 160, height: 18, borderRadius: 6),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // 4. Lesson Cards List Skeleton (4 items)
+          ...List.generate(4, (index) {
+            return Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFE5E3ED)),
+              ),
+              child: Row(
+                children: [
+                  _buildBox(width: 48, height: 48, borderRadius: 24),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildBox(width: double.infinity, height: 16, borderRadius: 6),
+                        const SizedBox(height: 8),
+                        _buildBox(width: 130, height: 13, borderRadius: 4),
+                        const SizedBox(height: 8),
+                        _buildBox(width: 100, height: 11, borderRadius: 4),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  _buildBox(width: 48, height: 26, borderRadius: 8),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
 }

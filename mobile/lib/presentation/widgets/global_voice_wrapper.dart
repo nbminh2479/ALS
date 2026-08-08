@@ -5,8 +5,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import 'package:permission_handler/permission_handler.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../accessibility/app_context_collector.dart';
+import '../../accessibility/global_audio_controller.dart';
 import '../../accessibility/global_search_controller.dart';
 import '../../accessibility/system_settings_manager.dart';
 import '../../accessibility/voice_action_executor.dart';
@@ -27,6 +29,8 @@ class GlobalVoiceWrapper extends StatefulWidget {
 
   final Widget child;
 
+  static bool wasPlayingBeforeVoiceCommand = false;
+
   @override
   State<GlobalVoiceWrapper> createState() => _GlobalVoiceWrapperState();
 }
@@ -37,17 +41,13 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
   static const Map<String, int> _targetToTabIndex = <String, int>{
     'home_tab': 0,
     'home': 0,
-    'favorite_tab': 1,
-    'favorite': 1,
-    'favorites': 1,
-    'community_tab': 2,
-    'community': 2,
-    'channel_tab': 3,
-    'channel': 3,
-    'playlist_tab': 3,
-    'playlist': 3,
-    'settings_tab': 4,
-    'settings': 4,
+    'community_tab': 1,
+    'community': 1,
+    'favorite_tab': 2,
+    'favorite': 2,
+    'favorites': 2,
+    'settings_tab': 3,
+    'settings': 3,
   };
 
   StreamSubscription? _authSubscription;
@@ -59,6 +59,12 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     _voiceController = VoiceCommandController(
       onStateChanged: (state) {
         if (!mounted) return;
+        if (state == VoiceCommandState.listening) {
+          GlobalVoiceWrapper.wasPlayingBeforeVoiceCommand = GlobalAudioController.instance.isPlaying;
+          if (GlobalVoiceWrapper.wasPlayingBeforeVoiceCommand) {
+            GlobalAudioController.instance.pause();
+          }
+        }
         setState(() {});
       },
       onNavigationResult: _handleGlobalVoiceNavigation,
@@ -73,8 +79,18 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
 
     AppNavigator.observer.currentRouteName.addListener(_onRouteOrAuthChanged);
     SystemSettingsManager.instance.addListener(_onSettingsChanged);
-    _authSubscription = SupabaseService.client.auth.onAuthStateChange.listen((data) {
+    _authSubscription = SupabaseService.client.auth.onAuthStateChange.listen((data) async {
       _onRouteOrAuthChanged();
+      if (data.event == AuthChangeEvent.signedOut) {
+        final navState = AppNavigator.navigatorKey.currentState;
+        if (navState != null) {
+          navState.pushNamedAndRemoveUntil(AppRoutes.login, (route) => false);
+          await HapticFeedback.vibrate();
+          await SystemSettingsManager.instance.speak(
+            'Phiên đăng nhập của bạn đã hết hạn. Vui lòng đăng nhập lại.',
+          );
+        }
+      }
     });
   }
 
@@ -126,6 +142,10 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
 
   void _onRouteOrAuthChanged() {
     if (!mounted) return;
+    final currentRoute = AppNavigator.observer.currentRouteName.value;
+    if (currentRoute != null && currentRoute.isNotEmpty) {
+      AppContextCollector.instance.setCurrentScreen(currentRoute);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       setState(() {});
@@ -280,6 +300,8 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     const map = {
       'home_tab': 'trang chủ',
       'home': 'trang chủ',
+      'community_tab': 'cộng đồng',
+      'community': 'cộng đồng',
       'favorite_tab': 'bài học yêu thích',
       'favorite': 'bài học yêu thích',
       'favorites': 'bài học yêu thích',

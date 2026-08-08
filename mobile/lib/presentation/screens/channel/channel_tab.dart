@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../accessibility/app_context_collector.dart';
 import '../../../core/services/supabase_service.dart';
+import '../../widgets/skeleton_loading.dart';
 import 'channel_detail_screen.dart';
 
 /// Class thông tin tổng quan của Kênh đã theo dõi.
@@ -36,6 +37,9 @@ class ChannelTab extends StatefulWidget {
   static bool isDirty = false;
   static final ValueNotifier<int> refreshNotifier = ValueNotifier<int>(0);
   static List<_FollowedChannelItem>? _cachedChannels;
+
+  static Function(String channelIdOrName)? activeUnfollowHandler;
+  static Function(int index, String? channelName)? activeOpenChannelHandler;
 
   static void markDirty() {
     isDirty = true;
@@ -67,7 +71,40 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
   @override
   void initState() {
     super.initState();
-    AppContextCollector.instance.setCurrentScreen('channel_tab');
+    ChannelTab.activeUnfollowHandler = (channelIdOrName) {
+      if (!mounted || _channels.isEmpty) return;
+      _FollowedChannelItem? target;
+      final normSearch = channelIdOrName.toLowerCase().trim();
+      for (final ch in _channels) {
+        if (ch.id == channelIdOrName || ch.name.toLowerCase().contains(normSearch)) {
+          target = ch;
+          break;
+        }
+      }
+      if (target != null) {
+        _unfollowChannelDirect(target);
+      }
+    };
+
+    ChannelTab.activeOpenChannelHandler = (index, channelName) {
+      if (!mounted) return;
+      _FollowedChannelItem? target;
+      if (index >= 0 && index < _channels.length) {
+        target = _channels[index];
+      } else if (channelName != null && channelName.isNotEmpty) {
+        final normSearch = channelName.toLowerCase().trim();
+        for (final ch in _channels) {
+          if (ch.name.toLowerCase().contains(normSearch)) {
+            target = ch;
+            break;
+          }
+        }
+      }
+      if (target != null) {
+        _openChannelDetail(target);
+      }
+    };
+
     ChannelTab.refreshNotifier.addListener(_onRefreshSignal);
     _loadFollowedChannels();
   }
@@ -80,11 +117,44 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
 
   @override
   void dispose() {
+    ChannelTab.activeUnfollowHandler = null;
+    ChannelTab.activeOpenChannelHandler = null;
     ChannelTab.refreshNotifier.removeListener(_onRefreshSignal);
     super.dispose();
   }
 
-  Future<void> _loadFollowedChannels() async {
+  Future<void> _unfollowChannelDirect(_FollowedChannelItem channel) async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return;
+
+    try {
+      await SupabaseService.client
+          .from('follows')
+          .delete()
+          .eq('follower_id', userId)
+          .eq('following_id', channel.id);
+
+      HapticFeedback.mediumImpact();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Đã bỏ theo dõi kênh ${channel.name}'),
+          backgroundColor: _dangerRed,
+        ),
+      );
+
+      SemanticsService.announce(
+        'Đã bỏ theo dõi kênh ${channel.name} thành công.',
+        TextDirection.ltr,
+      );
+
+      _loadFollowedChannels();
+    } catch (e) {
+      debugPrint('[ChannelTab] Lỗi unfollow direct: $e');
+    }
+  }
+
+  Future<void> _loadFollowedChannels({bool forceFetch = false}) async {
     final userId = SupabaseService.currentUserId;
     if (userId == null) {
       setState(() {
@@ -94,8 +164,8 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
       return;
     }
 
-    // Nếu đã có dữ liệu trong cache và không có thay đổi (isDirty == false) -> Không cần load lại từ Supabase
-    if (ChannelTab._cachedChannels != null && !ChannelTab.isDirty) {
+    // Nếu không ép buộc fetch mới (forceFetch == false) và cache chưa dirty -> Dùng cache
+    if (!forceFetch && ChannelTab._cachedChannels != null && !ChannelTab.isDirty) {
       if (mounted) {
         setState(() {
           _channels = List.from(ChannelTab._cachedChannels!);
@@ -155,6 +225,37 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
           .inFilter('id', followingIds);
 
       final rawProfiles = List<Map<String, dynamic>>.from(profilesResponse as List);
+
+      // 3. Batch query đếm số follower và bài học của tất cả creator trong 2 câu SQL thay vì N+1 queries
+      final followerCountsMap = <String, int>{};
+      final lessonCountsMap = <String, int>{};
+
+      final allFollowersRes = await SupabaseService.client
+          .from('follows')
+          .select('following_id')
+          .inFilter('following_id', followingIds);
+
+      for (final row in List<Map<String, dynamic>>.from(allFollowersRes as List)) {
+        final fId = row['following_id']?.toString() ?? '';
+        if (fId.isNotEmpty) {
+          followerCountsMap[fId] = (followerCountsMap[fId] ?? 0) + 1;
+        }
+      }
+
+      final allLessonsRes = await SupabaseService.client
+          .from('lessons')
+          .select('creator_id')
+          .inFilter('creator_id', followingIds)
+          .eq('is_approved', true)
+          .eq('is_hidden', false);
+
+      for (final row in List<Map<String, dynamic>>.from(allLessonsRes as List)) {
+        final cId = row['creator_id']?.toString() ?? '';
+        if (cId.isNotEmpty) {
+          lessonCountsMap[cId] = (lessonCountsMap[cId] ?? 0) + 1;
+        }
+      }
+
       final items = <_FollowedChannelItem>[];
 
       for (final profile in rawProfiles) {
@@ -166,21 +267,8 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
             ? fullName
             : 'Kênh giảng viên';
 
-        // Lấy số người theo dõi của kênh
-        final followerRes = await SupabaseService.client
-            .from('follows')
-            .select('id')
-            .eq('following_id', profileId);
-        final followerCount = (followerRes as List).length;
-
-        // Lấy số bài học audio khả dụng của kênh
-        final lessonRes = await SupabaseService.client
-            .from('lessons')
-            .select('id')
-            .eq('creator_id', profileId)
-            .eq('is_approved', true)
-            .eq('is_hidden', false);
-        final lessonCount = (lessonRes as List).length;
+        final followerCount = followerCountsMap[profileId] ?? 0;
+        final lessonCount = lessonCountsMap[profileId] ?? 0;
 
         items.add(
           _FollowedChannelItem(
@@ -344,14 +432,14 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
     }
   }
 
-  void _openChannelDetail(_FollowedChannelItem channel) {
+  void _openChannelDetail(_FollowedChannelItem channel) async {
     HapticFeedback.lightImpact();
     SemanticsService.announce(
       'Mở màn hình chi tiết kênh ${channel.name}',
       TextDirection.ltr,
     );
 
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => CreatorChannelDetailScreen(
           creatorId: channel.id,
@@ -360,6 +448,9 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
         ),
       ),
     );
+
+    ChannelTab.markDirty();
+    _loadFollowedChannels(forceFetch: true);
   }
 
   @override
@@ -368,7 +459,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
     final textTheme = Theme.of(context).textTheme;
 
     return RefreshIndicator(
-      onRefresh: _loadFollowedChannels,
+      onRefresh: () => _loadFollowedChannels(forceFetch: true),
       color: _amberDark,
       child: Semantics(
         container: true,
@@ -381,22 +472,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
 
   Widget _buildBody(TextTheme textTheme) {
     if (_isLoading) {
-      return Center(
-        child: Semantics(
-          label: 'Đang tải danh sách kênh theo dõi',
-          child: const Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              CircularProgressIndicator(color: _yellowPrimary, strokeWidth: 3),
-              SizedBox(height: 16),
-              Text(
-                'Đang tải danh sách kênh...',
-                style: TextStyle(color: Colors.grey, fontWeight: FontWeight.w500),
-              ),
-            ],
-          ),
-        ),
-      );
+      return const ChannelTabSkeleton();
     }
 
     if (_error != null) {

@@ -53,9 +53,9 @@ export async function PUT(request: Request) {
   // Xử lý duyệt
   if (approved) {
     if (!finalUserId && applicantEmail) {
-      // Guest application: create new user
+      // Guest application: create new user with internal auth email
       generatedPassword = Math.random().toString(36).slice(-8) + "Aa1@";
-      autoUsername = "user" + application.application_code;
+      autoUsername = "user" + (application.application_code || Math.floor(100000 + Math.random() * 900000).toString());
       
       const { data: newUser, error: createError } = await adminClient.auth.admin.createUser({
         email: `${autoUsername}@als.internal`,
@@ -73,11 +73,17 @@ export async function PUT(request: Request) {
         // Cập nhật user_id cho đơn này
         await adminClient.from("role_applications").update({ user_id: finalUserId }).eq("id", appId);
         
-        // Force update the username in profiles to match the one sent via email
-        // (This handles cases where the DB trigger is outdated and doesn't read user_metadata.username)
-        await adminClient.from("profiles").update({ username: autoUsername }).eq("id", finalUserId);
+        // Đảm bảo username, full_name, role được cập nhật và contact_email để trống (null)
+        // để chủ kênh sau khi đăng nhập sẽ tự cấu hình email cá nhân mong muốn
+        await adminClient.from("profiles").update({ 
+          username: autoUsername,
+          full_name: application.full_name || '',
+          role: requestedRole,
+          contact_email: null
+        }).eq("id", finalUserId);
       } else {
-        console.error("Lỗi tạo user:", createError);
+        console.error("Lỗi tạo user mới khi duyệt hồ sơ:", createError);
+        return NextResponse.json({ error: "Lỗi hệ thống khi tạo tài khoản: " + (createError?.message || "Không xác định") }, { status: 500 });
       }
     } else if (finalUserId) {
       // Existing user: update role

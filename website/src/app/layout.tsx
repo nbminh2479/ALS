@@ -10,9 +10,9 @@ const outfit = Outfit({
 });
 
 export const metadata: Metadata = {
-  title: "ALS - Quản lý hệ thống học tập",
+  title: "Audify - Quản lý hệ thống học tập",
   description:
-    "Trang quản trị hệ thống học tập hỗ trợ người khiếm thị — ALS Admin Dashboard",
+    "Trang quản trị hệ thống học tập hỗ trợ người khiếm thị — Audify Admin Dashboard",
 };
 
 export default function RootLayout({

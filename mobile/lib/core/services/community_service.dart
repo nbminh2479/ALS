@@ -489,6 +489,47 @@ class CommunityService {
     }
   }
 
+  /// Kiểm tra xem bài học Audio có thuộc Lộ trình / Nhiệm vụ của Cộng đồng hay không.
+  /// Quy tắc: Chỉ khi bài học nằm trong `community_missions` của Cộng đồng đó thì mới được xem là bài học của Cộng đồng.
+  Future<bool> isLessonPartOfCommunity({
+    required String lessonId,
+    required String communityId,
+  }) async {
+    try {
+      final res = await SupabaseService.client
+          .from('community_missions')
+          .select('id, community_id, roadmap_id')
+          .eq('lesson_id', lessonId);
+
+      if (res.isEmpty) {
+        return false;
+      }
+
+      for (final m in res) {
+        final cId = m['community_id']?.toString();
+        if (cId == communityId) {
+          return true;
+        }
+        final rId = m['roadmap_id']?.toString();
+        if (rId != null && rId.isNotEmpty) {
+          final roadmapCheck = await SupabaseService.client
+              .from('community_roadmaps')
+              .select('id')
+              .eq('id', rId)
+              .eq('community_id', communityId)
+              .maybeSingle();
+          if (roadmapCheck != null) {
+            return true;
+          }
+        }
+      }
+      return false;
+    } catch (e) {
+      debugPrint('[CommunityService] Error checking lesson in community: $e');
+      return false;
+    }
+  }
+
   /// Ghi nhận điểm XP khi hoàn thành bài học Audio
   /// Công thức: XP = Math.round(durationSeconds * 1.9)
   /// Giới hạn: Tối đa 15,000 XP / ngày / người dùng / Cộng đồng
@@ -539,6 +580,23 @@ class CommunityService {
           isDailyLimitReached: false,
           message: 'Gia nhập Cộng đồng ${community.name} để tích điểm XP!',
           communityName: community.name,
+        );
+      }
+
+      // 4. KIỂM TRA BÀI HỌC CÓ THUỘC LỘ TRÌNH / CỘNG ĐỒNG NÀY KHÔNG
+      // Theo cơ chế: Chỉ cộng EXP khi xem audio thuộc cộng đồng đó (tức là xem audio có trong lộ trình của cộng đồng mới được cộng EXP đóng góp).
+      // Nếu là audio bình thường của chủ kênh (không nằm trong lộ trình/nhiệm vụ cộng đồng) thì tuyệt đối KHÔNG cộng EXP.
+      final isPartOfCommunity = await isLessonPartOfCommunity(
+        lessonId: lessonId,
+        communityId: community.id,
+      );
+
+      if (!isPartOfCommunity) {
+        return AudioXpRecordResult(
+          success: false,
+          xpEarned: 0,
+          todayTotalXp: memberStatus.todayXpContributed,
+          isDailyLimitReached: false,
         );
       }
 

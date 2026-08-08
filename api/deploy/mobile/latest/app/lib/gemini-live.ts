@@ -24,13 +24,19 @@ export const LIVE_MODELS = [
 export const VALID_SCREENS: ReadonlySet<string> = new Set([
   "audio",
   "auth",
+  "back",
   "channel",
+  "community",
+  "community_audio",
+  "community_audio_screen",
+  "creator_channel",
   "favorite",
   "history",
   "home",
   "lesson",
   "notification",
   "playlist",
+  "playlist_detail",
   "profile",
   "quiz",
   "search",
@@ -38,6 +44,18 @@ export const VALID_SCREENS: ReadonlySet<string> = new Set([
 ]);
 
 export const SCREEN_ALIASES: Record<string, string> = {
+  back: "back",
+  previous: "back",
+  go_back: "back",
+  "về trang trước": "back",
+  "ve trang truock": "back",
+  "trang trước": "back",
+  "trang truock": "back",
+  "giao diện trước": "back",
+  "màn hình trước": "back",
+  "quay lại": "back",
+  "trở về": "back",
+  "quay về": "back",
   "trang chủ": "home_tab", "trang chu": "home_tab",
   home: "home_tab", "màn hình chính": "home_tab",
   "yêu thích": "favorite_tab", "yeu thich": "favorite_tab",
@@ -46,6 +64,8 @@ export const SCREEN_ALIASES: Record<string, string> = {
   history: "history_tab",
   "kênh nội dung": "channel_tab", "kenh noi dung": "channel_tab",
   "kênh": "channel_tab", channel: "channel_tab",
+  "chi tiết kênh": "creator_channel", "kênh tác giả": "creator_channel",
+  creator_channel: "creator_channel",
   audio: "audio_tab", "nghe audio": "audio_tab",
   "tài khoản": "profile_tab", "tai khoan": "profile_tab",
   "hồ sơ": "profile_tab", "ho so": "profile_tab",
@@ -62,6 +82,7 @@ export const SCREEN_ALIASES: Record<string, string> = {
   quiz: "quiz_tab",
   "danh sách phát": "playlist_tab", "danh sach phat": "playlist_tab",
   playlist: "playlist_tab",
+  "chi tiết danh sách phát": "playlist_detail",
 };
 
 /**

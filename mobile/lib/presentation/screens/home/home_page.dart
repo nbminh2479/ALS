@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../../accessibility/app_context_collector.dart';
 import '../../../accessibility/global_search_controller.dart';
 import '../../../accessibility/system_settings_manager.dart';
 import '../../../config/routes/app_routes.dart';
@@ -38,21 +39,24 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
   static const List<String> _tabLabels = <String>[
     'Trang chủ',
-    'Yêu thích',
     'Cộng đồng',
-    'Kênh nội dung',
+    'Yêu thích',
     'Cài đặt',
   ];
 
   /// Map target name → tab index cho điều hướng bằng giọng nói.
   static const Map<String, int> _targetToTabIndex = <String, int>{
     'home_tab': 0,
-    'favorite_tab': 1,
-    'community_tab': 2,
+    'community_tab': 1,
+    'favorite_tab': 2,
+    'favorite': 2,
+    'favorites': 2,
+    'settings_tab': 3,
+    'profile_tab': 3,
     'channel_tab': 3,
     'playlist_tab': 3,
     'playlist': 3,
-    'history_tab': 4,
+    'history_tab': 3,
   };
 
   final scaffoldKey = GlobalKey<ScaffoldState>();
@@ -61,9 +65,10 @@ class _HomePageWidgetState extends State<HomePageWidget>
   void initState() {
     super.initState();
     _model = HomePageModel()..initState(context);
-    _tabController = TabController(length: 5, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     _tabController.addListener(_handleTabChanged);
     _tabController.animation?.addListener(_handleTabAnimation);
+    _syncTabScreenContext(_currentTabIndex);
 
     _model.searchFieldTextController ??= TextEditingController();
     _model.searchFieldFocusNode ??= FocusNode();
@@ -80,6 +85,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
     final newIndex = AppNavigator.homeTabIndexNotifier.value;
     if (newIndex != null && newIndex >= 0 && newIndex < 4) {
       if (!mounted) return;
+      _syncTabScreenContext(newIndex);
       setState(() {
         _currentTabIndex = newIndex;
         _lastAnnouncedTabIndex = newIndex;
@@ -301,13 +307,22 @@ class _HomePageWidgetState extends State<HomePageWidget>
 
   // ─── Tab handling ────────────────────────────────────────────────────────
 
+  void _syncTabScreenContext(int index) {
+    const screens = ['home_tab', 'community_tab', 'favorite_tab', 'settings_tab'];
+    if (index >= 0 && index < screens.length) {
+      AppContextCollector.instance.setCurrentTabScreen(screens[index]);
+    }
+  }
+
   void _handleTabAnimation() {
     if (!mounted) return;
+    final isChanging = _tabController.indexIsChanging;
     final animValue = _tabController.animation?.value;
-    if (animValue != null) {
+    if (!isChanging && animValue != null) {
       final roundIndex = animValue.round();
-      if (roundIndex != _currentTabIndex && roundIndex >= 0 && roundIndex < 4) {
+      if ((animValue - roundIndex).abs() < 0.05 && roundIndex != _currentTabIndex && roundIndex >= 0 && roundIndex < 4) {
         _lastAnnouncedTabIndex = roundIndex;
+        _syncTabScreenContext(roundIndex);
         setState(() {
           _currentTabIndex = roundIndex;
         });
@@ -321,6 +336,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
     if (_lastAnnouncedTabIndex == currentIndex) return;
 
     _lastAnnouncedTabIndex = currentIndex;
+    _syncTabScreenContext(currentIndex);
     setState(() {
       _currentTabIndex = currentIndex;
     });
@@ -398,9 +414,8 @@ class _HomePageWidgetState extends State<HomePageWidget>
                     actionButtonSize: 44,
                     sectionSpacing: 12,
                   ),
-                  const FavoriteTab(),
                   const CommunityTab(),
-                  const ChannelTab(),
+                  const FavoriteTab(),
                   const SettingsTab(),
                 ],
               ),
@@ -433,7 +448,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
                         _buildNavItem(0, Icons.home_rounded, 'Trang chủ'),
-                        _buildNavItem(1, Icons.favorite_rounded, 'Yêu thích'),
+                        _buildNavItem(1, Icons.groups_rounded, 'Cộng đồng'),
                       ],
                     ),
                   ),
@@ -445,9 +460,8 @@ class _HomePageWidgetState extends State<HomePageWidget>
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
-                        _buildNavItem(2, Icons.groups_rounded, 'Cộng đồng'),
-                        _buildNavItem(3, Icons.radio_rounded, 'Kênh follow'),
-                        _buildNavItem(4, Icons.settings_rounded, 'Cài đặt'),
+                        _buildNavItem(2, Icons.favorite_rounded, 'Yêu thích'),
+                        _buildNavItem(3, Icons.settings_rounded, 'Cài đặt'),
                       ],
                     ),
                   ),
@@ -470,6 +484,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
       }
       if (_currentTabIndex == index) return;
       HapticFeedback.lightImpact();
+      _syncTabScreenContext(index);
       setState(() {
         _currentTabIndex = index;
         _lastAnnouncedTabIndex = index;
@@ -482,6 +497,9 @@ class _HomePageWidgetState extends State<HomePageWidget>
       button: true,
       selected: isSelected,
       label: 'Tab $tabLabel',
+      hint: isSelected
+          ? 'Đang ở Tab $tabLabel'
+          : 'Chạm đúp hai lần để chuyển sang màn hình $tabLabel',
       onTap: selectTab,
       child: ExcludeSemantics(
         child: InkWell(
@@ -493,7 +511,7 @@ class _HomePageWidgetState extends State<HomePageWidget>
               child: Icon(
                 icon,
                 color: isSelected ? const Color(0xFFFACC15) : Colors.grey.shade600,
-                size: 30,
+                size: index == 1 ? 34.0 : 30.0,
               ),
             ),
           ),

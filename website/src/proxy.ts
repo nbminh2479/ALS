@@ -39,10 +39,16 @@ export async function proxy(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
 
+  // === Cửa sổ Đặt lại mật khẩu mới: Luôn cho phép truy cập mà không bị redirect sang trang chủ ===
+  if (pathname === "/reset-password") {
+    return supabaseResponse;
+  }
+
   // === Các route KHÔNG cần auth ===
   const publicRoutes = [
     "/login",
     "/forgot-password",
+    "/reset-password",
     "/auth/callback",
     "/lookup",
     "/apply-role",
@@ -60,8 +66,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // Nếu đã đăng nhập và truy cập trang auth → redirect dashboard
-  if (user && isPublicRoute) {
+  // Nếu đã đăng nhập và truy cập trang auth (trừ reset-password) → redirect dashboard
+  if (user && isPublicRoute && pathname !== "/reset-password") {
     const url = request.nextUrl.clone();
     url.pathname = "/overview";
     return NextResponse.redirect(url);
@@ -89,6 +95,16 @@ export async function proxy(request: NextRequest) {
 
 
     const role = profile?.role || "user";
+    const allowedRoles = ["admin", "content_creator", "content_reviewer"];
+
+    // Chặn hoàn toàn tài khoản người học thông thường ('user') chưa được duyệt đơn
+    if (!allowedRoles.includes(role)) {
+      await supabase.auth.signOut();
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      url.searchParams.set("error", "unauthorized_role");
+      return NextResponse.redirect(url);
+    }
 
     // Kiểm tra quyền truy cập theo route
     const adminOnlyRoutes = ["/users", "/analytics", "/topics"];

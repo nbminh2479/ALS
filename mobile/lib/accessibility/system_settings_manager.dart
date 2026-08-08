@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -14,7 +16,8 @@ class SystemSettingsManager extends ChangeNotifier {
   static const String _prefShowFloatingMicKey = 'pref_show_floating_mic';
   static const String _prefNotificationsEnabledKey = 'pref_notifications_enabled';
 
-  final FlutterTts _tts = FlutterTts()..setLanguage('vi-VN');
+  final FlutterTts _tts = FlutterTts();
+  bool _isTtsConfigured = false;
 
   double _speechRate = 1.0;
   bool _isAiVoiceEnabled = true;
@@ -27,6 +30,36 @@ class SystemSettingsManager extends ChangeNotifier {
   bool get isNotificationsEnabled => _isNotificationsEnabled;
   double get effectiveSpeechRate => (0.5 * _speechRate).clamp(0.1, 1.0);
 
+  /// Cấu hình engine TTS và ngôn ngữ Tiếng Việt
+  Future<void> _configureTts() async {
+    try {
+      if (Platform.isAndroid) {
+        final dynamic engines = await _tts.getEngines;
+        if (engines is List) {
+          // Trên máy Xiaomi / Android nếu có Google TTS thì ưu tiên để đọc tiếng Việt chuẩn
+          if (engines.contains('com.google.android.tts')) {
+            await _tts.setEngine('com.google.android.tts');
+            debugPrint('[SystemSettingsManager] Selected TTS Engine: com.google.android.tts');
+          }
+        }
+      }
+      // Thiết lập ngôn ngữ tiếng Việt
+      try {
+        await _tts.setLanguage('vi-VN');
+      } catch (_) {
+        try {
+          await _tts.setLanguage('vi_VN');
+        } catch (_) {
+          await _tts.setLanguage('vi');
+        }
+      }
+      await _tts.setSpeechRate(effectiveSpeechRate);
+      _isTtsConfigured = true;
+    } catch (e) {
+      debugPrint('[SystemSettingsManager] Configure TTS error: $e');
+    }
+  }
+
   /// Khởi tạo và nạp cài đặt từ SharedPreferences
   Future<void> init() async {
     try {
@@ -35,8 +68,7 @@ class SystemSettingsManager extends ChangeNotifier {
       _isAiVoiceEnabled = prefs.getBool(_prefAiVoiceEnabledKey) ?? true;
       _showFloatingMic = prefs.getBool(_prefShowFloatingMicKey) ?? true;
       _isNotificationsEnabled = prefs.getBool(_prefNotificationsEnabledKey) ?? true;
-      await _tts.setLanguage('vi-VN');
-      await _tts.setSpeechRate(effectiveSpeechRate);
+      await _configureTts();
       notifyListeners();
     } catch (e) {
       debugPrint('[SystemSettingsManager] Init error: $e');
@@ -44,12 +76,15 @@ class SystemSettingsManager extends ChangeNotifier {
   }
 
   /// Phát âm thanh giọng đọc TTS đồng bộ tốc độ và kiểm tra cài đặt Bật/Tắt
-  Future<void> speak(String text) async {
+  Future<void> speak(String text, {bool force = false}) async {
     if (text.trim().isEmpty) return;
+    if (!_isAiVoiceEnabled && !force) return;
     try {
+      if (!_isTtsConfigured) {
+        await _configureTts();
+      }
       await _tts.stop();
       await Future.delayed(const Duration(milliseconds: 50));
-      await _tts.setLanguage('vi-VN');
       await _tts.setSpeechRate(effectiveSpeechRate);
       await _tts.speak(text);
     } catch (e) {
@@ -58,12 +93,15 @@ class SystemSettingsManager extends ChangeNotifier {
   }
 
   /// Phát âm thanh giọng đọc TTS và CHỜ CHO ĐẾN KHI ĐỌC XONG HẲN CÂU mới hoàn thành
-  Future<void> speakAndWait(String text, {Duration maxWait = const Duration(seconds: 4)}) async {
+  Future<void> speakAndWait(String text, {Duration maxWait = const Duration(seconds: 4), bool force = false}) async {
     if (text.trim().isEmpty) return;
+    if (!_isAiVoiceEnabled && !force) return;
     try {
+      if (!_isTtsConfigured) {
+        await _configureTts();
+      }
       await _tts.stop();
       await Future.delayed(const Duration(milliseconds: 50));
-      await _tts.setLanguage('vi-VN');
       await _tts.setSpeechRate(effectiveSpeechRate);
       await _tts.speak(text);
 
@@ -87,13 +125,16 @@ class SystemSettingsManager extends ChangeNotifier {
 
   /// Đặt tốc độ đọc giọng AI (0.75x, 1.0x, 1.25x, 1.5x, 2.0x)
   Future<void> setSpeechRate(double rate) async {
-    _speechRate = rate;
+    final clampedRate = rate.clamp(0.75, 2.0);
+    _speechRate = clampedRate;
     notifyListeners();
 
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setDouble(_prefSpeechRateKey, rate);
-      await _tts.setLanguage('vi-VN');
+      if (!_isTtsConfigured) {
+        await _configureTts();
+      }
       await _tts.setSpeechRate(effectiveSpeechRate);
       await HapticFeedback.mediumImpact();
       debugPrint('[SystemSettingsManager] Speech rate set to $rate (effective: $effectiveSpeechRate)');
@@ -105,6 +146,9 @@ class SystemSettingsManager extends ChangeNotifier {
   /// Bật / Tắt giọng AI phản hồi
   Future<void> setAiVoiceEnabled(bool enabled) async {
     _isAiVoiceEnabled = enabled;
+    if (!enabled) {
+      await stop();
+    }
     notifyListeners();
 
     try {

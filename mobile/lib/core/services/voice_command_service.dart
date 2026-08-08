@@ -126,53 +126,22 @@ class VoiceCommandService {
 
   static final VoiceCommandService instance = VoiceCommandService._();
 
-  /// URL mặc định của Next.js server.
-  static const String _serverUrlDefine = String.fromEnvironment(
-    'VOICE_SERVER_URL',
-    defaultValue: '',
-  );
-
-  static const Duration _requestTimeout = Duration(milliseconds: 10000);
+  static const Duration _requestTimeout = Duration(milliseconds: 25000);
 
   // Persistent HTTP client để tái sử dụng kết nối (Keep-Alive)
   final http.Client _client = http.Client();
 
-  // Cache URL hoạt động gần nhất để tối ưu tốc độ kết nối
-  String? _lastWorkingBaseUrl;
-
   /// Tự động xác định base URL dựa trên platform.
   List<String> get _baseUrls {
-    final defined = _serverUrlDefine.trim();
-    if (defined.isNotEmpty && !defined.contains('als-voice-server.vercel.app')) {
-      return [defined];
-    }
+    const primaryUrl = 'https://als-ai-voice.vercel.app';
 
-    final urls = <String>[];
-
-    // Ưu tiên Vercel Server mới đã được nâng cấp đầy đủ API Assistant
-    urls.add('https://als-rho.vercel.app');
-
-    // Chỉ giữ _lastWorkingBaseUrl nếu không phải là server cũ đã ngưng hỗ trợ
-    if (_lastWorkingBaseUrl != null &&
-        !_lastWorkingBaseUrl!.contains('als-voice-server.vercel.app') &&
-        !urls.contains(_lastWorkingBaseUrl)) {
-      urls.insert(0, _lastWorkingBaseUrl!);
-    }
-
-    final defaultUrls = <String>[
+    return [
+      primaryUrl,
       if (defaultTargetPlatform == TargetPlatform.android)
         'http://10.0.2.2:3000'
       else
         'http://127.0.0.1:3000',
     ];
-
-    for (final url in defaultUrls) {
-      if (!urls.contains(url)) {
-        urls.add(url);
-      }
-    }
-
-    return urls;
   }
 
   /// Gửi yêu cầu GET nhẹ nhàng để hâm nóng (warm up) server Vercel (tránh Cold Start)
@@ -323,9 +292,6 @@ class VoiceCommandService {
               : response.body;
           throw HttpException(cleanMsg);
         }
-
-        // Cache lại URL hoạt động tốt
-        _lastWorkingBaseUrl = baseUrl;
 
         return jsonDecode(response.body) as Map<String, dynamic>;
       } on RateLimitError {

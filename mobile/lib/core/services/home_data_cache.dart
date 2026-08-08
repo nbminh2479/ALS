@@ -86,4 +86,19 @@ class HomeDataCache {
       debugPrint('[HomeDataCache] Error saving disk cache: $e');
     }
   }
+
+  /// Cập nhật nhanh riêng bài nghe dở vào bộ nhớ RAM & đĩa cứng
+  Future<void> updateContinueListening(Map<String, dynamic>? lesson) async {
+    _continueListeningLesson = lesson;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (lesson != null) {
+        await prefs.setString(_continueKey, jsonEncode(lesson));
+      } else {
+        await prefs.remove(_continueKey);
+      }
+    } catch (e) {
+      debugPrint('[HomeDataCache] Error saving continue listening cache: $e');
+    }
+  }
 }
