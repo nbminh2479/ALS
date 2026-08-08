@@ -2,7 +2,11 @@
 
 import { useState, useEffect } from "react";
 import { useToast } from "@/components/ui/Toast";
-import { Loader2, Mail, Edit3, CheckCircle, ShieldAlert, Volume2, MessageSquare, Sliders } from "lucide-react";
+import { 
+  Loader2, Mail, Edit3, CheckCircle, ShieldAlert, Volume2, 
+  MessageSquare, Sliders, Lock, KeyRound, ShieldCheck, Eye, EyeOff, 
+  Send, RefreshCw, AlertCircle 
+} from "lucide-react";
 
 export default function SettingsForms({ 
   user, 
@@ -13,7 +17,10 @@ export default function SettingsForms({
 }) {
   const { showToast } = useToast();
   
-  const currentContactEmail = profile?.contact_email || user?.email;
+  // Chỉ nhận email liên hệ hợp lệ từ profile.contact_email, bỏ qua email ảo @als.internal
+  const currentContactEmail = profile?.contact_email && !profile.contact_email.endsWith("@als.internal") 
+    ? profile.contact_email 
+    : "";
   
   // State for username
   const [isEditingUsername, setIsEditingUsername] = useState(false);
@@ -21,6 +28,7 @@ export default function SettingsForms({
   const [usernameOtp, setUsernameOtp] = useState("");
   const [usernameOtpSent, setUsernameOtpSent] = useState(false);
   const [usernameLoading, setUsernameLoading] = useState(false);
+  const [usernameCountdown, setUsernameCountdown] = useState(0);
 
   // State for email
   const [isEditingEmail, setIsEditingEmail] = useState(false);
@@ -28,6 +36,132 @@ export default function SettingsForms({
   const [emailOtp, setEmailOtp] = useState("");
   const [emailOtpSent, setEmailOtpSent] = useState(false);
   const [emailLoading, setEmailLoading] = useState(false);
+  const [emailCountdown, setEmailCountdown] = useState(0);
+  const [emailCheckStatus, setEmailCheckStatus] = useState<"idle" | "checking" | "available" | "taken">("idle");
+  const [emailCheckMessage, setEmailCheckMessage] = useState("");
+
+  // Kiểm tra email trùng lặp theo thời gian thực (Debounce 400ms)
+  useEffect(() => {
+    if (!isEditingEmail || !newEmail.trim()) {
+      setEmailCheckStatus("idle");
+      setEmailCheckMessage("");
+      return;
+    }
+
+    const cleanEmail = newEmail.trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    // Chưa hoàn thiện định dạng email thì để trạng thái idle
+    if (!emailRegex.test(cleanEmail)) {
+      setEmailCheckStatus("idle");
+      setEmailCheckMessage("");
+      return;
+    }
+
+    if (cleanEmail.endsWith("@als.internal")) {
+      setEmailCheckStatus("taken");
+      setEmailCheckMessage("Không được sử dụng email nội bộ hệ thống (@als.internal)");
+      return;
+    }
+
+    let isCancelled = false;
+    setEmailCheckStatus("checking");
+
+    const timeout = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/auth/settings/check-email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: cleanEmail }),
+        });
+        const data = await res.json();
+        if (!isCancelled) {
+          if (data.available) {
+            setEmailCheckStatus("available");
+            setEmailCheckMessage(data.message || "Email hợp lệ và có thể liên kết.");
+          } else {
+            setEmailCheckStatus("taken");
+            setEmailCheckMessage(data.message || "Email này đã được liên kết với một tài khoản khác trong hệ thống.");
+          }
+        }
+      } catch (e) {
+        if (!isCancelled) {
+          setEmailCheckStatus("idle");
+        }
+      }
+    }, 400);
+
+    return () => {
+      isCancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [newEmail, isEditingEmail]);
+
+  // Cooldown timer cho OTP email
+  useEffect(() => {
+    let timer: NodeJS.Timeout;
+    if (emailCountdown > 0) {
+      timer = setTimeout(() => setEmailCountdown((prev) => prev - 1), 1000);
+    }
+    return () => clearTimeout(timer);
+  }, [emailCountdown]);
+
+  // Cooldown timer cho OTP username
+  useEffect(() => {
+    let timer: NodeJS.Timeout;
+    if (usernameCountdown > 0) {
+      timer = setTimeout(() => setUsernameCountdown((prev) => prev - 1), 1000);
+    }
+    return () => clearTimeout(timer);
+  }, [usernameCountdown]);
+
+  // State for password
+  const [isEditingPassword, setIsEditingPassword] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [passwordLoading, setPasswordLoading] = useState(false);
+
+  const handleUpdatePassword = async () => {
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      showToast("error", "Vui lòng nhập đầy đủ các trường mật khẩu.");
+      return;
+    }
+    if (newPassword.length < 6) {
+      showToast("error", "Mật khẩu mới phải có ít nhất 6 ký tự.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showToast("error", "Mật khẩu mới và xác nhận mật khẩu không khớp.");
+      return;
+    }
+
+    setPasswordLoading(true);
+    try {
+      const res = await fetch("/api/auth/settings/update-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("success", "Đổi mật khẩu thành công!");
+        setIsEditingPassword(false);
+        setCurrentPassword("");
+        setNewPassword("");
+        setConfirmPassword("");
+      } else {
+        showToast("error", data.error || "Không thể đổi mật khẩu.");
+      }
+    } catch (err) {
+      showToast("error", "Lỗi kết nối mạng.");
+    } finally {
+      setPasswordLoading(false);
+    }
+  };
 
   // Send OTP for Username Change
   const handleSendUsernameOtp = async () => {
@@ -41,11 +175,15 @@ export default function SettingsForms({
       const res = await fetch("/api/auth/settings/send-settings-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: currentContactEmail }),
+        body: JSON.stringify({ 
+          email: currentContactEmail,
+          purpose: "change_username"
+        }),
       });
       const data = await res.json();
       if (res.ok) {
         setUsernameOtpSent(true);
+        setUsernameCountdown(60);
         showToast("success", "Đã gửi mã xác thực đến email của bạn.");
       } else {
         showToast("error", data.error || "Không thể gửi OTP.");
@@ -67,8 +205,8 @@ export default function SettingsForms({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 
-          newUsername, 
-          otpCode: usernameOtp, 
+          newUsername: newUsername.trim(), 
+          otpCode: usernameOtp.trim(), 
           email: currentContactEmail 
         }),
       });
@@ -86,21 +224,51 @@ export default function SettingsForms({
     }
   };
 
-  // Send OTP for Email Change
+  // Send OTP for Email (Thêm mới lần đầu HOẶC Đổi email cũ)
   const handleSendEmailOtp = async () => {
-    if (!currentContactEmail) return;
+    const targetEmail = currentContactEmail || newEmail.trim().toLowerCase();
+    if (!targetEmail) {
+      showToast("error", "Vui lòng nhập địa chỉ email.");
+      return;
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(targetEmail)) {
+      showToast("error", "Định dạng email không hợp lệ.");
+      return;
+    }
+
+    if (targetEmail.endsWith("@als.internal")) {
+      showToast("error", "Không được dùng email nội bộ hệ thống.");
+      return;
+    }
+
+    if (emailCheckStatus === "taken") {
+      showToast("error", emailCheckMessage || "Email này đã được liên kết với tài khoản khác.");
+      return;
+    }
     
     setEmailLoading(true);
     try {
       const res = await fetch("/api/auth/settings/send-settings-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: currentContactEmail }),
+        body: JSON.stringify({ 
+          email: targetEmail,
+          isNewEmail: !currentContactEmail,
+          purpose: !currentContactEmail ? "link_new_email" : "change_email"
+        }),
       });
       const data = await res.json();
       if (res.ok) {
         setEmailOtpSent(true);
-        showToast("success", "Đã gửi mã xác thực đến email cũ của bạn.");
+        setEmailCountdown(60);
+        showToast(
+          "success", 
+          !currentContactEmail 
+            ? `Đã gửi mã xác thực 6 số đến ${targetEmail}. Vui lòng kiểm tra hộp thư.` 
+            : `Đã gửi mã xác minh đến email hiện tại (${currentContactEmail}).`
+        );
       } else {
         showToast("error", data.error || "Không thể gửi OTP.");
       }
@@ -111,11 +279,14 @@ export default function SettingsForms({
     }
   };
 
-  // Submit Email Change
+  // Submit Email (Liên kết lần đầu hoặc Đổi email)
   const handleUpdateEmail = async () => {
-    if (!newEmail) return;
-    if (currentContactEmail && !emailOtp) {
-      showToast("error", "Vui lòng nhập mã OTP từ email cũ.");
+    if (!newEmail.trim()) {
+      showToast("error", "Vui lòng nhập địa chỉ email mới.");
+      return;
+    }
+    if (!emailOtp.trim()) {
+      showToast("error", "Vui lòng nhập mã xác thực (OTP).");
       return;
     }
     
@@ -125,14 +296,18 @@ export default function SettingsForms({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 
-          newEmail, 
-          otpCode: emailOtp, 
+          newEmail: newEmail.trim().toLowerCase(), 
+          otpCode: emailOtp.trim(), 
           oldEmail: currentContactEmail 
         }),
       });
       const data = await res.json();
       if (res.ok) {
-        showToast("success", "Cập nhật email thành công!");
+        showToast("success", data.message || "Cập nhật email thành công!");
+        setIsEditingEmail(false);
+        setNewEmail("");
+        setEmailOtp("");
+        setEmailOtpSent(false);
         window.location.reload();
       } else {
         showToast("error", data.error || "Không thể cập nhật email.");
@@ -355,15 +530,15 @@ export default function SettingsForms({
           Email liên hệ (Mỗi tài khoản 1 email duy nhất)
         </h3>
         <p className="text-sm text-gray-500 mb-4">
-          Email này dùng để nhận thông báo, mã xác thực và khôi phục tài khoản.
+          Email này dùng để nhận thông báo, mã xác thực và khôi phục tài khoản khi cần thiết.
         </p>
 
         <div className="flex items-center gap-2 mb-4">
           <div className="px-4 py-2 bg-gray-100 rounded-lg text-sm font-medium text-gray-700 w-full max-w-sm flex justify-between items-center">
             {currentContactEmail ? (
               <>
-                <span>{currentContactEmail}</span>
-                <CheckCircle className="w-4 h-4 text-green-600" />
+                <span className="font-semibold text-gray-900">{currentContactEmail}</span>
+                <CheckCircle className="w-4 h-4 text-emerald-600" />
               </>
             ) : (
               <span className="text-gray-400 italic">Chưa có email nào được liên kết</span>
@@ -371,7 +546,14 @@ export default function SettingsForms({
           </div>
           {!isEditingEmail && (
             <button 
-              onClick={() => setIsEditingEmail(true)}
+              onClick={() => {
+                setIsEditingEmail(true);
+                setNewEmail("");
+                setEmailOtp("");
+                setEmailOtpSent(false);
+                setEmailCheckStatus("idle");
+                setEmailCheckMessage("");
+              }}
               className="px-4 py-2 bg-indigo-50 text-indigo-700 rounded-lg text-sm font-semibold hover:bg-indigo-100 transition-colors"
             >
               {currentContactEmail ? "Đổi Email" : "Thêm Email"}
@@ -380,59 +562,297 @@ export default function SettingsForms({
         </div>
 
         {isEditingEmail && (
-          <div className="space-y-4 max-w-md bg-gray-50 p-4 rounded-lg border">
+          <div className="space-y-4 max-w-md bg-gray-50 p-5 rounded-xl border border-gray-200">
+            {/* Banner lưu ý bảo mật */}
+            {!currentContactEmail ? (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800 flex gap-2 items-start">
+                <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <strong>Lưu ý xác thực:</strong> Hệ thống sẽ gửi mã OTP về địa chỉ email mới bạn vừa nhập. Bạn cần nhập mã xác nhận để hoàn tất liên kết, tránh việc nhập nhầm email.
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-lg text-xs text-indigo-800 flex gap-2 items-start">
+                <AlertCircle className="w-4 h-4 text-indigo-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  Để đổi sang email mới, hệ thống sẽ gửi mã xác thực về địa chỉ email hiện tại (<strong>{currentContactEmail}</strong>).
+                </div>
+              </div>
+            )}
+
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Email mới</label>
-              <input 
-                type="email" 
-                value={newEmail} 
-                onChange={(e) => setNewEmail(e.target.value)}
-                placeholder="Nhập email mới..."
-                className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
-              />
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                {currentContactEmail ? "Địa chỉ Email mới" : "Địa chỉ Email muốn liên kết"}
+              </label>
+              <div className="relative">
+                <input 
+                  type="email" 
+                  value={newEmail} 
+                  onChange={(e) => {
+                    setNewEmail(e.target.value);
+                    // Nếu chưa có email cũ và người dùng sửa lại email mới -> reset trạng thái OTP
+                    if (!currentContactEmail && emailOtpSent) {
+                      setEmailOtpSent(false);
+                      setEmailOtp("");
+                    }
+                  }}
+                  placeholder="vidu@gmail.com"
+                  className={`w-full px-3 py-2 border rounded-lg outline-none text-sm transition-all duration-200 bg-white ${
+                    emailCheckStatus === "taken" 
+                      ? "border-red-500 ring-2 ring-red-100 pr-10" 
+                      : emailCheckStatus === "available" 
+                      ? "border-emerald-500 ring-2 ring-emerald-100 pr-10" 
+                      : "border-gray-200 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                  }`}
+                />
+
+                {/* Biểu tượng trạng thái góc phải input */}
+                <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                  {emailCheckStatus === "checking" && (
+                    <Loader2 className="w-4 h-4 text-indigo-600 animate-spin" />
+                  )}
+                  {emailCheckStatus === "taken" && (
+                    <ShieldAlert className="w-4 h-4 text-red-500" />
+                  )}
+                  {emailCheckStatus === "available" && (
+                    <CheckCircle className="w-4 h-4 text-emerald-500" />
+                  )}
+                </div>
+              </div>
+
+              {/* Thông báo kiểm tra email theo thời gian thực */}
+              {emailCheckStatus === "checking" && (
+                <p className="flex items-center gap-1.5 text-xs text-indigo-600 font-medium mt-1.5 animate-pulse">
+                  <span>Đang kiểm tra tính khả dụng của email...</span>
+                </p>
+              )}
+
+              {emailCheckStatus === "taken" && (
+                <div className="flex items-start gap-2 text-xs text-red-700 font-bold mt-2 bg-red-50 p-2.5 rounded-lg border border-red-200 animate-fade-in">
+                  <ShieldAlert className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <span>{emailCheckMessage || "Email này đã được liên kết với một tài khoản khác trong hệ thống."}</span>
+                    <p className="font-normal text-[11px] text-red-600 mt-0.5">Vui lòng sử dụng địa chỉ email cá nhân khác chưa đăng ký.</p>
+                  </div>
+                </div>
+              )}
+
+              {emailCheckStatus === "available" && (
+                <p className="flex items-center gap-1.5 text-xs text-emerald-600 font-semibold mt-1.5 animate-fade-in">
+                  <CheckCircle className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
+                  <span>{emailCheckMessage || "Email hợp lệ và có thể liên kết."}</span>
+                </p>
+              )}
             </div>
 
-            {/* Nếu đã có email cũ thì bắt buộc xác minh bằng OTP */}
-            {currentContactEmail ? (
-              <>
-                {!emailOtpSent ? (
-                  <button 
-                    onClick={handleSendEmailOtp}
-                    disabled={!newEmail || emailLoading}
-                    className="w-full px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50"
-                  >
-                    {emailLoading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : `Gửi mã xác minh về ${currentContactEmail}`}
-                  </button>
+            {/* Phần gửi & nhập mã OTP */}
+            {!emailOtpSent ? (
+              <button 
+                type="button"
+                onClick={handleSendEmailOtp}
+                disabled={
+                  !newEmail.trim() || 
+                  emailLoading || 
+                  emailCountdown > 0 || 
+                  emailCheckStatus === "checking" || 
+                  emailCheckStatus === "taken"
+                }
+                className="w-full px-4 py-2.5 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
+              >
+                {emailLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Mã xác thực (OTP)</label>
-                      <input 
-                        type="text" 
-                        value={emailOtp} 
-                        onChange={(e) => setEmailOtp(e.target.value)}
-                        placeholder="Nhập mã 6 số từ email cũ..."
-                        className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-center font-mono tracking-widest text-lg"
-                      />
-                    </div>
+                    <Send className="w-4 h-4" />
+                    {!currentContactEmail 
+                      ? (emailCountdown > 0 ? `Gửi lại sau (${emailCountdown}s)` : "Gửi mã xác thực về email mới")
+                      : (emailCountdown > 0 ? `Gửi lại sau (${emailCountdown}s)` : `Gửi mã xác minh về ${currentContactEmail}`)}
                   </>
                 )}
-              </>
-            ) : null}
+              </button>
+            ) : (
+              <div className="space-y-3 pt-1">
+                <div>
+                  <div className="flex justify-between items-center mb-1">
+                    <label className="block text-sm font-medium text-gray-700">Mã xác thực (OTP 6 số)</label>
+                    <span className="text-xs text-indigo-600 font-semibold truncate max-w-[200px]">
+                      Gửi tới: {!currentContactEmail ? newEmail : currentContactEmail}
+                    </span>
+                  </div>
+                  <input 
+                    type="text" 
+                    value={emailOtp} 
+                    onChange={(e) => setEmailOtp(e.target.value)}
+                    maxLength={6}
+                    placeholder="123456"
+                    className="w-full px-3 py-2.5 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-center font-mono tracking-widest text-lg font-bold bg-white"
+                  />
+                </div>
 
-            <div className="flex gap-2 mt-4">
+                <div className="flex justify-between items-center text-xs text-gray-500 px-1">
+                  <span>Chưa nhận được mã?</span>
+                  {emailCountdown > 0 ? (
+                    <span className="text-gray-400 font-medium">Gửi lại sau {emailCountdown}s</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleSendEmailOtp}
+                      disabled={emailLoading || emailCheckStatus === "taken"}
+                      className="text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-1"
+                    >
+                      <RefreshCw className="w-3 h-3" /> Gửi lại mã OTP
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-2">
               <button 
-                onClick={() => setIsEditingEmail(false)}
-                className="flex-1 px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-sm font-semibold hover:bg-gray-300"
+                type="button"
+                onClick={() => {
+                  setIsEditingEmail(false);
+                  setNewEmail("");
+                  setEmailOtp("");
+                  setEmailOtpSent(false);
+                  setEmailCheckStatus("idle");
+                  setEmailCheckMessage("");
+                }}
+                className="flex-1 px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-sm font-semibold hover:bg-gray-300 transition-colors"
               >
                 Hủy
               </button>
               <button 
+                type="button"
                 onClick={handleUpdateEmail}
-                disabled={(!currentContactEmail ? !newEmail : (!emailOtp || !newEmail)) || emailLoading}
-                className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700 disabled:opacity-50"
+                disabled={!newEmail.trim() || !emailOtp.trim() || emailLoading || emailCheckStatus === "taken"}
+                className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700 disabled:opacity-50 transition-colors flex items-center justify-center gap-1.5"
               >
-                {emailLoading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : "Lưu Email"}
+                {emailLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <ShieldCheck className="w-4 h-4" />
+                    {!currentContactEmail ? "Xác nhận & Thêm Email" : "Xác nhận Đổi Email"}
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 3. Đổi Mật Khẩu */}
+      <div className="p-6 rounded-xl border bg-white shadow-sm" style={{ borderColor: "var(--border)" }}>
+        <h3 className="text-lg font-semibold flex items-center gap-2 mb-2">
+          <KeyRound className="w-5 h-5 text-indigo-600" />
+          Mật khẩu tài khoản
+        </h3>
+        <p className="text-sm text-gray-500 mb-4">
+          Thay đổi mật khẩu đăng nhập trực tiếp trên hệ thống để bảo mật tài khoản tốt hơn.
+        </p>
+
+        {!isEditingPassword ? (
+          <button 
+            onClick={() => setIsEditingPassword(true)}
+            className="px-4 py-2 bg-indigo-50 text-indigo-700 rounded-lg text-sm font-semibold hover:bg-indigo-100 transition-colors flex items-center gap-2"
+          >
+            <Lock className="w-4 h-4" />
+            Đổi mật khẩu
+          </button>
+        ) : (
+          <div className="space-y-4 max-w-md bg-gray-50 p-4 rounded-xl border border-gray-200">
+            {/* Mật khẩu hiện tại */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Mật khẩu hiện tại</label>
+              <div className="relative">
+                <input 
+                  type={showCurrentPassword ? "text" : "password"} 
+                  value={currentPassword} 
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Nhập mật khẩu hiện tại..."
+                  className="w-full px-3 py-2 pr-10 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrentPassword(!showCurrentPassword)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                >
+                  {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Mật khẩu mới */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Mật khẩu mới (Tối thiểu 6 ký tự)</label>
+              <div className="relative">
+                <input 
+                  type={showNewPassword ? "text" : "password"} 
+                  value={newPassword} 
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Nhập mật khẩu mới..."
+                  className="w-full px-3 py-2 pr-10 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword(!showNewPassword)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                >
+                  {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Xác nhận mật khẩu mới */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Nhập lại mật khẩu mới</label>
+              <div className="relative">
+                <input 
+                  type={showConfirmPassword ? "text" : "password"} 
+                  value={confirmPassword} 
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Xác nhận mật khẩu mới..."
+                  className="w-full px-3 py-2 pr-10 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                >
+                  {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Nút tác vụ */}
+            <div className="flex gap-2 pt-2">
+              <button 
+                type="button"
+                onClick={() => {
+                  setIsEditingPassword(false);
+                  setCurrentPassword("");
+                  setNewPassword("");
+                  setConfirmPassword("");
+                }}
+                className="flex-1 px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-sm font-semibold hover:bg-gray-300 transition-colors"
+              >
+                Hủy
+              </button>
+              <button 
+                type="button"
+                onClick={handleUpdatePassword}
+                disabled={!currentPassword || !newPassword || !confirmPassword || passwordLoading}
+                className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700 disabled:opacity-50 transition-colors flex items-center justify-center gap-1.5"
+              >
+                {passwordLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin mx-auto" />
+                ) : (
+                  <>
+                    <ShieldCheck className="w-4 h-4" />
+                    Cập nhật mật khẩu
+                  </>
+                )}
               </button>
             </div>
           </div>

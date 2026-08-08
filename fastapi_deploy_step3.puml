@@ -1,0 +1,30 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 12
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 13
+skinparam ActivityBorderColor #0284C7
+skinparam ActivityBackgroundColor #F0F9FF
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 2
+
+title <b>QUY TRÌNH TRIỂN KHAI FASTAPI LÊN RENDER CLOUD (BƯỚC 3)</b>
+
+start
+
+:<b>1. Đóng gói Ứng dụng (Docker Container)</b>
+• Tích hợp mã nguồn FastAPI và tệp mô hình AI đã huấn luyện;
+
+:<b>2. Triển khai lên Đám mây (Deploy to Render Cloud)</b>
+• Khởi chạy Web Service trên nền tảng Render
+• Tự động kích hoạt kết nối bảo mật HTTPS toàn trình;
+
+:<b>3. Đầu ra Cuối cùng (Public API Endpoint)</b>
+• Cung cấp cổng API gợi ý trực tuyến:
+• <b>POST https://als-recommendation-api.onrender.com/predict</b>
+• Sẵn sàng kết nối và tiếp nhận yêu cầu từ ứng dụng Mobile;
+
+stop
+@enduml

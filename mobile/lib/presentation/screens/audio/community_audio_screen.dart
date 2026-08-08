@@ -11,9 +11,9 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
+import '../../../accessibility/app_context_collector.dart';
 import '../../../accessibility/global_audio_controller.dart';
 import '../../../accessibility/system_settings_manager.dart';
-import '../../../accessibility/voice_command_controller.dart';
 import '../../../core/services/voice_command_service.dart';
 import '../../../core/services/community_service.dart';
 import '../../../core/services/interaction_tracker.dart';
@@ -56,7 +56,6 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
 
   late final AudioPlayer _audioPlayer;
   late final TabController _tabController;
-  late final VoiceCommandController _voiceController;
 
   final Map<String, Duration> _savedPositions = {};
   final Set<String> _triggeredQuizQuestionIds = {};
@@ -98,22 +97,29 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
   @override
   void initState() {
     super.initState();
+    AppContextCollector.instance.setCurrentScreen('community_audio_screen');
     _currentLessonId = widget.lessonId;
     _audioPlayer = AudioPlayer();
     _tabController = TabController(length: 2, vsync: this);
 
     GlobalAudioController.instance.registerDelegate(this);
-    _voiceController = VoiceCommandController();
 
     _positionSubscription = _audioPlayer.positionStream.listen((position) {
       _position = position;
       _positionNotifier.value = position;
+      AppContextCollector.instance.updatePlayerState(
+        positionSeconds: position.inSeconds,
+        durationSeconds: _duration.inSeconds,
+      );
     });
 
     _durationSubscription = _audioPlayer.durationStream.listen((duration) {
       if (duration != null && duration > Duration.zero) {
         _duration = duration;
         if (mounted) setState(() {});
+        AppContextCollector.instance.updatePlayerState(
+          durationSeconds: duration.inSeconds,
+        );
 
         final lesson = _lesson;
         if (lesson != null && (lesson.durationSeconds <= 0 || (lesson.durationSeconds - duration.inSeconds).abs() > 3)) {
@@ -138,6 +144,9 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
         _isPlaying = isPlaying;
         _isCompleted = isCompleted;
       });
+      AppContextCollector.instance.updatePlayerState(
+        isPlaying: isPlaying,
+      );
 
       if (isCompleted && !_hasCompletedLesson) {
         _hasCompletedLesson = true;
@@ -157,7 +166,6 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
   @override
   void dispose() {
     GlobalAudioController.instance.unregisterDelegate(this);
-    _voiceController.dispose();
     _tabController.dispose();
 
     _saveCurrentProgress();
@@ -166,6 +174,7 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
     _durationSubscription?.cancel();
     _playerStateSubscription?.cancel();
     _audioPlayer.dispose();
+    AppContextCollector.instance.resetToCurrentTabScreen();
     super.dispose();
   }
 
@@ -251,6 +260,12 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
           _listenCount = lesson.listenCount;
           _likeCount = lesson.ratingCount;
         });
+        AppContextCollector.instance.setActivePlayingLesson(
+          id: lesson.id,
+          title: lesson.title,
+          creatorId: lesson.creatorId,
+          creatorName: lesson.creatorName,
+        );
       }
 
       unawaited(_incrementListenCount(lessonId));
@@ -699,7 +714,7 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
                   children: [
                     Expanded(
                       child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
                         child: Column(
                           children: [
                             _buildCommunityPlayerCard(theme),
@@ -780,7 +795,7 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
                       children: [
                         Icon(_isXpClaimed ? Icons.check_circle_rounded : Icons.bolt_rounded, size: 14, color: _isXpClaimed ? const Color(0xFF1E8E3E) : const Color(0xFFCA8A04)),
                         const SizedBox(width: 4),
-                        Text(_isXpClaimed ? 'Đã nhận $expectedXp XP' : '⚡ Dự kiến: +$expectedXp XP (khi nghe hết)', style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w800, color: _isXpClaimed ? const Color(0xFF1E8E3E) : const Color(0xFFCA8A04))),
+                        Text(_isXpClaimed ? 'Đã nhận $expectedXp XP' : 'Dự kiến: +$expectedXp XP (khi nghe hết)', style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w800, color: _isXpClaimed ? const Color(0xFF1E8E3E) : const Color(0xFFCA8A04))),
                       ],
                     ),
                   ),
@@ -801,7 +816,7 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '🔒 Bài học thuộc Lộ trình Cộng đồng — Phát tuyến tính (Cấm tua & Cấm tạm dừng)',
+                      'Bài học thuộc Lộ trình Cộng đồng — Phát tuyến tính (Cấm tua & Cấm tạm dừng)',
                       style: GoogleFonts.lexend(fontSize: 12, fontWeight: FontWeight.bold, color: const Color(0xFFDC2626)),
                     ),
                   ),

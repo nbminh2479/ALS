@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../../../core/services/community_service.dart';
+import '../../../core/services/home_data_cache.dart';
 import '../../../core/services/interaction_tracker.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_formatter.dart';
@@ -24,13 +25,11 @@ import '../../../data/repositories/lesson_repository.dart';
 import '../../../data/repositories/quiz_repository.dart';
 import '../../widgets/interactive_quiz_dialog.dart';
 import '../channel/channel_detail_screen.dart';
+import '../channel/channel_tab.dart';
 import '../../../accessibility/app_context_collector.dart';
 import '../../../accessibility/global_audio_controller.dart';
 import '../../../accessibility/system_settings_manager.dart';
-import '../../../accessibility/voice_command_controller.dart';
 import '../../../core/services/voice_command_service.dart';
-import '../../widgets/voice_command_overlay.dart';
-import '../../../config/routes/app_routes.dart';
 import '../../../core/utils/app_navigator.dart';
 import '../../../core/utils/profanity_filter.dart';
 import '../../widgets/app_notification.dart';
@@ -52,6 +51,10 @@ class AudioScreenWidget extends StatefulWidget {
   final int? initialLikeCount;
   final bool? initialIsFavorite;
   final bool isSeekDisabled;
+
+  static void closePlaylistSheetIfOpen() {
+    _AddToPlaylistSheet.closeIfOpen();
+  }
 
   @override
   State<AudioScreenWidget> createState() => _AudioScreenWidgetState();
@@ -78,7 +81,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   bool _isQuizDialogShowing = false;
 
   late final TabController _tabController;
-  late final VoiceCommandController _voiceController;
   StreamSubscription<Duration>? _positionSubscription;
   StreamSubscription<Duration?>? _durationSubscription;
   StreamSubscription<PlayerState>? _playerStateSubscription;
@@ -113,13 +115,49 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   bool _isLoadingRelated = false;
   bool _isPlaying = false;
   bool _isCompleted = false;
-  bool _wasPlayingBeforeVoiceCommand = false;
   bool _isFavorite = false;
-  bool _isLiked = false;
   bool _isFollowingCreator = false;
   bool _isFollowLoading = false;
   bool _hasCompletedLesson = false;
   bool _isXpClaimed = false;
+  bool _isSavedInAnyPlaylist = false;
+
+  Future<void> _checkPlaylistStatus() async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null || _lesson == null) return;
+    try {
+      final userPlaylists = await SupabaseService.client
+          .from('playlists')
+          .select('id')
+          .eq('owner_id', userId)
+          .eq('is_default_favorite', false);
+
+      final list = userPlaylists as List;
+      if (list.isNotEmpty) {
+        final playlistIds = list.map((p) => p['id']).toList();
+        final items = await SupabaseService.client
+            .from('playlist_items')
+            .select('id')
+            .filter('playlist_id', 'in', playlistIds)
+            .eq('lesson_id', _lesson!.id)
+            .limit(1);
+
+        if (mounted) {
+          setState(() {
+            _isSavedInAnyPlaylist = (items as List).isNotEmpty;
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _isSavedInAnyPlaylist = false;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('[AudioScreen] Error checking playlist status: $e');
+    }
+  }
 
   int _followerCount = 0;
   int _likeCount = 0;
@@ -130,26 +168,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   String? _errorMessage;
   int _activeLoadRequestId = 0;
   int _recommendRequestSeq = 0;
-
-  Future<void> _cyclePlaybackSpeed() async {
-    if (_playbackSpeed == 1.0) {
-      _playbackSpeed = 1.25;
-    } else if (_playbackSpeed == 1.25) {
-      _playbackSpeed = 1.5;
-    } else if (_playbackSpeed == 1.5) {
-      _playbackSpeed = 2.0;
-    } else {
-      _playbackSpeed = 1.0;
-    }
-    await _audioPlayer.setSpeed(_playbackSpeed);
-    HapticFeedback.mediumImpact();
-    if (!mounted) return;
-    setState(() {});
-    SemanticsService.announce(
-      'Đã đổi tốc độ phát sang ${_playbackSpeed}x',
-      TextDirection.ltr,
-    );
-  }
 
   @override
   void initState() {
@@ -168,29 +186,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
     _tabController = TabController(length: 2, vsync: this);
     _tabController.addListener(_handleTabChanged);
-
-    _voiceController = VoiceCommandController(
-      onStateChanged: (state) {
-        if (!mounted) return;
-        if (state == VoiceCommandState.listening) {
-          _wasPlayingBeforeVoiceCommand = _isPlaying;
-          if (_isPlaying) {
-            _audioPlayer.pause();
-          }
-        } else if (state == VoiceCommandState.idle) {
-          // Khi kết thúc (kể cả nói xong hoặc huỷ) nếu nó idle mà không có lệnh chuyển trang thì tự bật lại nhạc
-          if (_wasPlayingBeforeVoiceCommand && !_isPlaying) {
-            _audioPlayer.play();
-          }
-        }
-      },
-      onNavigationResult: _handleVoiceCommand,
-      onError: (msg) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-      },
-    );
-    _voiceController.startListeningForVolumeButton();
 
     _positionSubscription = _audioPlayer.positionStream.listen((position) {
       _position = position;
@@ -251,12 +246,13 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   @override
   void dispose() {
     GlobalAudioController.instance.unregisterDelegate(this);
-    _voiceController.dispose();
     _tabController
       ..removeListener(_handleTabChanged)
       ..dispose();
 
     _saveCurrentProgress();
+    AppNavigator.refreshHomeNotifier.value++;
+    AppContextCollector.instance.resetToCurrentTabScreen();
 
     _positionSubscription?.cancel();
     _durationSubscription?.cancel();
@@ -300,25 +296,33 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
   @override
   void onSeekTo(Duration position) {
-    if (_lesson?.isSeekDisabled == true) {
+    if (_lesson?.isSeekDisabled == true || widget.isSeekDisabled) {
       SystemSettingsManager.instance.speak(
         'Bài học này thuộc Lộ trình Cộng đồng và được cài đặt Cấm Tua Audio.',
       );
       return;
     }
+    if (position < Duration.zero) {
+      _audioPlayer.seek(Duration.zero);
+      SystemSettingsManager.instance.speak('Đã tua lùi về đầu bài học.');
+      return;
+    }
     if (_duration > Duration.zero && position > _duration) {
       final formattedDuration = _formatDurationToText(_duration);
+      final formattedTarget = _formatDurationToText(position);
       SystemSettingsManager.instance.speak(
-        'Không thể tua vượt quá thời lượng bài học. Bài học này dài $formattedDuration.',
+        'Không thể tua đến $formattedTarget vì vượt quá thời lượng bài học. Bài học này chỉ dài $formattedDuration.',
       );
       return;
     }
     _audioPlayer.seek(position);
+    final formattedTarget = _formatDurationToText(position);
+    SystemSettingsManager.instance.speak('Đã tua đến mốc $formattedTarget thành công.');
   }
 
   @override
   void onSeekBy(Duration delta) {
-    if (_lesson?.isSeekDisabled == true) {
+    if (_lesson?.isSeekDisabled == true || widget.isSeekDisabled) {
       SystemSettingsManager.instance.speak(
         'Bài học này thuộc Lộ trình Cộng đồng và được cài đặt Cấm Tua Audio.',
       );
@@ -328,12 +332,22 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     if (_duration > Duration.zero && newPos > _duration) {
       final formattedDuration = _formatDurationToText(_duration);
       SystemSettingsManager.instance.speak(
-        'Không thể tua vượt quá thời lượng bài học. Bài học này dài $formattedDuration.',
+        'Không thể tua tiến vượt quá thời lượng bài học. Bài học này chỉ dài $formattedDuration.',
       );
       return;
     }
-    final clamped = newPos < Duration.zero ? Duration.zero : newPos;
-    _audioPlayer.seek(clamped);
+    if (newPos <= Duration.zero) {
+      _audioPlayer.seek(Duration.zero);
+      SystemSettingsManager.instance.speak('Đã tua lùi về đầu bài học.');
+      return;
+    }
+    _audioPlayer.seek(newPos);
+    final secs = delta.inSeconds;
+    if (secs > 0) {
+      SystemSettingsManager.instance.speak('Đã tua tới $secs giây.');
+    } else {
+      SystemSettingsManager.instance.speak('Đã tua lùi ${secs.abs()} giây.');
+    }
   }
 
   @override
@@ -373,6 +387,16 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     if (_historyIndex > 0) {
       _historyIndex--;
       _loadLessonById(_lessonHistory[_historyIndex], restoreFromSession: true, addToHistory: false);
+    } else {
+      final recentHistory = AppContextCollector.instance.recentHistory;
+      if (recentHistory.length > 1) {
+        final prevLessonId = recentHistory[1]['id']?.toString();
+        if (prevLessonId != null && prevLessonId.isNotEmpty && prevLessonId != _currentLessonId) {
+          _loadLessonById(prevLessonId, restoreFromSession: false);
+          return;
+        }
+      }
+      SemanticsService.announce('Không có bài học nghe trước đó trong lịch sử.', TextDirection.ltr);
     }
   }
 
@@ -387,7 +411,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
   @override
   void onToggleFollow({bool? follow}) {
-    _toggleFollowCreator();
+    _toggleFollowCreator(setFollow: follow);
   }
 
   @override
@@ -422,124 +446,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   void onPlayIndex(int index) {
     if (_relatedLessons.isNotEmpty && index >= 0 && index < _relatedLessons.length) {
       _loadLessonById(_relatedLessons[index].id, restoreFromSession: false);
-    }
-  }
-
-  void _showAddToPlaylistBottomSheet() {
-    if (!mounted) return;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        return Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Thêm vào Danh sách phát',
-                style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 16),
-              ListTile(
-                leading: const Icon(Icons.playlist_add_check, color: Color(0xFFD97706)),
-                title: const Text('Danh sách nghe gần đây'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  SemanticsService.announce('Đã thêm bài học vào Danh sách nghe gần đây.', TextDirection.ltr);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.add_rounded, color: Color(0xFFD97706)),
-                title: const Text('Tạo danh sách phát mới'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  SemanticsService.announce('Đã mở giao diện tạo danh sách phát mới.', TextDirection.ltr);
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _handleVoiceCommand(VoiceNavigationResult result) async {
-    if (!mounted) return;
-
-    if (result.isNotExists) {
-      _wasPlayingBeforeVoiceCommand = true; // Yêu cầu nó tự bật lại nhạc
-      return; // Việc đọc TTS đã được VoiceCommandController xử lý (nếu có)
-    }
-
-    if (result.intent == 'navigate') {
-      _wasPlayingBeforeVoiceCommand = false;
-      
-      final target = result.target;
-
-      final routeMap = <String, String>{
-        'profile_tab': AppRoutes.profile,
-        'notification_tab': AppRoutes.notification,
-        'settings_tab': AppRoutes.settings,
-        'search_tab': AppRoutes.search,
-        'lesson_tab': AppRoutes.lesson,
-        'playlist_tab': AppRoutes.playlist,
-      };
-
-      if (routeMap.containsKey(target)) {
-        await _audioPlayer.stop();
-        AppNavigator.replaceWithNamed(context, routeMap[target]!);
-        await SystemSettingsManager.instance.speak('Đã chuyển đến trang thành công.');
-      } else {
-        // Map tab names to tab index for home_page
-        int tabIndex = 0;
-        if (target == 'favorite_tab') tabIndex = 1;
-        if (target == 'channel_tab') tabIndex = 2;
-        if (target == 'history_tab') tabIndex = 3;
-
-        await _audioPlayer.stop();
-        
-        // Không dùng pushNamedAndRemoveUntil vì nó sẽ tiêu diệt và tạo lại HomePageWidget
-        // gây ra lỗi giật lag / treo ứng dụng khi ExoPlayer đang giải phóng Surface.
-        // Thay vào đó, ta truyền tín hiệu đổi tab và pop về HomePage đang tồn tại.
-        AppNavigator.homeTabIndexNotifier.value = tabIndex;
-        Navigator.of(context).popUntil((route) => route.settings.name == AppRoutes.home);
-        
-        await SystemSettingsManager.instance.speak('Đã chuyển đến trang thành công.');
-      }
-    } else if (result.intent == 'forward') {
-      // Tua tới 10s
-      final newPos = _position + const Duration(seconds: 10);
-      await _audioPlayer.seek(newPos > _duration ? _duration : newPos);
-      _wasPlayingBeforeVoiceCommand = true;
-    } else if (result.intent == 'rewind') {
-      // Tua lui 10s
-      final newPos = _position - const Duration(seconds: 10);
-      await _audioPlayer.seek(newPos < Duration.zero ? Duration.zero : newPos);
-      _wasPlayingBeforeVoiceCommand = true;
-    } else if (result.intent == 'next') {
-      // Chuyển sang bài kế tiếp
-      _wasPlayingBeforeVoiceCommand = true;
-      if (_historyIndex < _lessonHistory.length - 1 || _relatedLessons.isNotEmpty) {
-        await _goToNextAudio();
-      } else {
-        await SystemSettingsManager.instance.speak('Không còn đoạn âm thanh kế tiếp.');
-      }
-    } else if (result.intent == 'previous') {
-      // Quay lại bài trước đó
-      _wasPlayingBeforeVoiceCommand = true;
-      if (_historyIndex > 0) {
-        await _goToPreviousAudio();
-      } else {
-        await SystemSettingsManager.instance.speak('Không có đoạn âm thanh trước đó.');
-      }
-    } else if (result.intent == 'pause') {
-      // Dừng nhạc
-      await _audioPlayer.pause();
-      _wasPlayingBeforeVoiceCommand = false;
     }
   }
 
@@ -613,6 +519,20 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       _lesson = lesson;
       _listenCount = lesson.listenCount + 1;
 
+      final lessonMap = <String, dynamic>{
+        'id': lesson.id,
+        'title': lesson.title,
+        'description': lesson.description,
+        'duration_seconds': lesson.durationSeconds,
+        'listen_count': _listenCount,
+        'topic_id': lesson.topicId,
+        'creator_id': lesson.creatorId,
+        'creator_name': lesson.creatorName ?? 'Tác giả',
+        'profiles': {
+          'full_name': lesson.creatorName ?? 'Tác giả',
+        },
+      };
+
       AppContextCollector.instance.setCurrentScreen('audio_screen');
       AppContextCollector.instance.setActivePlayingLesson(
         id: lesson.id,
@@ -620,9 +540,11 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         creatorId: lesson.creatorId,
         creatorName: lesson.creatorName ?? 'Tác giả',
       );
+      unawaited(HomeDataCache.instance.updateContinueListening(lessonMap));
 
       // Kích hoạt tăng số lượt nghe ngầm trên database
       unawaited(_incrementListenCount(lessonId));
+      unawaited(_checkPlaylistStatus());
 
       final topicId = int.tryParse(lesson.topicId);
       if (topicId != null) {
@@ -668,8 +590,12 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       unawaited(_loadAuxiliaryDataForLesson(requestId));
     } catch (error) {
       if (!mounted) return;
+      await HapticFeedback.vibrate();
+      await SystemSettingsManager.instance.speak(
+        'Không thể mở bài học do tệp âm thanh bị lỗi hoặc gián đoạn mạng.',
+      );
       setState(() {
-        _errorMessage = 'Không thể tải audio. Chi tiết: $error';
+        _errorMessage = 'Không thể tải audio: $error';
         _isLoading = false;
       });
     }
@@ -960,24 +886,29 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     }
   }
 
-  Future<void> _toggleFollowCreator() async {
+  Future<void> _toggleFollowCreator({bool? setFollow}) async {
     final userId = SupabaseService.currentUserId;
     final lesson = _lesson;
     if (lesson == null) return;
 
     if (userId == null) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Vui lòng đăng nhập để theo dõi kênh.')),
-      );
+      await SystemSettingsManager.instance.speak('Vui lòng đăng nhập để theo dõi kênh.');
       return;
     }
 
     if (userId == lesson.creatorId) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Bạn không thể theo dõi kênh của chính mình.')),
-      );
+      await SystemSettingsManager.instance.speak('Bạn không thể theo dõi kênh của chính mình.');
+      return;
+    }
+
+    final targetFollow = setFollow ?? !_isFollowingCreator;
+    if (_isFollowingCreator == targetFollow) {
+      final msg = targetFollow
+          ? 'Bạn đã theo dõi kênh tác giả ${lesson.creatorName ?? ""} từ trước.'
+          : 'Bạn chưa theo dõi kênh tác giả ${lesson.creatorName ?? ""} để bỏ theo dõi.';
+      await SystemSettingsManager.instance.speak(msg);
       return;
     }
 
@@ -988,35 +919,35 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     });
 
     try {
-      if (_isFollowingCreator) {
+      if (targetFollow) {
+        await SupabaseService.client.from('follows').insert({
+          'following_id': lesson.creatorId,
+          'follower_id': userId,
+        });
+      } else {
         await SupabaseService.client
             .from('follows')
             .delete()
             .eq('following_id', lesson.creatorId)
             .eq('follower_id', userId);
-      } else {
-        await SupabaseService.client.from('follows').insert({
-          'following_id': lesson.creatorId,
-          'follower_id': userId,
-        });
       }
 
-      await _loadFollowSnapshot();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _isFollowingCreator ? 'Đang Follow kênh.' : 'Đã bỏ Follow kênh.',
-          ),
-        ),
-      );
+      setState(() {
+        _isFollowingCreator = targetFollow;
+        _followerCount = targetFollow ? _followerCount + 1 : math.max(_followerCount - 1, 0);
+      });
+      ChannelTab.markDirty();
+
+      final msg = targetFollow
+          ? 'Đã theo dõi kênh tác giả ${lesson.creatorName ?? ""} thành công.'
+          : 'Đã bỏ theo dõi kênh tác giả ${lesson.creatorName ?? ""} thành công.';
+      await SystemSettingsManager.instance.speak(msg);
     } catch (error) {
       debugPrint('Toggle follow creator error: $error');
       await _loadFollowSnapshot();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Không thể cập nhật theo dõi: $error')),
-      );
+      await SystemSettingsManager.instance.speak('Không thể cập nhật trạng thái theo dõi.');
     } finally {
       if (mounted) {
         setState(() {
@@ -1098,11 +1029,33 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     try {
       final userId = SupabaseService.currentUserId;
       if (userId != null) {
-        unawaited(SupabaseService.client.from('listening_history').insert({
-          'user_id': userId,
-          'lesson_id': lessonId,
-          'listened_at': DateTime.now().toUtc().toIso8601String(),
-        }));
+        final nowStr = DateTime.now().toUtc().toIso8601String();
+        try {
+          await SupabaseService.client.from('listening_history').upsert({
+            'user_id': userId,
+            'lesson_id': lessonId,
+            'listened_at': nowStr,
+          }, onConflict: 'user_id,lesson_id');
+        } catch (e) {
+          final existing = await SupabaseService.client
+              .from('listening_history')
+              .select('id')
+              .eq('user_id', userId)
+              .eq('lesson_id', lessonId)
+              .maybeSingle();
+          if (existing != null) {
+            await SupabaseService.client
+                .from('listening_history')
+                .update({'listened_at': nowStr})
+                .eq('id', existing['id']);
+          } else {
+            await SupabaseService.client.from('listening_history').insert({
+              'user_id': userId,
+              'lesson_id': lessonId,
+              'listened_at': nowStr,
+            });
+          }
+        }
 
         // Ghi nhận tương tác nghe bài học vào user_interaction_logs
         unawaited(InteractionTracker.instance.logListen(
@@ -1215,9 +1168,13 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         return _AddToPlaylistSheet(
           lessonId: _lesson!.id,
           lessonTitle: _lesson!.title,
+          onStatusChanged: () {
+            _checkPlaylistStatus();
+          },
         );
       },
     );
+    _checkPlaylistStatus();
   }
 
   Future<void> _loadLikeState() async {
@@ -1236,44 +1193,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       });
     } catch (error) {
       debugPrint('Load like state error: $error');
-    }
-  }
-
-  Future<void> _toggleLike() async {
-    final userId = SupabaseService.currentUserId;
-    if (userId == null || _lesson == null) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Vui lÃ²ng Ä‘Äƒng nháº­p Ä‘á»ƒ thÃ­ch audio.')),
-      );
-      return;
-    }
-
-    try {
-      if (_isLiked) {
-        await SupabaseService.client
-            .from('ratings')
-            .delete()
-            .eq('lesson_id', _lesson!.id)
-            .eq('user_id', userId);
-      } else {
-        await SupabaseService.client.from('ratings').upsert(
-          {
-            'lesson_id': _lesson!.id,
-            'user_id': userId,
-            'score': 5,
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          },
-          onConflict: 'lesson_id,user_id',
-        );
-      }
-
-      await _loadLikeState();
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Không thể cập nhật lượt thích: $error')),
-      );
     }
   }
 
@@ -2122,6 +2041,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           .filter('topic_id', 'in', '(${topicIds.join(',')})')
           .eq('is_approved', true)
           .eq('is_hidden', false)
+          .eq('is_community_only', false)
           .neq('id', _lesson!.id)
           .order('created_at', ascending: false)
           .limit(15);
@@ -2219,6 +2139,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           .select('*, profiles!lessons_creator_id_fkey(full_name, avatar_url), topics(name)')
           .eq('is_approved', true)
           .eq('is_hidden', false)
+          .eq('is_community_only', false)
           .neq('id', _lesson!.id);
 
       if (parsedTopicId != null) {
@@ -2263,44 +2184,79 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     final savedSecs = isCompleted ? 0 : math.max(lastPosition, 0);
     _savedPositions[_currentLessonId] = Duration(seconds: savedSecs);
 
+    final nowStr = DateTime.now().toUtc().toIso8601String();
     try {
-      await SupabaseService.client.from('listening_history').insert({
+      await SupabaseService.client.from('listening_history').upsert({
         'user_id': userId,
         'lesson_id': _lesson!.id,
         'listened_duration_seconds': math.max(lastPosition, 0),
         'last_position_seconds': savedSecs,
         'completed': isCompleted,
-        'listened_at': DateTime.now().toUtc().toIso8601String(),
-      });
+        'listened_at': nowStr,
+      }, onConflict: 'user_id,lesson_id');
+    } catch (e) {
+      debugPrint('[AudioScreen] Upsert listening_history error, trying fallback update: $e');
+      try {
+        final existing = await SupabaseService.client
+            .from('listening_history')
+            .select('id')
+            .eq('user_id', userId)
+            .eq('lesson_id', _lesson!.id)
+            .maybeSingle();
 
-      // Đẩy dữ liệu vào user_interaction_logs
-      final listenedSecs = math.max(lastPosition, 0);
-      final ratio = durationSeconds > 0 ? (listenedSecs / durationSeconds) : 0.0;
-      unawaited(InteractionTracker.instance.logListen(
-        lessonId: _lesson!.id,
-        listenedSeconds: listenedSecs,
-        completionRatio: ratio,
-        playbackSpeed: _playbackSpeed,
-      ));
-
-      if (isCompleted) {
-        unawaited(InteractionTracker.instance.logComplete(
-          lessonId: _lesson!.id,
-          totalSeconds: durationSeconds,
-        ));
+        if (existing != null) {
+          await SupabaseService.client
+              .from('listening_history')
+              .update({
+                'listened_duration_seconds': math.max(lastPosition, 0),
+                'last_position_seconds': savedSecs,
+                'completed': isCompleted,
+                'listened_at': nowStr,
+              })
+              .eq('id', existing['id']);
+        } else {
+          await SupabaseService.client
+              .from('listening_history')
+              .insert({
+                'user_id': userId,
+                'lesson_id': _lesson!.id,
+                'listened_duration_seconds': math.max(lastPosition, 0),
+                'last_position_seconds': savedSecs,
+                'completed': isCompleted,
+                'listened_at': nowStr,
+              });
+        }
+      } catch (e2) {
+        debugPrint('[AudioScreen] Fallback listening_history failed: $e2');
       }
+    }
 
-      // Tích lũy điểm XP cho Cộng đồng thi đua mùa giải (Giới hạn 15,000 XP/ngày/Cộng đồng & 1 lần duy nhất)
-      if (isCompleted && _lesson?.creatorId != null && durationSeconds > 0) {
+    // Đẩy dữ liệu vào user_interaction_logs
+    final listenedSecs = math.max(lastPosition, 0);
+    final ratio = durationSeconds > 0 ? (listenedSecs / durationSeconds) : 0.0;
+    unawaited(InteractionTracker.instance.logListen(
+      lessonId: _lesson!.id,
+      listenedSeconds: listenedSecs,
+      completionRatio: ratio,
+      playbackSpeed: _playbackSpeed,
+    ));
+
+    if (isCompleted) {
+      unawaited(InteractionTracker.instance.logComplete(
+        lessonId: _lesson!.id,
+        totalSeconds: durationSeconds,
+      ));
+    }
+
+    // Tích lũy điểm XP cho Cộng đồng thi đua mùa giải (Giới hạn 15,000 XP/ngày/Cộng đồng & 1 lần duy nhất)
+    if (isCompleted && _lesson?.creatorId != null && durationSeconds > 0) {
+      try {
         final xpRes = await CommunityService.instance.recordAudioLessonXp(
           lessonId: _lesson!.id,
           creatorId: _lesson!.creatorId,
           durationSeconds: durationSeconds,
         );
         if (xpRes.success && xpRes.message != null && mounted) {
-          setState(() {
-            _isXpClaimed = true;
-          });
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(xpRes.message!),
@@ -2309,9 +2265,9 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
             ),
           );
         }
+      } catch (error) {
+        debugPrint('Record XP error: $error');
       }
-    } catch (error) {
-      debugPrint('Save listening history error: $error');
     }
   }
 
@@ -2524,7 +2480,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           ),
           body: SafeArea(
             child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: _primaryBlue))
+                ? const _AudioScreenSkeleton()
                 : _errorMessage != null
                 ? _buildErrorView(_errorMessage!)
                 : _lesson == null
@@ -2558,18 +2514,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                       ],
                     ),
           ),
-        ),
-        // ─── Voice Command Overlay (trên cùng Stack) ───────────────────
-        ListenableBuilder(
-          listenable: _voiceController,
-          builder: (context, _) {
-            if (_voiceController.isIdle) return const SizedBox.shrink();
-            return Positioned.fill(
-              child: VoiceCommandOverlay(
-                controller: _voiceController,
-              ),
-            );
-          },
         ),
       ],
     );
@@ -2698,9 +2642,6 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
               // Chỉ số lượt nghe & lượt thích & Thưởng XP
               Builder(
                 builder: (context) {
-                  final durSec = _duration > Duration.zero ? _duration.inSeconds : (_lesson?.durationSeconds ?? 0);
-                  final expectedXp = (durSec * 1.9).round();
-
                   return Wrap(
                     spacing: 8,
                     runSpacing: 6,
@@ -3220,19 +3161,23 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
             ),
           ),
 
-          // Nút Lưu Playlist (Rút gọn chữ "Lưu" để 3 nút hiển thị vừa vặn 100%)
+          // Nút Lưu Playlist
           Semantics(
             button: true,
-            label: 'Thêm vào danh sách phát khác',
+            label: _isSavedInAnyPlaylist ? 'Đã lưu vào danh sách phát' : 'Thêm vào danh sách phát khác',
             child: TextButton.icon(
               onPressed: _showAddToPlaylistModal,
-              icon: const Icon(Icons.playlist_add_rounded, color: Color(0xFF111827), size: 22),
+              icon: Icon(
+                _isSavedInAnyPlaylist ? Icons.bookmark_rounded : Icons.playlist_add_rounded,
+                color: _isSavedInAnyPlaylist ? const Color(0xFFD97706) : const Color(0xFF111827),
+                size: 22,
+              ),
               label: Text(
-                'Lưu',
+                _isSavedInAnyPlaylist ? 'Đã lưu' : 'Lưu',
                 style: GoogleFonts.inter(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  color: const Color(0xFF111827),
+                  color: _isSavedInAnyPlaylist ? const Color(0xFFD97706) : const Color(0xFF111827),
                 ),
               ),
             ),
@@ -4020,24 +3965,52 @@ class _AddToPlaylistSheet extends StatefulWidget {
   const _AddToPlaylistSheet({
     required this.lessonId,
     required this.lessonTitle,
+    this.onStatusChanged,
   });
 
   final String lessonId;
   final String lessonTitle;
+  final VoidCallback? onStatusChanged;
+
+  static bool isSheetOpen = false;
+  static BuildContext? activeSheetContext;
+
+  static void closeIfOpen() {
+    if (isSheetOpen && activeSheetContext != null) {
+      try {
+        Navigator.of(activeSheetContext!).pop();
+      } catch (e) {
+        debugPrint('Error auto-closing playlist sheet: $e');
+      }
+      isSheetOpen = false;
+      activeSheetContext = null;
+    }
+  }
 
   @override
   State<_AddToPlaylistSheet> createState() => _AddToPlaylistSheetState();
 }
 
 class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
-  static const Color _primaryYellow = Color(0xFFFACC15);
+  static const Color _primaryYellow = Color(0xFFD97706);
   bool _isLoading = true;
   List<Map<String, dynamic>> _playlists = [];
+  Set<String> _savedPlaylistIds = {};
 
   @override
   void initState() {
     super.initState();
+    _AddToPlaylistSheet.isSheetOpen = true;
+    _AddToPlaylistSheet.activeSheetContext = context;
     _loadPlaylists();
+  }
+
+  @override
+  void dispose() {
+    _AddToPlaylistSheet.isSheetOpen = false;
+    _AddToPlaylistSheet.activeSheetContext = null;
+    widget.onStatusChanged?.call();
+    super.dispose();
   }
 
   Future<void> _loadPlaylists() async {
@@ -4053,22 +4026,24 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
           .order('created_at', ascending: false);
 
       final list = List<Map<String, dynamic>>.from(res as List);
+
+      final savedRes = await SupabaseService.client
+          .from('playlist_items')
+          .select('playlist_id')
+          .eq('lesson_id', widget.lessonId);
+
+      final savedIds = (savedRes as List)
+          .map((e) => e['playlist_id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+
       if (!mounted) return;
       setState(() {
         _playlists = list;
+        _savedPlaylistIds = savedIds;
         _isLoading = false;
       });
-
-      if (_playlists.isNotEmpty) {
-        final names = _playlists.map((e) => e['name']?.toString() ?? '').where((n) => n.isNotEmpty).join(', ');
-        SystemSettingsManager.instance.speak(
-          'Đã mở danh sách phát. Bạn hiện có các danh sách: $names. Bạn muốn lưu bài học vào danh sách nào?',
-        );
-      } else {
-        SystemSettingsManager.instance.speak(
-          'Bạn chưa tạo danh sách phát riêng nào. Bạn có muốn tạo danh sách phát mới không?',
-        );
-      }
+      // KHÔNG phát âm thanh SystemSettingsManager.instance.speak() khi mở bằng tay
     } catch (e) {
       debugPrint('Error loading playlists for modal: $e');
       if (!mounted) return;
@@ -4078,49 +4053,56 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
     }
   }
 
-  Future<void> _addToPlaylist(String playlistId, String playlistName) async {
-    try {
-      final existing = await SupabaseService.client
-          .from('playlist_items')
-          .select('id')
-          .eq('playlist_id', playlistId)
-          .eq('lesson_id', widget.lessonId)
-          .maybeSingle();
+  Future<void> _togglePlaylist(String playlistId, String playlistName) async {
+    final isSaved = _savedPlaylistIds.contains(playlistId);
 
-      if (existing != null) {
+    try {
+      if (isSaved) {
+        // Gỡ bài học khỏi danh sách phát
+        await SupabaseService.client
+            .from('playlist_items')
+            .delete()
+            .eq('playlist_id', playlistId)
+            .eq('lesson_id', widget.lessonId);
+
         HapticFeedback.lightImpact();
         if (!mounted) return;
-        Navigator.of(context).pop();
+        setState(() {
+          _savedPlaylistIds.remove(playlistId);
+        });
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Bài audio đã có trong danh sách phát "$playlistName"')),
+          SnackBar(content: Text('Đã gỡ bài khỏi danh sách phát "$playlistName"')),
         );
         SemanticsService.announce(
-          'Bài audio đã có trong danh sách phát $playlistName',
+          'Đã gỡ bài khỏi danh sách phát $playlistName',
           TextDirection.ltr,
         );
-        return;
+      } else {
+        // Thêm bài học vào danh sách phát
+        await SupabaseService.client.from('playlist_items').insert({
+          'playlist_id': playlistId,
+          'lesson_id': widget.lessonId,
+        });
+
+        HapticFeedback.mediumImpact();
+        if (!mounted) return;
+        setState(() {
+          _savedPlaylistIds.add(playlistId);
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Đã lưu bài vào danh sách phát "$playlistName" thành công!')),
+        );
+        SemanticsService.announce(
+          'Đã thêm bài vào danh sách phát $playlistName thành công.',
+          TextDirection.ltr,
+        );
       }
-
-      await SupabaseService.client.from('playlist_items').insert({
-        'playlist_id': playlistId,
-        'lesson_id': widget.lessonId,
-      });
-
-      HapticFeedback.mediumImpact();
-      if (!mounted) return;
-      Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Đã thêm bài vào danh sách phát "$playlistName" thành công!')),
-      );
-      SemanticsService.announce(
-        'Đã thêm bài vào danh sách phát $playlistName thành công.',
-        TextDirection.ltr,
-      );
+      widget.onStatusChanged?.call();
     } catch (e) {
       HapticFeedback.vibrate();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Thêm vào danh sách phát thất bại: $e')),
+        SnackBar(content: Text('Cập nhật danh sách phát thất bại: $e')),
       );
     }
   }
@@ -4179,21 +4161,34 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                   final playlist = _playlists[index];
                   final pId = playlist['id']?.toString() ?? '';
                   final pName = playlist['name']?.toString() ?? 'Danh sách phát';
+                  final isSaved = _savedPlaylistIds.contains(pId);
+                  final itemColor = isSaved ? const Color(0xFFD97706) : const Color(0xFF111827);
 
                   return Semantics(
                     button: true,
-                    label: 'Danh sách phát $pName',
-                    hint: 'Chạm đúp để thêm bài học vào danh sách phát này',
+                    selected: isSaved,
+                    label: isSaved
+                        ? 'Danh sách phát $pName, đã lưu bài học'
+                        : 'Danh sách phát $pName, chưa lưu bài học',
+                    hint: isSaved
+                        ? 'Chạm đúp để gỡ bài học khỏi danh sách phát này'
+                        : 'Chạm đúp để thêm bài học vào danh sách phát này',
                     child: ListTile(
-                      leading: const Icon(
-                        Icons.playlist_add_rounded,
-                        color: Color(0xFFD97706),
+                      leading: Icon(
+                        isSaved ? Icons.check_circle_rounded : Icons.playlist_add_rounded,
+                        color: itemColor,
                       ),
                       title: Text(
                         pName,
-                        style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+                        style: GoogleFonts.inter(
+                          fontWeight: isSaved ? FontWeight.bold : FontWeight.w600,
+                          color: itemColor,
+                        ),
                       ),
-                      onTap: () => _addToPlaylist(pId, pName),
+                      trailing: isSaved
+                          ? const Icon(Icons.check_rounded, color: Color(0xFFD97706), size: 22)
+                          : null,
+                      onTap: () => _togglePlaylist(pId, pName),
                     ),
                   );
                 },
@@ -4201,6 +4196,185 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
             ),
           // Đệm dưới 90px để tránh nút AI Voice che khuất nội dung
           const SizedBox(height: 90),
+        ],
+      ),
+    );
+  }
+}
+
+class _AudioScreenSkeleton extends StatefulWidget {
+  const _AudioScreenSkeleton();
+
+  @override
+  State<_AudioScreenSkeleton> createState() => _AudioScreenSkeletonState();
+}
+
+class _AudioScreenSkeletonState extends State<_AudioScreenSkeleton> with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1000),
+    )..repeat(reverse: true);
+    _animation = Tween<double>(begin: 0.35, end: 0.75).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _buildBox({required double width, required double height, double borderRadius = 8}) {
+    return AnimatedBuilder(
+      animation: _animation,
+      builder: (context, child) {
+        return Opacity(
+          opacity: _animation.value,
+          child: Container(
+            width: width,
+            height: height,
+            decoration: BoxDecoration(
+              color: const Color(0xFFE2E0EC),
+              borderRadius: BorderRadius.circular(borderRadius),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 1. Audio Player Card Skeleton
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: const Color(0xFFE5E3ED), width: 1.2),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _buildBox(width: 90, height: 22, borderRadius: 11),
+                    _buildBox(width: 60, height: 22, borderRadius: 11),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                _buildBox(width: double.infinity, height: 20, borderRadius: 6),
+                const SizedBox(height: 8),
+                _buildBox(width: 180, height: 14, borderRadius: 4),
+                const SizedBox(height: 18),
+
+                // Cover Image Skeleton
+                _buildBox(width: 160, height: 160, borderRadius: 18),
+                const SizedBox(height: 20),
+
+                // Seekbar Progress Skeleton
+                _buildBox(width: double.infinity, height: 12, borderRadius: 6),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _buildBox(width: 40, height: 12, borderRadius: 4),
+                    _buildBox(width: 40, height: 12, borderRadius: 4),
+                  ],
+                ),
+                const SizedBox(height: 18),
+
+                // Controls Skeleton (5 buttons)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _buildBox(width: 36, height: 36, borderRadius: 18),
+                    _buildBox(width: 42, height: 42, borderRadius: 21),
+                    _buildBox(width: 58, height: 58, borderRadius: 29),
+                    _buildBox(width: 42, height: 42, borderRadius: 21),
+                    _buildBox(width: 36, height: 36, borderRadius: 18),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // 2. Author Meta & Action Skeleton Card
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE5E3ED), width: 1.2),
+            ),
+            child: Row(
+              children: [
+                _buildBox(width: 44, height: 44, borderRadius: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildBox(width: 120, height: 16, borderRadius: 4),
+                      const SizedBox(height: 6),
+                      _buildBox(width: 80, height: 12, borderRadius: 4),
+                    ],
+                  ),
+                ),
+                _buildBox(width: 86, height: 32, borderRadius: 16),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // 3. Tabs Skeleton
+          Row(
+            children: [
+              Expanded(child: _buildBox(width: double.infinity, height: 40, borderRadius: 12)),
+              const SizedBox(width: 8),
+              Expanded(child: _buildBox(width: double.infinity, height: 40, borderRadius: 12)),
+              const SizedBox(width: 8),
+              Expanded(child: _buildBox(width: double.infinity, height: 40, borderRadius: 12)),
+            ],
+          ),
+
+          const SizedBox(height: 12),
+
+          // 4. Tab Content Skeleton
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE5E3ED), width: 1.2),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildBox(width: double.infinity, height: 14, borderRadius: 4),
+                const SizedBox(height: 8),
+                _buildBox(width: double.infinity, height: 14, borderRadius: 4),
+                const SizedBox(height: 8),
+                _buildBox(width: 200, height: 14, borderRadius: 4),
+              ],
+            ),
+          ),
         ],
       ),
     );

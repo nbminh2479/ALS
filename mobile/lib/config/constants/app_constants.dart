@@ -38,6 +38,6 @@ class AppConstants {
   // Audio
   static const int maxAudioFileSizeMB = 50;
   // Thông tin của app
-  static const String appName = 'ALS Learning';
+  static const String appName = 'Audify';
   static const String appVersion = '1.0.0';
 }

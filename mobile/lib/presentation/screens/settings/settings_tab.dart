@@ -10,12 +10,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_navigator.dart';
+import '../channel/channel_tab.dart';
 import '../history/history_tab.dart';
 
 import '../../../accessibility/system_settings_manager.dart';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
+
+  static void Function(String newName)? activeRenameHandler;
 
   @override
   State<SettingsTab> createState() => _SettingsTabState();
@@ -47,6 +50,7 @@ class _SettingsTabState extends State<SettingsTab>
 
   bool _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
   bool _showFloatingMic = SystemSettingsManager.instance.showFloatingMic;
+  bool _isNotificationsEnabled = SystemSettingsManager.instance.isNotificationsEnabled;
   double _speechRate = SystemSettingsManager.instance.speechRate; // 0.75, 1.0, 1.25, 1.5, 2.0
 
   final List<double> _speechRateOptions = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -54,6 +58,14 @@ class _SettingsTabState extends State<SettingsTab>
   @override
   void initState() {
     super.initState();
+    SettingsTab.activeRenameHandler = (newName) {
+      _cachedFullName = newName;
+      if (mounted) {
+        setState(() {
+          _fullName = newName;
+        });
+      }
+    };
     SystemSettingsManager.instance.addListener(_onSettingsManagerChanged);
     final user = SupabaseService.currentUser;
     if (_cachedEmail == null && user?.email != null) {
@@ -65,6 +77,7 @@ class _SettingsTabState extends State<SettingsTab>
 
   @override
   void dispose() {
+    SettingsTab.activeRenameHandler = null;
     SystemSettingsManager.instance.removeListener(_onSettingsManagerChanged);
     super.dispose();
   }
@@ -75,6 +88,7 @@ class _SettingsTabState extends State<SettingsTab>
       _speechRate = SystemSettingsManager.instance.speechRate;
       _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
       _showFloatingMic = SystemSettingsManager.instance.showFloatingMic;
+      _isNotificationsEnabled = SystemSettingsManager.instance.isNotificationsEnabled;
     });
   }
 
@@ -85,6 +99,7 @@ class _SettingsTabState extends State<SettingsTab>
       setState(() {
         _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
         _showFloatingMic = SystemSettingsManager.instance.showFloatingMic;
+        _isNotificationsEnabled = SystemSettingsManager.instance.isNotificationsEnabled;
         _speechRate = SystemSettingsManager.instance.speechRate;
       });
     } catch (e) {
@@ -269,6 +284,7 @@ class _SettingsTabState extends State<SettingsTab>
           .update({'full_name': newName})
           .eq('id', userId);
 
+      _cachedFullName = newName;
       if (!mounted) return;
       setState(() {
         _fullName = newName;
@@ -349,6 +365,15 @@ class _SettingsTabState extends State<SettingsTab>
     }
   }
 
+  void _openChannelScreen() {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const ChannelScreen(),
+      ),
+    );
+  }
+
   void _openHistoryScreen() {
     HapticFeedback.lightImpact();
     Navigator.of(context).push(
@@ -373,12 +398,7 @@ class _SettingsTabState extends State<SettingsTab>
               // CARD 1: Hồ sơ Người dùng
               _buildCardContainer(
                 child: _isProfileLoading
-                    ? const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(16),
-                          child: CircularProgressIndicator(),
-                        ),
-                      )
+                    ? const _SettingsProfileSkeletonWidget()
                     : Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
@@ -469,57 +489,116 @@ class _SettingsTabState extends State<SettingsTab>
               ),
               const SizedBox(height: 12),
 
-              // CARD 2: Lịch sử nghe (Nằm ngay dưới Hồ sơ người dùng)
+              // CARD 2: Kênh nội dung (Nằm trên Lịch sử nghe)
               _buildCardContainer(
-                child: InkWell(
-                  onTap: _openHistoryScreen,
-                  borderRadius: BorderRadius.circular(14),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(11),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFEF3C7),
-                            borderRadius: BorderRadius.circular(12),
+                child: Semantics(
+                  button: true,
+                  label: 'Kênh nội dung',
+                  hint: 'Chạm hai lần để xem danh sách các kênh bạn đang theo dõi',
+                  child: InkWell(
+                    onTap: _openChannelScreen,
+                    borderRadius: BorderRadius.circular(14),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE0F2FE),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.radio_rounded,
+                              color: Color(0xFF0284C7),
+                              size: 26,
+                            ),
                           ),
-                          child: const Icon(
-                            Icons.history_rounded,
-                            color: _amberDark,
-                            size: 26,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Lịch sử nghe',
-                                style: GoogleFonts.inter(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.bold,
-                                  color: _textDark,
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Kênh nội dung',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: _textDark,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Xem lại các bài giảng đã nghe gần đây',
-                                style: GoogleFonts.inter(
-                                  fontSize: 13.5,
-                                  color: Colors.grey.shade600,
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Xem các kênh nội dung bạn đang theo dõi',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    color: Colors.grey.shade600,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        const Icon(
-                          Icons.arrow_forward_ios_rounded,
-                          size: 18,
-                          color: Colors.grey,
-                        ),
-                      ],
+                          Icon(Icons.chevron_right_rounded, size: 24, color: Colors.grey.shade400),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // CARD 3: Lịch sử nghe
+              _buildCardContainer(
+                child: Semantics(
+                  button: true,
+                  label: 'Lịch sử nghe',
+                  hint: 'Chạm hai lần để xem các bài giảng đã nghe gần đây',
+                  child: InkWell(
+                    onTap: _openHistoryScreen,
+                    borderRadius: BorderRadius.circular(14),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.history_rounded,
+                              color: _amberDark,
+                              size: 26,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Lịch sử nghe',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: _textDark,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Xem lại các bài giảng đã nghe gần đây',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    color: Colors.grey.shade600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(Icons.chevron_right_rounded, size: 24, color: Colors.grey.shade400),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -593,6 +672,39 @@ class _SettingsTabState extends State<SettingsTab>
                         value: _showFloatingMic,
                         activeTrackColor: _amberDark,
                         onChanged: _saveShowFloatingMic,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Bật / Tắt Thông báo bài học & Lộ trình
+                    Semantics(
+                      label: 'Bật hoặc tắt thông báo bài học mới và nhắc nhở lộ trình',
+                      selected: _isNotificationsEnabled,
+                      child: SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          'Thông báo bài học & Lộ trình',
+                          style: GoogleFonts.inter(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: _textDark,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Nhận thông báo bài học mới từ chủ kênh và nhắc nhở 24h khi lộ trình chưa hoàn thành',
+                          style: GoogleFonts.inter(fontSize: 13.5, color: Colors.grey.shade600),
+                        ),
+                        value: _isNotificationsEnabled,
+                        activeTrackColor: _amberDark,
+                        onChanged: (val) async {
+                          HapticFeedback.mediumImpact();
+                          setState(() {
+                            _isNotificationsEnabled = val;
+                          });
+                          await SystemSettingsManager.instance.setNotificationsEnabled(val);
+                          final msg = val ? 'Đã bật thông báo bài học và lộ trình' : 'Đã tắt thông báo bài học và lộ trình';
+                          SemanticsService.announce(msg, TextDirection.ltr);
+                        },
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -726,6 +838,134 @@ class _SettingsTabState extends State<SettingsTab>
         ],
       ),
       child: child,
+    );
+  }
+}
+
+/// Màn hình Kênh nội dung — Mở từ tùy chọn trong Cài đặt.
+/// Hỗ trợ nút Back trên Header và thao tác vuốt ngang từ trái sang phải để quay lại Cài đặt.
+class ChannelScreen extends StatelessWidget {
+  const ChannelScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragEnd: (details) {
+        if (details.primaryVelocity != null && details.primaryVelocity! > 200) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF6F5FA),
+        appBar: PreferredSize(
+          preferredSize: const Size.fromHeight(60),
+          child: Semantics(
+            header: true,
+            label: 'Màn hình Kênh nội dung',
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              color: const Color(0xFFFACC15),
+              child: SafeArea(
+                bottom: false,
+                child: Row(
+                  children: [
+                    Semantics(
+                      button: true,
+                      label: 'Trở về trang Cài đặt',
+                      child: IconButton(
+                        icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Color(0xFF111827)),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Kênh nội dung',
+                      style: GoogleFonts.inter(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF111827),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        body: const ChannelTab(),
+      ),
+    );
+  }
+}
+
+/// Skeleton Loading Animation Widget cho Thẻ Hồ sơ Cài đặt (Hallmark Redesign)
+class _SettingsProfileSkeletonWidget extends StatefulWidget {
+  const _SettingsProfileSkeletonWidget();
+
+  @override
+  State<_SettingsProfileSkeletonWidget> createState() => _SettingsProfileSkeletonWidgetState();
+}
+
+class _SettingsProfileSkeletonWidgetState extends State<_SettingsProfileSkeletonWidget>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat(reverse: true);
+    _animation = Tween<double>(begin: 0.35, end: 0.95).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _buildBox({required double width, required double height, double borderRadius = 8}) {
+    return AnimatedBuilder(
+      animation: _animation,
+      builder: (context, child) {
+        return Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: const Color(0xFFE2E8F0).withValues(alpha: _animation.value),
+            borderRadius: BorderRadius.circular(borderRadius),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        _buildBox(width: 60, height: 60, borderRadius: 30),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildBox(width: 150, height: 18, borderRadius: 6),
+              const SizedBox(height: 8),
+              _buildBox(width: 190, height: 14, borderRadius: 4),
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        _buildBox(width: 70, height: 32, borderRadius: 10),
+      ],
     );
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,7 @@ import '../../../core/utils/app_formatter.dart';
 import '../audio/audio_screen.dart';
 import '../audio/community_audio_screen.dart';
 import '../playlist/playlist_detail_screen.dart';
+import '../../widgets/skeleton_loading.dart';
 import 'channel_tab.dart';
 
 /// Màn hình Chi tiết Kênh Tác giả — Redesigned với Hallmark Design & Mobile Accessibility
@@ -27,6 +29,10 @@ class CreatorChannelDetailScreen extends StatefulWidget {
   final String? creatorName;
   final String? creatorAvatarUrl;
   final String? currentLessonId;
+
+  static Function(int tabIndex)? activeSwitchTabHandler;
+  static VoidCallback? activeToggleFollowHandler;
+  static Function(bool? targetFollow)? activeToggleFollowWithParamHandler;
 
   @override
   State<CreatorChannelDetailScreen> createState() => _CreatorChannelDetailScreenState();
@@ -63,6 +69,22 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
   @override
   void initState() {
     super.initState();
+    CreatorChannelDetailScreen.activeSwitchTabHandler = (index) {
+      if (mounted && index >= 0 && index < 3) {
+        _tabController.animateTo(index);
+        setState(() {
+          _activeTabIndex = index;
+        });
+        _updateChannelContext();
+      }
+    };
+    CreatorChannelDetailScreen.activeToggleFollowHandler = () {
+      if (mounted) _toggleFollow();
+    };
+    CreatorChannelDetailScreen.activeToggleFollowWithParamHandler = (targetFollow) {
+      if (mounted) _toggleFollow(setFollow: targetFollow);
+    };
+
     AppContextCollector.instance.setCurrentScreen(
       'creator_channel',
       channelName: widget.creatorName ?? 'Tác giả',
@@ -75,6 +97,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
         });
         HapticFeedback.lightImpact();
         _announceTabChange();
+        _updateChannelContext();
       }
     });
     _loadChannelData();
@@ -82,6 +105,9 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
 
   @override
   void dispose() {
+    CreatorChannelDetailScreen.activeSwitchTabHandler = null;
+    CreatorChannelDetailScreen.activeToggleFollowHandler = null;
+    CreatorChannelDetailScreen.activeToggleFollowWithParamHandler = null;
     _tabController.dispose();
     super.dispose();
   }
@@ -255,6 +281,8 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
         }).toList(),
       );
 
+      _updateChannelContext();
+
       if (community != null && community.isFrozen) {
         final lockNotice = 'Lưu ý: Cộng đồng thi đua của kênh ${channel.name} hiện đang bị khóa. Lý do: ${community.freezeReason ?? "Vi phạm quy chế"}.';
         SemanticsService.announce(lockNotice, TextDirection.ltr);
@@ -275,71 +303,115 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
     }
   }
 
-  Future<void> _toggleFollow() async {
+  void _updateChannelContext() {
+    if (_channel == null) return;
+    AppContextCollector.instance.setCreatorChannelContext(
+      activeTab: _activeTabIndex,
+      summary: {
+        'id': _channel!.id,
+        'name': _channel!.name,
+        'bio': _channel!.bio ?? '',
+        'followerCount': _channel!.followerCount,
+        'isFollowing': _isFollowing,
+      },
+      roadmaps: _roadmaps.map((rm) => {
+        'id': rm.id,
+        'title': rm.title,
+        'isLocked': rm.isLocked,
+        'lockReason': rm.lockReason,
+        'missions': rm.missions.map((m) => {
+          'id': m.id,
+          'title': m.title,
+          'lessonId': m.lessonId,
+          'lessonTitle': m.lessonTitle,
+          'xpReward': m.xpReward,
+          'isCompleted': m.isCompleted,
+          'isLocked': m.isLocked,
+        }).toList(),
+      }).toList(),
+      topMembers: _topMembers.map((m) => {
+        'userId': m.userId,
+        'fullName': m.fullName,
+        'pointsContributed': m.pointsContributed,
+        'streakCount': m.streakCount,
+      }).toList(),
+      community: _community != null ? {
+        'id': _community!.id,
+        'name': _community!.name,
+        'seasonPoints': _community!.seasonPoints,
+        'isFrozen': _community!.isFrozen,
+        'freezeReason': _community!.freezeReason,
+        'isMember': _memberStatus?.isMember ?? false,
+      } : null,
+    );
+  }
+
+  Future<void> _toggleFollow({bool? setFollow}) async {
     final currentUserId = SupabaseService.currentUserId;
-    if (currentUserId == null || _channel == null) return;
+    if (currentUserId == null || _channel == null) {
+      await SystemSettingsManager.instance.speak('Vui lòng đăng nhập để thực hiện thao tác.');
+      return;
+    }
+
+    if (currentUserId == widget.creatorId) {
+      await SystemSettingsManager.instance.speak('Bạn không thể theo dõi kênh của chính mình.');
+      return;
+    }
+
+    final targetState = setFollow ?? !_isFollowing;
+    if (_isFollowing == targetState) {
+      final msg = targetState
+          ? 'Bạn đã theo dõi kênh ${_channel!.name} từ trước.'
+          : 'Bạn chưa theo dõi kênh ${_channel!.name} để hủy theo dõi.';
+      await SystemSettingsManager.instance.speak(msg);
+      return;
+    }
 
     setState(() {
       _isFollowLoading = true;
     });
 
     try {
-      if (_isFollowing) {
+      if (targetState) {
+        await SupabaseService.client.from('follows').insert({
+          'follower_id': currentUserId,
+          'following_id': widget.creatorId,
+        });
+      } else {
         await SupabaseService.client
             .from('follows')
             .delete()
             .eq('follower_id', currentUserId)
             .eq('following_id', widget.creatorId);
-
-        HapticFeedback.mediumImpact();
-        if (!mounted) return;
-        setState(() {
-          _isFollowing = false;
-          _channel = _CreatorChannelSummary(
-            id: _channel!.id,
-            name: _channel!.name,
-            avatarUrl: _channel!.avatarUrl,
-            bio: _channel!.bio,
-            followerCount: (_channel!.followerCount - 1).clamp(0, 999999),
-          );
-        });
-
-        SemanticsService.announce(
-          'Đã hủy theo dõi kênh ${_channel!.name}',
-          TextDirection.ltr,
-        );
-      } else {
-        await SupabaseService.client.from('follows').insert({
-          'follower_id': currentUserId,
-          'following_id': widget.creatorId,
-        });
-
-        HapticFeedback.mediumImpact();
-        if (!mounted) return;
-        setState(() {
-          _isFollowing = true;
-          _channel = _CreatorChannelSummary(
-            id: _channel!.id,
-            name: _channel!.name,
-            avatarUrl: _channel!.avatarUrl,
-            bio: _channel!.bio,
-            followerCount: _channel!.followerCount + 1,
-          );
-        });
-
-        SemanticsService.announce(
-          'Đã theo dõi thành công kênh ${_channel!.name}',
-          TextDirection.ltr,
-        );
       }
+
+      HapticFeedback.mediumImpact();
+      if (!mounted) return;
+      setState(() {
+        _isFollowing = targetState;
+        _channel = _CreatorChannelSummary(
+          id: _channel!.id,
+          name: _channel!.name,
+          avatarUrl: _channel!.avatarUrl,
+          bio: _channel!.bio,
+          followerCount: targetState
+              ? _channel!.followerCount + 1
+              : math.max(_channel!.followerCount - 1, 0),
+        );
+      });
+      _updateChannelContext();
       ChannelTab.markDirty();
+
+      final msg = targetState
+          ? 'Đã theo dõi thành công kênh ${_channel!.name}.'
+          : 'Đã bỏ theo dõi kênh ${_channel!.name} thành công.';
+      SemanticsService.announce(msg, TextDirection.ltr);
+      await SystemSettingsManager.instance.speak(msg);
     } catch (e) {
       debugPrint('[CreatorChannelDetailScreen] Lỗi theo dõi kênh: $e');
       HapticFeedback.vibrate();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Thao tác không thành công, vui lòng thử lại.')),
-      );
+      await SystemSettingsManager.instance.speak('Thao tác không thành công, vui lòng thử lại.');
     } finally {
       if (mounted) {
         setState(() {
@@ -435,9 +507,16 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
         (context, index) {
           final rm = _roadmaps[index];
           final isRoadmapLocked = rm.isLocked;
+          final completedCount = rm.missions.where((m) => m.isCompleted).length;
+          final totalMissions = rm.missions.length;
+          final progressPercent = totalMissions > 0 ? (completedCount / totalMissions) : 0.0;
+
+          final roadmapSemantics = isRoadmapLocked
+              ? 'Lộ trình thứ ${index + 1}: ${rm.title}. ĐANG BỊ KHÓA. Lý do: ${rm.lockReason ?? "Cần hoàn thành Lộ trình trước"}'
+              : 'Lộ trình thứ ${index + 1}: ${rm.title}. Tiến độ hoàn thành $completedCount trên $totalMissions chặng.';
 
           return Container(
-            margin: const EdgeInsets.only(bottom: 16),
+            margin: const EdgeInsets.only(bottom: 20),
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
               color: isRoadmapLocked ? const Color(0xFFF9FAFB) : Colors.white,
@@ -457,62 +536,85 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Header Roadmap
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: isRoadmapLocked ? Colors.grey.shade200 : _yellowPrimary.withValues(alpha: 0.2),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        isRoadmapLocked ? Icons.lock_rounded : Icons.map_rounded,
-                        color: isRoadmapLocked ? Colors.grey.shade600 : _amberDark,
-                        size: 22,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            rm.title,
-                            style: GoogleFonts.lexend(
-                              fontSize: 17,
-                              fontWeight: FontWeight.bold,
-                              color: isRoadmapLocked ? Colors.grey.shade700 : _textDark,
+                // Header Roadmap với MergeSemantics
+                MergeSemantics(
+                  child: Semantics(
+                    container: true,
+                    label: roadmapSemantics,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: isRoadmapLocked ? Colors.grey.shade200 : _yellowPrimary.withValues(alpha: 0.2),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                isRoadmapLocked ? Icons.lock_rounded : Icons.alt_route_rounded,
+                                color: isRoadmapLocked ? Colors.grey.shade600 : _amberDark,
+                                size: 22,
+                              ),
                             ),
-                          ),
-                          if (rm.description != null && rm.description!.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              rm.description!,
-                              style: GoogleFonts.inter(fontSize: 12.5, color: Colors.grey.shade600),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    rm.title,
+                                    style: GoogleFonts.lexend(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.bold,
+                                      color: isRoadmapLocked ? Colors.grey.shade700 : _textDark,
+                                    ),
+                                  ),
+                                  if (rm.description != null && rm.description!.isNotEmpty) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      rm.description!,
+                                      style: GoogleFonts.inter(fontSize: 12.5, color: Colors.grey.shade600),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: isRoadmapLocked ? Colors.grey.shade200 : _amberDark.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                isRoadmapLocked ? 'Đang khóa' : '$completedCount/$totalMissions Chặng',
+                                style: GoogleFonts.lexend(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: isRoadmapLocked ? Colors.grey.shade600 : _amberDark,
+                                ),
+                              ),
                             ),
                           ],
-                        ],
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: isRoadmapLocked ? Colors.grey.shade200 : _amberDark.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        isRoadmapLocked ? '🔒 Khóa Lộ trình' : '${rm.missions.length} Chặng',
-                        style: GoogleFonts.lexend(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: isRoadmapLocked ? Colors.grey.shade600 : _amberDark,
                         ),
-                      ),
+                        if (!isRoadmapLocked && totalMissions > 0) ...[
+                          const SizedBox(height: 10),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: progressPercent,
+                              minHeight: 6,
+                              backgroundColor: Colors.grey.shade200,
+                              color: _tealAccent,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                  ],
+                  ),
                 ),
 
                 if (isRoadmapLocked && rm.lockReason != null) ...[
@@ -535,11 +637,11 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                   ),
                 ],
 
-                const SizedBox(height: 14),
+                const SizedBox(height: 16),
                 const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
 
-                // Danh sách Chặng Nhiệm vụ (Missions)
+                // Stepper Timeline Chặng Nhiệm vụ (Learning Stepper Pathway Timeline)
                 if (rm.missions.isEmpty)
                   Text(
                     'Chưa có chặng bài học nào trong lộ trình này.',
@@ -553,167 +655,183 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                       final xp = m.xpReward > 0 ? m.xpReward : ((m.durationSeconds ?? 60) * 1.9).round();
                       final isCompleted = m.isCompleted;
                       final isLocked = m.isLocked;
+                      final isLast = mIndex == rm.missions.length - 1;
 
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: isLocked
-                              ? const Color(0xFF1F2937)
-                              : (isCompleted ? const Color(0xFF064E3B) : const Color(0xFF0C0A1C)),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: isLocked
-                                ? Colors.grey.shade700
-                                : (isCompleted ? const Color(0xFF10B981) : _yellowPrimary.withValues(alpha: 0.3)),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      final durationText = m.durationSeconds != null ? _formatDuration(m.durationSeconds!) : '';
+                      final statusSpeech = isCompleted
+                          ? 'Đã hoàn thành, nhận $xp XP'
+                          : (isLocked ? 'Đang bị khóa, hoàn thành chặng trước để mở' : 'Đã mở khóa, chạm đúp để bắt đầu học ngay, phao điểm +$xp XP');
+
+                      final missionSemanticsLabel =
+                          'Chặng ${mIndex + 1}: ${m.title}. Bài học: ${m.lessonTitle ?? "Bài học audio"}. $durationText. Trạng thái: $statusSpeech.';
+
+                      return IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Row(
+                            // Timeline Node Column (Biểu tượng Timeline dọc)
+                            Column(
                               children: [
                                 Container(
-                                  width: 28,
-                                  height: 28,
+                                  width: 32,
+                                  height: 32,
                                   decoration: BoxDecoration(
-                                    color: isLocked
-                                        ? Colors.grey.shade600
-                                        : (isCompleted ? const Color(0xFF10B981) : _yellowPrimary),
+                                    color: isCompleted
+                                        ? const Color(0xFF10B981)
+                                        : (isLocked ? Colors.grey.shade400 : _yellowPrimary),
                                     shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: isCompleted
+                                          ? const Color(0xFF047857)
+                                          : (isLocked ? Colors.grey.shade600 : _amberDark),
+                                      width: 2,
+                                    ),
                                   ),
                                   child: Center(
                                     child: Icon(
                                       isCompleted
-                                          ? Icons.check_rounded
-                                          : (isLocked ? Icons.lock_rounded : null),
-                                      size: 16,
+                                          ? Icons.check_circle_rounded
+                                          : (isLocked ? Icons.lock_rounded : Icons.play_arrow_rounded),
+                                      size: 18,
                                       color: isCompleted || isLocked ? Colors.white : Colors.black,
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    '${mIndex + 1}. ${m.title}',
-                                    style: GoogleFonts.lexend(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                      color: isLocked ? Colors.grey.shade400 : Colors.white,
+                                if (!isLast)
+                                  Expanded(
+                                    child: Container(
+                                      width: 3,
+                                      color: isCompleted ? const Color(0xFF10B981) : Colors.grey.shade300,
+                                      margin: const EdgeInsets.symmetric(vertical: 4),
                                     ),
                                   ),
-                                ),
                               ],
                             ),
+                            const SizedBox(width: 12),
 
-                            if (m.lessonTitle != null) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                '🎧 Bài học: ${m.lessonTitle}',
-                                style: GoogleFonts.lexend(fontSize: 13, color: Colors.grey.shade300),
-                              ),
-                            ],
-
-                            const SizedBox(height: 10),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(
-                                  child: Wrap(
-                                    spacing: 6,
-                                    runSpacing: 4,
-                                    crossAxisAlignment: WrapCrossAlignment.center,
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: Colors.red.shade900.withValues(alpha: 0.6),
-                                          borderRadius: BorderRadius.circular(8),
+                            // Mission Content Card
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 16),
+                                child: MergeSemantics(
+                                  child: Semantics(
+                                    container: true,
+                                    button: !isLocked,
+                                    label: missionSemanticsLabel,
+                                    hint: isLocked
+                                        ? 'Chặng đang bị khóa'
+                                        : (isCompleted ? 'Chạm hai lần để nghe lại' : 'Chạm hai lần để vào chặng bài học'),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(14),
+                                      decoration: BoxDecoration(
+                                        color: isLocked
+                                            ? const Color(0xFF1F2937)
+                                            : (isCompleted ? const Color(0xFF064E3B) : const Color(0xFF0C0A1C)),
+                                        borderRadius: BorderRadius.circular(16),
+                                        border: Border.all(
+                                          color: isLocked
+                                              ? Colors.grey.shade700
+                                              : (isCompleted ? const Color(0xFF10B981) : _yellowPrimary.withValues(alpha: 0.3)),
                                         ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(Icons.lock_rounded, size: 12, color: Colors.white),
-                                            const SizedBox(width: 4),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  'Chặng ${mIndex + 1}: ${m.title}',
+                                                  style: GoogleFonts.lexend(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: isLocked ? Colors.grey.shade400 : Colors.white,
+                                                  ),
+                                                ),
+                                              ),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: isCompleted
+                                                      ? const Color(0xFF047857)
+                                                      : (isLocked
+                                                          ? Colors.grey.shade800
+                                                          : _yellowPrimary.withValues(alpha: 0.2)),
+                                                  borderRadius: BorderRadius.circular(8),
+                                                ),
+                                                child: Text(
+                                                  isCompleted ? 'Đã hoàn thành' : (isLocked ? 'Khóa' : '+$xp XP'),
+                                                  style: GoogleFonts.lexend(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: isCompleted ? Colors.green.shade200 : (isLocked ? Colors.grey.shade400 : _yellowPrimary),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          if (m.lessonTitle != null) ...[
+                                            const SizedBox(height: 6),
                                             Text(
-                                              '🔒 Cấm tua',
-                                              style: GoogleFonts.lexend(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                                              'Bài học: ${m.lessonTitle}',
+                                              style: GoogleFonts.lexend(fontSize: 13, color: Colors.grey.shade300),
                                             ),
                                           ],
-                                        ),
-                                      ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: isCompleted
-                                              ? const Color(0xFF047857)
-                                              : (isLocked
-                                                  ? Colors.grey.shade800
-                                                  : _yellowPrimary.withValues(alpha: 0.2)),
-                                          borderRadius: BorderRadius.circular(8),
-                                        ),
-                                        child: Text(
-                                          isCompleted ? '✅ Đã nhận $xp XP' : (isLocked ? '🔒 Khóa chặng' : '⚡ +$xp XP'),
-                                          style: GoogleFonts.lexend(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
-                                            color: isCompleted ? Colors.green.shade200 : (isLocked ? Colors.grey.shade400 : _yellowPrimary),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-
-                                SizedBox(
-                                  height: 38,
-                                  child: ElevatedButton.icon(
-                                    onPressed: isLocked
-                                        ? () {
-                                            HapticFeedback.vibrate();
-                                            SemanticsService.announce(
-                                              'Chặng bài học này đang bị khóa. Bạn cần nghe hoàn thành tất cả các chặng trước đó để mở khóa.',
-                                              TextDirection.ltr,
-                                            );
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              const SnackBar(
-                                                content: Text('🔒 Bạn cần hoàn thành chặng bài học trước đó để mở khóa chặng này!'),
-                                                backgroundColor: Color(0xFFDC2626),
-                                                behavior: SnackBarBehavior.floating,
+                                          const SizedBox(height: 10),
+                                          SizedBox(
+                                            height: 48,
+                                            width: double.infinity,
+                                            child: ElevatedButton.icon(
+                                              onPressed: isLocked
+                                                  ? () {
+                                                      HapticFeedback.vibrate();
+                                                      SemanticsService.announce(
+                                                        'Chặng bài học này đang bị khóa. Bạn cần nghe hoàn thành tất cả các chặng trước đó để mở khóa.',
+                                                        TextDirection.ltr,
+                                                      );
+                                                      ScaffoldMessenger.of(context).showSnackBar(
+                                                        const SnackBar(
+                                                          content: Text('Bạn cần hoàn thành chặng bài học trước đó để mở khóa chặng này!'),
+                                                          backgroundColor: Color(0xFFDC2626),
+                                                          behavior: SnackBarBehavior.floating,
+                                                        ),
+                                                      );
+                                                    }
+                                                  : () {
+                                                      if (m.lessonId != null) {
+                                                        _openCommunityMissionAudio(m.lessonId!, rm.id, missionTitle: m.title);
+                                                      }
+                                                    },
+                                              icon: Icon(
+                                                isLocked
+                                                    ? Icons.lock_rounded
+                                                    : (isCompleted ? Icons.replay_rounded : Icons.play_arrow_rounded),
+                                                size: 20,
+                                                color: isLocked ? Colors.grey.shade400 : Colors.black,
                                               ),
-                                            );
-                                          }
-                                        : () {
-                                            if (m.lessonId != null) {
-                                              _openCommunityMissionAudio(m.lessonId!, rm.id, missionTitle: m.title);
-                                            }
-                                          },
-                                    icon: Icon(
-                                      isLocked
-                                          ? Icons.lock_rounded
-                                          : (isCompleted ? Icons.replay_rounded : Icons.play_arrow_rounded),
-                                      size: 16,
-                                      color: isLocked ? Colors.grey.shade400 : Colors.black,
-                                    ),
-                                    label: Text(
-                                      isLocked ? 'Bị Khóa' : (isCompleted ? 'Nghe Lại' : 'Vào Chặng'),
-                                      style: GoogleFonts.lexend(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.bold,
-                                        color: isLocked ? Colors.grey.shade400 : Colors.black,
+                                              label: Text(
+                                                isLocked ? 'Bị Khóa' : (isCompleted ? 'Nghe Lại Chặng' : 'Vào Học Chặng'),
+                                                style: GoogleFonts.lexend(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: isLocked ? Colors.grey.shade400 : Colors.black,
+                                                ),
+                                              ),
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: isLocked
+                                                    ? Colors.grey.shade800
+                                                    : (isCompleted ? const Color(0xFF34D399) : _yellowPrimary),
+                                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                    ),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: isLocked
-                                          ? Colors.grey.shade800
-                                          : (isCompleted ? const Color(0xFF34D399) : _yellowPrimary),
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                     ),
                                   ),
                                 ),
-                              ],
+                              ),
                             ),
                           ],
                         ),
@@ -759,7 +877,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
       );
     }
 
-    final topTitles = ['🥇 Đại Tướng Gánh Đội', '🥈 Phó Tướng Gánh Đội', '🥉 Tiên Phong Gánh Đội'];
+    final topTitles = ['Hạng 1 Đại Tướng Gánh Đội', 'Hạng 2 Phó Tướng Gánh Đội', 'Hạng 3 Tiên Phong Gánh Đội'];
 
     return SliverList(
       delegate: SliverChildBuilderDelegate(
@@ -767,114 +885,123 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
           final m = _topMembers[index];
           final title = index < 3 ? topTitles[index] : 'Hội viên thứ ${index + 1}';
 
-          return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFF0C0A1C),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: index == 0 ? _yellowPrimary : (index == 1 ? const Color(0xFFC0C0C0) : const Color(0xFFCD7F32)),
-                width: index < 3 ? 2 : 1,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.15),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                Stack(
-                  children: [
-                    CircleAvatar(
-                      radius: 26,
-                      backgroundColor: _yellowPrimary.withValues(alpha: 0.2),
-                      backgroundImage: m.avatarUrl != null && m.avatarUrl!.isNotEmpty
-                          ? NetworkImage(m.avatarUrl!)
-                          : null,
-                      child: m.avatarUrl == null || m.avatarUrl!.isEmpty
-                          ? Text(
-                              m.fullName.isNotEmpty ? m.fullName[0].toUpperCase() : 'U',
-                              style: GoogleFonts.lexend(fontSize: 18, fontWeight: FontWeight.bold, color: _yellowPrimary),
-                            )
-                          : null,
-                    ),
-                    Positioned(
-                      bottom: 0,
-                      right: 0,
-                      child: Container(
-                        padding: const EdgeInsets.all(3),
-                        decoration: const BoxDecoration(
-                          color: _amberDark,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Text(
-                          '${index + 1}',
-                          style: GoogleFonts.lexend(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
-                        ),
-                      ),
+          final semanticsLabel =
+              '$title: ${m.fullName}. Đã đóng góp tổng ${formatNumber(m.pointsContributed)} XP cho cộng đồng. ${m.streakCount >= 7 ? "Chuỗi chăm chỉ ${m.streakCount} ngày." : ""}';
+
+          return MergeSemantics(
+            child: Semantics(
+              container: true,
+              label: semanticsLabel,
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0C0A1C),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: index == 0 ? _yellowPrimary : (index == 1 ? const Color(0xFFC0C0C0) : const Color(0xFFCD7F32)),
+                    width: index < 3 ? 2 : 1,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.15),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
                     ),
                   ],
                 ),
-                const SizedBox(width: 14),
-
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        m.fullName,
-                        style: GoogleFonts.lexend(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        title,
-                        style: GoogleFonts.lexend(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: index == 0 ? _yellowPrimary : Colors.grey.shade300,
+                child: Row(
+                  children: [
+                    Stack(
+                      children: [
+                        CircleAvatar(
+                          radius: 26,
+                          backgroundColor: _yellowPrimary.withValues(alpha: 0.2),
+                          backgroundImage: m.avatarUrl != null && m.avatarUrl!.isNotEmpty
+                              ? NetworkImage(m.avatarUrl!)
+                              : null,
+                          child: m.avatarUrl == null || m.avatarUrl!.isEmpty
+                              ? Text(
+                                  m.fullName.isNotEmpty ? m.fullName[0].toUpperCase() : 'U',
+                                  style: GoogleFonts.lexend(fontSize: 18, fontWeight: FontWeight.bold, color: _yellowPrimary),
+                                )
+                              : null,
                         ),
-                      ),
-                      if (m.streakCount >= 7) ...[
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            const Icon(Icons.local_fire_department_rounded, size: 14, color: Color(0xFFF97316)),
-                            const SizedBox(width: 2),
-                            Expanded(
-                              child: Text(
-                                '🔥 Thánh Chăm Chỉ (${m.streakCount} ngày)',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.lexend(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFFF97316)),
-                              ),
+                        Positioned(
+                          bottom: 0,
+                          right: 0,
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: const BoxDecoration(
+                              color: _amberDark,
+                              shape: BoxShape.circle,
                             ),
-                          ],
+                            child: Text(
+                              '${index + 1}',
+                              style: GoogleFonts.lexend(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                            ),
+                          ),
                         ),
                       ],
-                    ],
-                  ),
-                ),
-
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      '${formatNumber(m.pointsContributed)} XP',
-                      style: GoogleFonts.lexend(fontSize: 16, fontWeight: FontWeight.w900, color: _yellowPrimary),
                     ),
-                    Text(
-                      'ĐÓNG GÓP',
-                      style: GoogleFonts.lexend(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.grey.shade400),
+                    const SizedBox(width: 14),
+
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            m.fullName,
+                            style: GoogleFonts.lexend(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            title,
+                            style: GoogleFonts.lexend(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: index == 0 ? _yellowPrimary : Colors.grey.shade300,
+                            ),
+                          ),
+                          if (m.streakCount >= 7) ...[
+                            const SizedBox(height: 2),
+                            Row(
+                              children: [
+                                const Icon(Icons.local_fire_department_rounded, size: 14, color: Color(0xFFF97316)),
+                                const SizedBox(width: 2),
+                                Expanded(
+                                  child: Text(
+                                    'Chuỗi chăm chỉ (${m.streakCount} ngày)',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.lexend(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFFF97316)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          '${formatNumber(m.pointsContributed)} XP',
+                          style: GoogleFonts.lexend(fontSize: 16, fontWeight: FontWeight.w900, color: _yellowPrimary),
+                        ),
+                        Text(
+                          'ĐÓNG GÓP',
+                          style: GoogleFonts.lexend(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.grey.shade400),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
           );
         },
@@ -960,9 +1087,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
         ),
         body: SafeArea(
           child: _isLoading
-              ? const Center(
-                  child: CircularProgressIndicator(color: _yellowPrimary),
-                )
+              ? const ChannelDetailSkeleton()
               : _error != null
                   ? _buildErrorState()
                   : channel == null
@@ -1370,7 +1495,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                   border: Border.all(color: _yellowPrimary, width: 1.5),
                 ),
                 child: const Center(
-                  child: Text('🏆', style: TextStyle(fontSize: 22)),
+                  child: Icon(Icons.emoji_events_rounded, color: _yellowPrimary, size: 24),
                 ),
               ),
               const SizedBox(width: 12),
@@ -1401,6 +1526,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
@@ -1409,7 +1535,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                   border: Border.all(color: tierColor, width: 1),
                 ),
                 child: Text(
-                  '🥇 ${community.tier}',
+                  community.tier,
                   style: GoogleFonts.lexend(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -1425,27 +1551,29 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'TỔNG ĐIỂM MÙA GIẢI',
-                    style: GoogleFonts.lexend(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.grey.shade400,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'TỔNG ĐIỂM MÙA GIẢI',
+                      style: GoogleFonts.lexend(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.grey.shade400,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${formatNumber(community.seasonPoints)} XP',
-                    style: GoogleFonts.lexend(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                      color: _yellowPrimary,
+                    const SizedBox(height: 2),
+                    Text(
+                      '${formatNumber(community.seasonPoints)} XP',
+                      style: GoogleFonts.lexend(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                        color: _yellowPrimary,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               _isCommunityLoading
                   ? const SizedBox(
@@ -1455,9 +1583,10 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                     )
                   : isMember
                       ? Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                               decoration: BoxDecoration(
                                 color: _tealAccent.withValues(alpha: 0.2),
                                 borderRadius: BorderRadius.circular(12),
@@ -1466,15 +1595,15 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                               child: Text(
                                 '✓ Đã gia nhập',
                                 style: GoogleFonts.lexend(
-                                  fontSize: 13,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.bold,
                                   color: const Color(0xFF4ADE80),
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 4),
                             IconButton(
-                              icon: const Icon(Icons.logout_rounded, color: Colors.grey, size: 20),
+                              icon: const Icon(Icons.logout_rounded, color: Colors.grey, size: 18),
                               tooltip: 'Rời khỏi Cộng đồng',
                               onPressed: _handleLeaveCommunity,
                             ),
@@ -1482,18 +1611,18 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                         )
                       : ElevatedButton.icon(
                           onPressed: _handleJoinCommunity,
-                          icon: const Icon(Icons.group_add_rounded, size: 18, color: Colors.black),
+                          icon: const Icon(Icons.group_add_rounded, size: 16, color: Colors.black),
                           label: Text(
                             'Gia nhập',
                             style: GoogleFonts.lexend(
-                              fontSize: 14,
+                              fontSize: 13,
                               fontWeight: FontWeight.bold,
                               color: Colors.black,
                             ),
                           ),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: _yellowPrimary,
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
                             ),
@@ -1518,7 +1647,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        '⚡ TIẾN ĐỘ HÔM NAY',
+                        'TIẾN ĐỘ HÔM NAY',
                         style: GoogleFonts.lexend(
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
@@ -1548,7 +1677,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                   const SizedBox(height: 6),
                   Text(
                     isLimitReached
-                        ? '🔥 Đã đạt giới hạn tối đa 15,000 XP hôm nay cho Cộng đồng này!'
+                        ? 'Đã đạt giới hạn tối đa 15,000 XP hôm nay cho Cộng đồng này!'
                         : 'Mỗi ngày cày tối đa 15,000 XP/Cộng đồng để đảm bảo thi đua công bằng.',
                     style: GoogleFonts.lexend(
                       fontSize: 10.5,
@@ -1557,57 +1686,6 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                   ),
                 ],
               ),
-            ),
-          ],
-          if (_topMembers.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Text(
-              '🔥 TOP HỘI VIÊN GÁNH ĐỘI',
-              style: GoogleFonts.lexend(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                color: Colors.grey.shade400,
-                letterSpacing: 0.5,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Column(
-              children: _topMembers.asMap().entries.map((entry) {
-                final idx = entry.key;
-                final m = entry.value;
-                final medals = ['🥇', '🥈', '🥉'];
-                final rankMedal = idx < medals.length ? medals[idx] : '#${idx + 1}';
-
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      Text(rankMedal, style: const TextStyle(fontSize: 16)),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          m.fullName,
-                          style: GoogleFonts.lexend(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      Text(
-                        '${formatNumber(m.pointsContributed)} XP',
-                        style: GoogleFonts.lexend(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: _yellowPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }).toList(),
             ),
           ],
         ],

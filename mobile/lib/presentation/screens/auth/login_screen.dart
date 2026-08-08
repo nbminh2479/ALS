@@ -118,7 +118,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  /// Khối Hero Branding (Logo Tai Nghe + Tiêu đề ALS + Slogan mới)
+  /// Khối Hero Branding (Logo Tai Nghe + Tiêu đề Audify + Slogan mới)
   Widget _buildHeroSection() {
     return Column(
       children: [
@@ -150,14 +150,14 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
         const SizedBox(height: 26),
 
-        // Title: ALS
+        // Title: Audify
         Semantics(
           header: true,
-          label: 'ALS. Hỗ Trợ Học Tập Qua Âm Thanh.',
+          label: 'Audify. Hỗ Trợ Học Tập Qua Âm Thanh.',
           child: Column(
             children: [
               Text(
-                'ALS',
+                'Audify',
                 style: GoogleFonts.inter(
                   fontSize: 40,
                   fontWeight: FontWeight.w900,

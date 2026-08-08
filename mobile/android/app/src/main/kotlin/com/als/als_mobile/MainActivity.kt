@@ -83,10 +83,17 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private var lastKeyDownTime: Long = 0
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val now = System.currentTimeMillis()
+            if (now - lastKeyDownTime < 350) {
+                return true
+            }
+            lastKeyDownTime = now
+
             if (isRecording) {
-                // Nếu đang ghi âm mà bấm phím -> Chặn luôn để chuẩn bị tắt ở onKeyUp
                 return true
             }
 
@@ -97,6 +104,7 @@ class MainActivity : FlutterActivity() {
                     val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
                     initialVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
                 } catch (_: Exception) {}
+                handler.removeCallbacks(longPressRunnable)
                 handler.postDelayed(longPressRunnable, 1500)
             }
             return true // Consume event to prevent immediate volume change

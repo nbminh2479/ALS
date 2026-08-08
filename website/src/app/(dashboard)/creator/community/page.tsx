@@ -1460,7 +1460,7 @@ export default function CreatorCommunityPage() {
                               </div>
                               <div>
                                 <p className="font-bold text-slate-900 dark:text-white">
-                                  {m.profile?.full_name || m.profile?.username || "Độc giả ALS"}
+                                  {m.profile?.full_name || m.profile?.username || "Độc giả Audify"}
                                 </p>
                               </div>
                             </div>
@@ -1552,7 +1552,7 @@ export default function CreatorCommunityPage() {
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="VD: Hội Những Người Yêu Sách Nói ALS"
+              placeholder="VD: Hội Những Người Yêu Sách Nói Audify"
               required
               className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500 font-medium"
             />
@@ -2194,7 +2194,7 @@ export default function CreatorCommunityPage() {
                 <div className="flex items-center justify-center">
                   <div className="px-5 py-2.5 rounded-full bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/20 border-2 border-yellow-300 flex items-center gap-2">
                     <Sparkles className="w-4 h-4" />
-                    🚩 Trạm Khởi Đầu ALS
+                    🚩 Trạm Khởi Đầu Audify
                   </div>
                 </div>
 

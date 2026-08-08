@@ -58,8 +58,8 @@ export default function AdminUserChannelPage() {
       setTotal(count || 0);
       
       // Calculate basic stats for current page (can be expanded to full query)
-      const listens = lessonsData.reduce((acc, curr) => acc + (curr.listen_count || 0), 0);
-      setStats({ totalListens: listens, totalRatings: lessonsData.reduce((acc, curr) => acc + (curr.rating_count || 0), 0) });
+      const listens = lessonsData.reduce((acc: number, curr: any) => acc + (curr.listen_count || 0), 0);
+      setStats({ totalListens: listens, totalRatings: lessonsData.reduce((acc: number, curr: any) => acc + (curr.rating_count || 0), 0) });
     }
     setLoading(false);
   }, [id, page]);
@@ -127,7 +127,7 @@ export default function AdminUserChannelPage() {
   return (
     <div className="max-w-6xl mx-auto animate-fade-in p-6">
       <div className="flex items-center gap-4 mb-8">
-        <button onClick={() => router.back()} className="p-2 rounded-full hover:bg-gray-100 transition-colors bg-white shadow-sm border border-gray-200">
+        <button onClick={() => router.push("/users")} className="p-2 rounded-full hover:bg-gray-100 transition-colors bg-white shadow-sm border border-gray-200">
           <ArrowLeft className="w-5 h-5 text-gray-700" />
         </button>
         <div>

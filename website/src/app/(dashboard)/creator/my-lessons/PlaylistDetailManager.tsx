@@ -57,7 +57,7 @@ export default function PlaylistDetailManager({
     if (!error && data) {
       // Filter out lessons already in the playlist
       const existingIds = items.map(i => i.lesson_id);
-      setAvailableLessons(data.filter(l => !existingIds.includes(l.id)));
+      setAvailableLessons(data.filter((l: any) => !existingIds.includes(l.id)));
     }
   }
 

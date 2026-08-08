@@ -138,7 +138,7 @@ export async function analyzeCommentViolation(
   commentContent: string,
   reportReason?: string
 ): Promise<CommentModerationResult | null> {
-  const prompt = `Bạn là hệ thống kiểm duyệt nội dung AI của nền tảng audio học tập ALS (hệ thống phục vụ người khiếm thị).
+  const prompt = `Bạn là hệ thống kiểm duyệt nội dung AI của nền tảng audio học tập Audify (hệ thống phục vụ người khiếm thị).
 Hãy phân tích bình luận sau đây xem có vi phạm Quy tắc ứng xử của hệ thống hay không.
 *Lưu ý: Phân tích ngữ cảnh của câu bình luận, không cần quá khắc khe, nên xem xét ngữ cảnh câu bình luận đó có đang đùa giỡn không. Người dùng có thể bình luận các từ dân giả như "thằng", "con kia",... để thể hiện sự thân thiết, không nên quy chụp đó là hành vi xúc phạm nếu cả câu đó không nhằm đả kích hay đá xéo ai đó.
 
@@ -238,7 +238,7 @@ export async function moderateLessonWithAI({
   audioBuffer,
   audioMimeType = "audio/mp3",
 }: ModerateLessonOptions): Promise<LessonModerationResult | null> {
-  const prompt = `Bạn là hệ thống kiểm duyệt nội dung AI của nền tảng audio học tập ALS (hệ thống phục vụ người khiếm thị).
+  const prompt = `Bạn là hệ thống kiểm duyệt nội dung AI của nền tảng audio học tập Audify (hệ thống phục vụ người khiếm thị).
 Hãy phân tích bài học mới đăng sau đây (bao gồm tệp âm thanh đính kèm nếu có) xem có vi phạm Quy tắc ứng xử hay không.
 
 THÔNG TIN BÀI HỌC:
@@ -583,7 +583,7 @@ Trả về kết quả ĐÚNG định dạng JSON sau:
     "Hướng Dẫn Chi Tiết Bài Học Audio Dễ Hiểu Nhất"
   ],
   "optimized_description": "Bài học audio tổng hợp kiến thức trọng tâm giúp học viên lắng nghe chủ động và ghi nhớ dễ dàng.",
-  "hashtags": ["#AudioLearning", "#LuyenNghe", "#BaiHocHay", "#SieuTriNho", "#ALSStudio"],
+  "hashtags": ["#AudioLearning", "#LuyenNghe", "#BaiHocHay", "#SieuTriNho", "#AudifyStudio"],
   "creator_tips": "Dưới đây là các tiêu đề và hashtag được AI Agent tối ưu hóa theo xu hướng mới nhất."
 }`;
   }
@@ -673,7 +673,7 @@ Trả về kết quả ĐÚNG định dạng JSON sau:
         `Hướng Dẫn Chi Tiết Bài Học Audio Cho Người Học Chủ Động`,
       ],
       optimized_description: lessonDescription || "Bài học audio tổng hợp kiến thức trọng tâm giúp học viên ghi nhớ lâu và ứng dụng hiệu quả.",
-      hashtags: ["#AudioLearning", "#LuyenNghe", "#BaiHocHay", "#SieuTriNho", "#CreatorALS"],
+      hashtags: ["#AudioLearning", "#LuyenNghe", "#BaiHocHay", "#SieuTriNho", "#CreatorAudify"],
       creator_tips: "Dưới đây là các tiêu đề và hashtag tối ưu SEO dành cho bài học của bạn!",
     };
   }
@@ -689,7 +689,7 @@ export async function generateAITutorReply(
   userQuestion: string,
   chatHistory: { role: string; content: string }[]
 ): Promise<string> {
-  const prompt = `Bạn là Trợ lý Học tập AI (AI Study Companion) của Hệ thống Audio Learning (ALS).
+  const prompt = `Bạn là Trợ lý Học tập AI (AI Study Companion) của Hệ thống Audio Learning (Audify).
 Nhiệm vụ của bạn là hỗ trợ giải thích, tóm tắt và hướng dẫn học viên tiếp thu bài học audio một cách dễ hiểu, sư phạm và truyền cảm hứng.
 
 Thông tin bài học hiện tại:
@@ -734,7 +734,7 @@ export async function evaluateTopicProposal(
   lessonTitle?: string,
   lessonDescription?: string
 ): Promise<TopicModerationResult> {
-  const prompt = `Bạn là Trợ lý AI Kiểm duyệt Nội dung & Phân loại Chủ đề Giáo dục cho hệ thống học tập ALS.
+  const prompt = `Bạn là Trợ lý AI Kiểm duyệt Nội dung & Phân loại Chủ đề Giáo dục cho hệ thống học tập Audify.
 Một tác giả (Content Creator) vừa đề xuất 1 Chủ đề (Topic) mới cho bài đọc của họ.
 
 Thông tin Chủ đề đề xuất:

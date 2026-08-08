@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'accessibility/system_settings_manager.dart';
 import 'config/routes/app_routes.dart';
@@ -14,7 +13,6 @@ import 'presentation/screens/favorite/favorite_items.dart';
 import 'presentation/screens/history/history_tab.dart';
 import 'presentation/screens/home/home_page.dart';
 import 'presentation/screens/onboarding/interactive_onboarding_screen.dart';
-import 'presentation/screens/profile/profile_page.dart';
 import 'presentation/widgets/global_voice_wrapper.dart';
 
 const String _kRunCommand =
@@ -70,7 +68,7 @@ class MyApp extends StatelessWidget {
       navigatorKey: AppNavigator.navigatorKey,
       navigatorObservers: [AppNavigator.observer],
       debugShowCheckedModeBanner: false,
-      title: 'ALS Learning',
+      title: 'Audify',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
         useMaterial3: true,
@@ -86,9 +84,11 @@ class MyApp extends StatelessWidget {
         AppRoutes.login: (_) => const LoginScreen(),
         AppRoutes.home: (_) => const HomePageWidget(),
         AppRoutes.favorites: (_) => const FavorieItemsWidget(),
-        AppRoutes.profile: (_) => const ProfilePageWidget(),
+        AppRoutes.profile: (_) => const HomePageWidget(),
         AppRoutes.settings: (_) => const HomePageWidget(),
         AppRoutes.search: (_) => const HomePageWidget(),
+        AppRoutes.playlist: (_) => const HomePageWidget(),
+        AppRoutes.notification: (_) => const HomePageWidget(),
         AppRoutes.history: (_) => const HistoryTabScreen(),
       },
       home: startupHome,

@@ -1,0 +1,1321 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sơ đồ Cơ sở Dữ liệu Hệ thống - PostgreSQL ERD (29 Bảng)</title>
+  <!-- Google Fonts & Font Awesome Icons -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+  <style>
+    :root {
+      --bg-color: #ffffff;
+      --card-bg: #ffffff;
+      --card-border: #cbd5e1;
+      --text-main: #0f172a;
+      --text-muted: #64748b;
+      
+      /* Group Accent Colors */
+      --group-user: #2563eb;       /* Blue */
+      --group-content: #059669;    /* Emerald */
+      --group-interaction: #d97706;/* Amber */
+      --group-admin: #dc2626;      /* Red */
+      --group-community: #7c3aed;  /* Purple */
+      
+      --pk-color: #e11d48;
+      --fk-color: #0284c7;
+    }
+
+    body.dark-theme {
+      --bg-color: #0f172a;
+      --card-bg: #1e293b;
+      --card-border: #334155;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --pk-color: #f43f5e;
+      --fk-color: #38bdf8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      overflow: hidden;
+      width: 100vw;
+      height: 100vh;
+      transition: background-color 0.3s;
+    }
+
+    /* Header Controls */
+    header {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 64px;
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      z-index: 100;
+    }
+
+    body.dark-theme header {
+      background: rgba(15, 23, 42, 0.9);
+      border-bottom-color: rgba(255, 255, 255, 0.1);
+    }
+
+    .title-box {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .title-box h1 {
+      font-size: 1.15rem;
+      font-weight: 700;
+      background: linear-gradient(135deg, #0284c7, #4f46e5);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    body.dark-theme .title-box h1 {
+      background: linear-gradient(135deg, #38bdf8, #818cf8);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .badge {
+      background: rgba(2, 132, 199, 0.1);
+      color: #0284c7;
+      font-size: 0.75rem;
+      padding: 3px 8px;
+      border-radius: 12px;
+      border: 1px solid rgba(2, 132, 199, 0.3);
+      font-weight: 600;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .search-box {
+      position: relative;
+    }
+
+    .search-box input {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 8px 12px 8px 36px;
+      color: var(--text-main);
+      font-size: 0.85rem;
+      width: 180px;
+      transition: all 0.2s;
+    }
+
+    .search-box input:focus {
+      outline: none;
+      border-color: #0284c7;
+      box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.2);
+    }
+
+    .search-box i {
+      position: absolute;
+      left: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-muted);
+      font-size: 0.85rem;
+    }
+
+    .btn {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      color: var(--text-main);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.2s;
+    }
+
+    .btn:hover {
+      background: rgba(0, 0, 0, 0.05);
+      border-color: #94a3b8;
+    }
+
+    body.dark-theme .btn:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      color: white;
+      border: none;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+    }
+
+    .btn-primary:hover {
+      background: linear-gradient(135deg, #0369a1, #1d4ed8);
+      box-shadow: 0 4px 16px rgba(37, 99, 235, 0.4);
+    }
+
+    /* Category Filter Tabs */
+    .module-filters {
+      display: flex;
+      gap: 6px;
+      background: rgba(241, 245, 249, 0.9);
+      padding: 4px;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+    }
+
+    body.dark-theme .module-filters {
+      background: rgba(30, 41, 59, 0.6);
+    }
+
+    .filter-tab {
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .filter-tab:hover {
+      color: var(--text-main);
+    }
+
+    .filter-tab.active {
+      background: var(--card-bg);
+      color: var(--text-main);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+
+    /* Canvas Area */
+    #viewport {
+      width: 100vw;
+      height: 100vh;
+      position: relative;
+      cursor: grab;
+      overflow: hidden;
+      background-image: radial-gradient(rgba(100, 116, 139, 0.2) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+
+    #viewport:active {
+      cursor: grabbing;
+    }
+
+    #canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: 0 0;
+      min-width: 3200px;
+      min-height: 2800px;
+      padding: 50px;
+    }
+
+    /* SVG Relationship Lines */
+    #svg-connections {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .relation-line {
+      stroke: #64748b;
+      stroke-width: 1.6;
+      fill: none;
+      opacity: 0.75;
+      stroke-linejoin: round;
+      stroke-linecap: square;
+      transition: opacity 0.2s, stroke 0.2s, stroke-width 0.2s;
+    }
+
+    .relation-line.highlighted {
+      stroke: #0284c7;
+      stroke-width: 2.8;
+      opacity: 1 !important;
+      filter: drop-shadow(0 2px 4px rgba(2, 132, 199, 0.4));
+    }
+
+    .relation-line.dimmed {
+      opacity: 0.12;
+    }
+
+    /* Table Cards */
+    .table-card {
+      position: absolute;
+      width: 310px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+      z-index: 2;
+      user-select: none;
+      transition: box-shadow 0.2s, opacity 0.2s;
+    }
+
+    .table-card:hover, .table-card.highlighted-card {
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.18);
+      border-color: #0284c7;
+      z-index: 20;
+    }
+
+    .table-card.dimmed-card {
+      opacity: 0.25;
+    }
+
+    .table-header {
+      padding: 10px 14px;
+      border-top-left-radius: 9px;
+      border-top-right-radius: 9px;
+      font-weight: 700;
+      font-size: 0.9rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    .table-header .table-name {
+      font-family: 'JetBrains Mono', monospace;
+      letter-spacing: -0.2px;
+    }
+
+    /* Module Header Themes */
+    .group-user .table-header {
+      background: rgba(37, 99, 235, 0.12);
+      color: #1d4ed8;
+    }
+    .group-content .table-header {
+      background: rgba(5, 150, 105, 0.12);
+      color: #047857;
+    }
+    .group-interaction .table-header {
+      background: rgba(217, 119, 6, 0.12);
+      color: #b45309;
+    }
+    .group-admin .table-header {
+      background: rgba(220, 38, 38, 0.12);
+      color: #b91c1c;
+    }
+    .group-community .table-header {
+      background: rgba(124, 58, 237, 0.12);
+      color: #6d28d9;
+    }
+
+    body.dark-theme .group-user .table-header { color: #60a5fa; }
+    body.dark-theme .group-content .table-header { color: #34d399; }
+    body.dark-theme .group-interaction .table-header { color: #fbbf24; }
+    body.dark-theme .group-admin .table-header { color: #f87171; }
+    body.dark-theme .group-community .table-header { color: #c084fc; }
+
+    .table-desc {
+      padding: 7px 14px;
+      font-size: 0.73rem;
+      color: var(--text-muted);
+      background: rgba(0, 0, 0, 0.02);
+      border-bottom: 1px solid var(--card-border);
+      line-height: 1.35;
+    }
+
+    .column-list {
+      padding: 6px 0;
+    }
+
+    .column-item {
+      padding: 5px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      font-family: 'JetBrains Mono', monospace;
+      transition: background 0.15s;
+    }
+
+    .column-item:hover {
+      background: rgba(2, 132, 199, 0.08);
+    }
+
+    .col-name-container {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .key-icon {
+      font-size: 0.65rem;
+      width: 14px;
+      text-align: center;
+    }
+
+    .key-pk { color: var(--pk-color); }
+    .key-fk { color: var(--fk-color); }
+
+    .col-type {
+      color: var(--text-muted);
+      font-size: 0.72rem;
+    }
+
+    /* Zoom Controls */
+    .zoom-controls {
+      position: absolute;
+      bottom: 24px;
+      right: 24px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      z-index: 100;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.12);
+    }
+
+    .zoom-btn {
+      width: 32px;
+      height: 32px;
+      background: transparent;
+      border: none;
+      color: var(--text-main);
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .zoom-btn:hover {
+      background: rgba(0, 0, 0, 0.08);
+    }
+
+    .zoom-text {
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 0 8px;
+      min-width: 48px;
+      text-align: center;
+      color: var(--text-muted);
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="title-box">
+      <i class="fa-solid fa-database" style="color: #0284c7; font-size: 1.3rem;"></i>
+      <h1>Sơ đồ Cơ sở Dữ liệu PostgreSQL</h1>
+      <span class="badge">29 Bảng (Xuất ảnh Không Giật/Ẩn Nét)</span>
+    </div>
+
+    <div class="module-filters">
+      <div class="filter-tab active" data-group="all">Tất cả (29)</div>
+      <div class="filter-tab" data-group="user">User & Auth (6)</div>
+      <div class="filter-tab" data-group="content">Content & Lesson (4)</div>
+      <div class="filter-tab" data-group="interaction">Quiz & Log (6)</div>
+      <div class="filter-tab" data-group="admin">Admin & Safety (7)</div>
+      <div class="filter-tab" data-group="community">Community (6)</div>
+    </div>
+
+    <div class="controls">
+      <div class="search-box">
+        <i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="searchInput" placeholder="Tìm kiếm bảng/trường...">
+      </div>
+      <button class="btn" id="btnThemeToggle"><i class="fa-solid fa-moon"></i> Chế độ Tối</button>
+      <button class="btn" id="btnAutoLayout"><i class="fa-solid fa-table-cells-large"></i> Bố cục Ngang Rộng</button>
+      <button class="btn" id="btnFit"><i class="fa-solid fa-expand"></i> Căn vừa trang</button>
+      <button class="btn btn-primary" id="btnExport"><i class="fa-solid fa-download"></i> Xuất ảnh Nền Trắng HD (Chuẩn A4)</button>
+    </div>
+  </header>
+
+  <div id="viewport">
+    <div id="canvas">
+      <svg id="svg-connections">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#0284c7" />
+          </marker>
+          <marker id="arrow-default" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+          </marker>
+        </defs>
+      </svg>
+      <!-- Table Cards Container -->
+      <div id="cards-container"></div>
+    </div>
+  </div>
+
+  <div class="zoom-controls">
+    <button class="zoom-btn" id="btnZoomOut"><i class="fa-solid fa-minus"></i></button>
+    <span class="zoom-text" id="zoomValue">100%</span>
+    <button class="zoom-btn" id="btnZoomIn"><i class="fa-solid fa-plus"></i></button>
+    <button class="zoom-btn" id="btnReset"><i class="fa-solid fa-rotate-right"></i></button>
+  </div>
+
+  <script>
+    // Optimized Wide Landscape Layout Coordinates (5 rows, 6 columns across 2600px width)
+    const databaseSchema = [
+      // 1. User & Auth Module (Row 1: y = 50)
+      {
+        id: "profiles", name: "profiles", group: "user", icon: "fa-user",
+        desc: "Thông tin hồ sơ người dùng mở rộng auth.users", x: 40, y: 50,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "username", type: "text", unique: true },
+          { name: "role", type: "text" },
+          { name: "full_name", type: "text", null: true },
+          { name: "avatar_url", type: "text", null: true },
+          { name: "bio", type: "text", null: true },
+          { name: "is_active", type: "bool" },
+          { name: "contact_email", type: "text", null: true },
+          { name: "banned_until", type: "timestamptz", null: true },
+          { name: "comment_banned_until", type: "timestamptz", null: true },
+          { name: "is_comment_disabled", type: "bool", null: true },
+          { name: "updated_at", type: "timestamptz" }
+        ]
+      },
+      {
+        id: "role_applications", name: "role_applications", group: "user", icon: "fa-id-card",
+        desc: "Đơn xin nâng cấp vai trò Cộng tác viên", x: 440, y: 50,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "user_id", type: "uuid", fk: "profiles.id", null: true },
+          { name: "requested_role", type: "text" },
+          { name: "reason", type: "text" },
+          { name: "status", type: "text" },
+          { name: "application_code", type: "varchar", fk: "application_code_seq.date_str" },
+          { name: "ai_score", type: "int4", null: true },
+          { name: "reviewed_by", type: "uuid", fk: "profiles.id", null: true }
+        ]
+      },
+      {
+        id: "notifications", name: "notifications", group: "user", icon: "fa-bell",
+        desc: "Thông báo hệ thống và ứng dụng Mobile", x: 840, y: 50,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "user_id", type: "uuid", fk: "profiles.id" },
+          { name: "type", type: "text" },
+          { name: "title", type: "text" },
+          { name: "body", type: "text", null: true },
+          { name: "is_read", type: "bool" },
+          { name: "created_at", type: "timestamptz" }
+        ]
+      },
+      {
+        id: "follows", name: "follows", group: "user", icon: "fa-user-plus",
+        desc: "Theo dõi kênh của Creator", x: 1240, y: 50,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "follower_id", type: "uuid", fk: "profiles.id" },
+          { name: "following_id", type: "uuid", fk: "profiles.id" },
+          { name: "created_at", type: "timestamptz" }
+        ]
+      },
+      {
+        id: "email_otps", name: "email_otps", group: "user", icon: "fa-key",
+        desc: "Mã OTP xác thực tài khoản qua Email", x: 1640, y: 50,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "email", type: "text", fk: "profiles.contact_email" },
+          { name: "otp_code", type: "text" },
+          { name: "expires_at", type: "timestamptz" }
+        ]
+      },
+      {
+        id: "application_code_seq", name: "application_code_seq", group: "user", icon: "fa-list-ol",
+        desc: "Chuỗi sinh mã định danh đơn đăng ký", x: 2040, y: 50,
+        columns: [
+          { name: "date_str", type: "varchar", pk: true },
+          { name: "last_val", type: "int4" }
+        ]
+      },
+
+      // 2. Content & Lesson Module (Row 2: y = 500)
+      {
+        id: "topics", name: "topics", group: "content", icon: "fa-folder-tree",
+        desc: "Chủ đề học tập phân cấp", x: 180, y: 500,
+        columns: [
+          { name: "id", type: "int4", pk: true },
+          { name: "name", type: "text" },
+          { name: "description", type: "text", null: true },
+          { name: "parent_topic_id", type: "int4", fk: "topics.id", null: true }
+        ]
+      },
+      {
+        id: "audios", name: "audios", group: "content", icon: "fa-headphones",
+        desc: "Bài học audio chính trong hệ thống", x: 700, y: 500,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "title", type: "text" },
+          { name: "audio_url", type: "text" },
+          { name: "duration_seconds", type: "int4" },
+          { name: "topic_id", type: "int4", fk: "topics.id" },
+          { name: "creator_id", type: "uuid", fk: "profiles.id" },
+          { name: "is_approved", type: "bool" },
+          { name: "approved_by", type: "uuid", fk: "profiles.id", null: true },
+          { name: "listen_count", type: "int4" },
+          { name: "avg_rating", type: "numeric" }
+        ]
+      },
+      {
+        id: "playlists", name: "playlists", group: "content", icon: "fa-list-check",
+        desc: "Danh sách phát audio cá nhân & công khai", x: 1220, y: 500,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "owner_id", type: "uuid", fk: "profiles.id" },
+          { name: "name", type: "text" },
+          { name: "is_default_favorite", type: "bool" },
+          { name: "is_public", type: "bool" }
+        ]
+      },
+      {
+        id: "playlist_items", name: "playlist_items", group: "content", icon: "fa-music",
+        desc: "Liên kết bài học trong Playlist", x: 1740, y: 500,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "playlist_id", type: "uuid", fk: "playlists.id" },
+          { name: "lesson_id", type: "uuid", fk: "audios.id" },
+          { name: "order_index", type: "int4" }
+        ]
+      },
+
+      // 3. Quiz & Interactions Module (Row 3: y = 920)
+      {
+        id: "quiz_questions", name: "quiz_questions", group: "interaction", icon: "fa-circle-question",
+        desc: "Câu hỏi trắc nghiệm sau bài học", x: 40, y: 920,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "lesson_id", type: "uuid", fk: "audios.id" },
+          { name: "question_text", type: "text" },
+          { name: "options", type: "jsonb" },
+          { name: "correct_option_index", type: "int4" }
+        ]
+      },
+      {
+        id: "quiz_attempts", name: "quiz_attempts", group: "interaction", icon: "fa-square-check",
+        desc: "Lịch sử làm trắc nghiệm người dùng", x: 440, y: 920,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "user_id", type: "uuid", fk: "profiles.id" },
+          { name: "question_id", type: "uuid", fk: "quiz_questions.id" },
+          { name: "lesson_id", type: "uuid", fk: "audios.id" },
+          { name: "is_correct", type: "bool" }
+        ]
+      },
+      {
+        id: "listening_history", name: "listening_history", group: "interaction", icon: "fa-clock-rotate-left",
+        desc: "Nhật ký tiến trình nghe bài giảng audio", x: 840, y: 920,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "user_id", type: "uuid", fk: "profiles.id" },
+          { name: "lesson_id", type: "uuid", fk: "audios.id" },
+          { name: "listened_duration_seconds", type: "int4" },
+          { name: "completed", type: "bool" }
+        ]
+      },
+      {
+        id: "comments", name: "comments", group: "interaction", icon: "fa-comments",
+        desc: "Bình luận và phản hồi bài giảng", x: 1240, y: 920,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "lesson_id", type: "uuid", fk: "audios.id" },
+          { name: "user_id", type: "uuid", fk: "profiles.id" },
+          { name: "parent_comment_id", type: "uuid", fk: "comments.id", null: true },
+          { name: "content", type: "text" },
+          { name: "is_deleted", type: "bool" }
+        ]
+      },
+      {
+        id: "comment_interactions", name: "comment_interactions", group: "interaction", icon: "fa-thumbs-up",
+        desc: "Tương tác Thích/Không thích bình luận", x: 1640, y: 920,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "comment_id", type: "uuid", fk: "comments.id", null: true },
+          { name: "user_id", type: "uuid", fk: "profiles.id", null: true },
+          { name: "interaction_type", type: "text", null: true }
+        ]
+      },
+      {
+        id: "ratings", name: "ratings", group: "interaction", icon: "fa-star",
+        desc: "Đánh giá sao cho bài giảng audio", x: 2040, y: 920,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "lesson_id", type: "uuid", fk: "audios.id" },
+          { name: "user_id", type: "uuid", fk: "profiles.id" },
+          { name: "score", type: "int4" }
+        ]
+      },
+
+      // 4. Admin & Safety Module (Row 4: y = 1280)
+      {
+        id: "reports", name: "reports", group: "admin", icon: "fa-triangle-exclamation",
+        desc: "Báo cáo vi phạm nội dung bài học", x: 20, y: 1280,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "reporter_id", type: "uuid", fk: "profiles.id" },
+          { name: "lesson_id", type: "uuid", fk: "audios.id" },
+          { name: "reason", type: "text" },
+          { name: "status", type: "text" },
+          { name: "reviewed_by", type: "uuid", fk: "profiles.id", null: true }
+        ]
+      },
+      {
+        id: "comment_reports", name: "comment_reports", group: "admin", icon: "fa-flag",
+        desc: "Báo cáo vi phạm bình luận & AI duyệt", x: 370, y: 1280,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "comment_id", type: "uuid", fk: "comments.id", null: true },
+          { name: "reporter_id", type: "uuid", fk: "profiles.id", null: true },
+          { name: "reason", type: "text" },
+          { name: "ai_result", type: "jsonb", null: true },
+          { name: "action_taken", type: "text", null: true }
+        ]
+      },
+      {
+        id: "complaints", name: "complaints", group: "admin", icon: "fa-gavel",
+        desc: "Khiếu nại kiểm duyệt từ Content Creator", x: 720, y: 1280,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "complainant_id", type: "uuid", fk: "profiles.id" },
+          { name: "lesson_id", type: "uuid", fk: "audios.id" },
+          { name: "subject", type: "text" },
+          { name: "status", type: "text" },
+          { name: "resolved_by", type: "uuid", fk: "profiles.id", null: true }
+        ]
+      },
+      {
+        id: "user_violations", name: "user_violations", group: "admin", icon: "fa-shield-halved",
+        desc: "Ghi nhận vi phạm và điểm phạt người dùng", x: 1070, y: 1280,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "user_id", type: "uuid", fk: "profiles.id" },
+          { name: "comment_id", type: "uuid", fk: "comments.id", null: true },
+          { name: "report_id", type: "uuid", fk: "reports.id", null: true },
+          { name: "score", type: "int4" },
+          { name: "severity", type: "text" }
+        ]
+      },
+      {
+        id: "system_settings", name: "system_settings", group: "admin", icon: "fa-gear",
+        desc: "Cấu hình tham số vận hành hệ thống", x: 1420, y: 1280,
+        columns: [
+          { name: "key", type: "text", pk: true },
+          { name: "value", type: "jsonb" },
+          { name: "updated_by", type: "uuid", fk: "profiles.id", null: true }
+        ]
+      },
+      {
+        id: "pending_auto_replies", name: "pending_auto_replies", group: "admin", icon: "fa-robot",
+        desc: "Hàng chờ phản hồi tự động của Creator", x: 1770, y: 1280,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "lesson_id", type: "uuid", fk: "audios.id" },
+          { name: "creator_id", type: "uuid", fk: "profiles.id" },
+          { name: "comment_id", type: "uuid", fk: "comments.id" },
+          { name: "reply_text", type: "text" }
+        ]
+      },
+      {
+        id: "user_interaction_logs", name: "user_interaction_logs", group: "admin", icon: "fa-brain",
+        desc: "Nhật ký hành vi huấn luyện AI Gợi ý", x: 2120, y: 1280,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "user_id", type: "uuid", fk: "profiles.id" },
+          { name: "lesson_id", type: "uuid", fk: "audios.id" },
+          { name: "interaction_type", type: "text" },
+          { name: "interaction_data", type: "jsonb" }
+        ]
+      },
+
+      // 5. Community & Gamification Module (Row 5: y = 1600)
+      {
+        id: "communities", name: "communities", group: "community", icon: "fa-users-line",
+        desc: "Cộng đồng học tập âm thanh", x: 40, y: 1600,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "creator_id", type: "uuid", fk: "profiles.id", unique: true },
+          { name: "name", type: "text" },
+          { name: "total_points", type: "int4" },
+          { name: "level", type: "int4" },
+          { name: "tier", type: "text" }
+        ]
+      },
+      {
+        id: "community_members", name: "community_members", group: "community", icon: "fa-user-group",
+        desc: "Thành viên gia nhập Cộng đồng", x: 440, y: 1600,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "community_id", type: "uuid", fk: "communities.id" },
+          { name: "user_id", type: "uuid", fk: "profiles.id" },
+          { name: "role", type: "text" },
+          { name: "points_contributed", type: "int4" },
+          { name: "streak_count", type: "int4" }
+        ]
+      },
+      {
+        id: "community_missions", name: "community_missions", group: "community", icon: "fa-bullseye",
+        desc: "Nhiệm vụ học tập trong Cộng đồng", x: 840, y: 1600,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "community_id", type: "uuid", fk: "communities.id" },
+          { name: "lesson_id", type: "uuid", fk: "audios.id", null: true },
+          { name: "quiz_id", type: "uuid", fk: "quiz_questions.id", null: true },
+          { name: "points_reward", type: "int4" }
+        ]
+      },
+      {
+        id: "community_mission_completions", name: "community_mission_completions", group: "community", icon: "fa-trophy",
+        desc: "Lịch sử hoàn thành nhiệm vụ nhận XP", x: 1240, y: 1600,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "mission_id", type: "uuid", fk: "community_missions.id" },
+          { name: "user_id", type: "uuid", fk: "profiles.id" },
+          { name: "community_id", type: "uuid", fk: "communities.id" },
+          { name: "points_earned", type: "int4" }
+        ]
+      },
+      {
+        id: "community_seasons", name: "community_seasons", group: "community", icon: "fa-medal",
+        desc: "Mùa giải đua xếp hạng Cộng đồng", x: 1640, y: 1600,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "season_number", type: "int4" },
+          { name: "name", type: "text" },
+          { name: "status", type: "text" },
+          { name: "winner_community_id", type: "uuid", fk: "communities.id", null: true }
+        ]
+      },
+      {
+        id: "community_roadmaps", name: "community_roadmaps", group: "community", icon: "fa-route",
+        desc: "Lộ trình mở khóa chuỗi bài giảng", x: 2040, y: 1600,
+        columns: [
+          { name: "id", type: "uuid", pk: true },
+          { name: "community_id", type: "uuid", fk: "communities.id" },
+          { name: "title", type: "text" },
+          { name: "unlock_type", type: "text" },
+          { name: "prerequisite_roadmap_id", type: "uuid", fk: "community_roadmaps.id", null: true }
+        ]
+      }
+    ];
+
+    // Initial State
+    let scale = 0.50;
+    let panX = 30;
+    let panY = 50;
+    let isDragging = false;
+    let startX, startY;
+
+    const viewport = document.getElementById('viewport');
+    const canvas = document.getElementById('canvas');
+    const cardsContainer = document.getElementById('cards-container');
+    const svgConnections = document.getElementById('svg-connections');
+    const zoomValue = document.getElementById('zoomValue');
+
+    function updateTransform() {
+      canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+      zoomValue.textContent = `${Math.round(scale * 100)}%`;
+    }
+
+    // Render Cards
+    function renderDiagram() {
+      cardsContainer.innerHTML = '';
+
+      databaseSchema.forEach(table => {
+        const card = document.createElement('div');
+        card.className = `table-card group-${table.group}`;
+        card.id = `card-${table.id}`;
+        card.style.left = `${table.x}px`;
+        card.style.top = `${table.y}px`;
+
+        let colsHtml = '';
+        table.columns.forEach((col) => {
+          let keyIcon = '';
+          if (col.pk) {
+            keyIcon = `<i class="fa-solid fa-key key-icon key-pk" title="Primary Key"></i>`;
+          } else if (col.fk) {
+            keyIcon = `<i class="fa-solid fa-link key-icon key-fk" title="Foreign Key -> ${col.fk}"></i>`;
+          } else {
+            keyIcon = `<span class="key-icon"></span>`;
+          }
+
+          colsHtml += `
+            <div class="column-item" data-col-name="${col.name}">
+              <div class="col-name-container">
+                ${keyIcon}
+                <span>${col.name}</span>
+              </div>
+              <span class="col-type">${col.type}</span>
+            </div>
+          `;
+        });
+
+        card.innerHTML = `
+          <div class="table-header">
+            <span class="table-name"><i class="fa-solid ${table.icon} me-1"></i> ${table.name}</span>
+            <i class="fa-solid fa-grip-dots-vertical"></i>
+          </div>
+          <div class="table-desc">${table.desc}</div>
+          <div class="column-list">${colsHtml}</div>
+        `;
+
+        cardsContainer.appendChild(card);
+        makeCardDraggable(card, table);
+
+        // Hover Effect
+        card.addEventListener('mouseenter', () => highlightConnected(table.id));
+        card.addEventListener('mouseleave', clearHighlight);
+      });
+
+      drawRelationships();
+    }
+
+    function highlightConnected(activeTableId) {
+      const connectedTableIds = new Set([activeTableId]);
+
+      document.querySelectorAll('.relation-line').forEach(line => {
+        const source = line.dataset.source;
+        const target = line.dataset.target;
+
+        if (source === activeTableId || target === activeTableId) {
+          line.classList.add('highlighted');
+          line.classList.remove('dimmed');
+          line.setAttribute('marker-end', 'url(#arrow)');
+          connectedTableIds.add(source);
+          connectedTableIds.add(target);
+        } else {
+          line.classList.remove('highlighted');
+          line.classList.add('dimmed');
+          line.setAttribute('marker-end', 'url(#arrow-default)');
+        }
+      });
+
+      databaseSchema.forEach(t => {
+        const card = document.getElementById(`card-${t.id}`);
+        if (connectedTableIds.has(t.id)) {
+          card.classList.add('highlighted-card');
+          card.classList.remove('dimmed-card');
+        } else {
+          card.classList.remove('highlighted-card');
+          card.classList.add('dimmed-card');
+        }
+      });
+    }
+
+    function clearHighlight() {
+      document.querySelectorAll('.relation-line').forEach(line => {
+        line.classList.remove('highlighted', 'dimmed');
+        line.setAttribute('marker-end', 'url(#arrow-default)');
+      });
+      databaseSchema.forEach(t => {
+        const card = document.getElementById(`card-${t.id}`);
+        card.classList.remove('highlighted-card', 'dimmed-card');
+      });
+    }
+
+    function makeCardDraggable(card, table) {
+      let isCardDragging = false;
+      let cardStartX, cardStartY;
+
+      card.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        isCardDragging = true;
+        cardStartX = e.clientX;
+        cardStartY = e.clientY;
+        card.style.zIndex = 100;
+        e.stopPropagation();
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!isCardDragging) return;
+        const dx = (e.clientX - cardStartX) / scale;
+        const dy = (e.clientY - cardStartY) / scale;
+        table.x += dx;
+        table.y += dy;
+        card.style.left = `${table.x}px`;
+        card.style.top = `${table.y}px`;
+        cardStartX = e.clientX;
+        cardStartY = e.clientY;
+        drawRelationships();
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (isCardDragging) {
+          isCardDragging = false;
+          card.style.zIndex = 2;
+        }
+      });
+    }
+
+    // DRAW RELATIONSHIPS FOR LIVE INTERACTIVE CANVAS
+    function drawRelationships() {
+      const defs = svgConnections.querySelector('defs').outerHTML;
+      svgConnections.innerHTML = defs;
+      
+      let linkCount = 0;
+
+      databaseSchema.forEach(table => {
+        table.columns.forEach((col, colIdx) => {
+          if (col.fk) {
+            const [targetTableId, targetColName] = col.fk.split('.');
+            const targetTable = databaseSchema.find(t => t.id === targetTableId);
+            
+            if (targetTable) {
+              const sourceCard = document.getElementById(`card-${table.id}`);
+              const targetCard = document.getElementById(`card-${targetTable.id}`);
+              
+              if (sourceCard && targetCard) {
+                linkCount++;
+                const cardWidth = 310;
+                const headerHeight = 75;
+                const rowHeight = 28.5;
+
+                const sRowY = table.y + headerHeight + (colIdx * rowHeight) + 14;
+                let targetColIdx = targetTable.columns.findIndex(c => c.name === (targetColName || 'id'));
+                if (targetColIdx === -1) targetColIdx = 0;
+                const tRowY = targetTable.y + headerHeight + (targetColIdx * rowHeight) + 14;
+
+                let sX, sY, tX, tY, pathD;
+                const dx = targetTable.x - table.x;
+                const dy = targetTable.y - table.y;
+
+                if (Math.abs(dx) >= Math.abs(dy)) {
+                  if (dx > 0) {
+                    sX = table.x + cardWidth;
+                    sY = sRowY;
+                    tX = targetTable.x;
+                    tY = tRowY;
+                  } else {
+                    sX = table.x;
+                    sY = sRowY;
+                    tX = targetTable.x + cardWidth;
+                    tY = tRowY;
+                  }
+                  const laneOffset = ((linkCount % 9) - 4) * 12;
+                  const midX = sX + (tX - sX) * 0.5 + laneOffset;
+                  pathD = `M ${sX} ${sY} H ${midX} V ${tY} H ${tX}`;
+
+                } else {
+                  if (dy > 0) {
+                    sX = table.x + 155;
+                    sY = table.y + (sourceCard.offsetHeight || 250);
+                    tX = targetTable.x + 155;
+                    tY = targetTable.y;
+                  } else {
+                    sX = table.x + 155;
+                    sY = table.y;
+                    tX = targetTable.x + 155;
+                    tY = targetTable.y + (targetCard.offsetHeight || 250);
+                  }
+                  const laneOffset = ((linkCount % 9) - 4) * 12;
+                  const midY = sY + (tY - sY) * 0.5 + laneOffset;
+                  pathD = `M ${sX} ${sY} V ${midY} H ${tX} V ${tY}`;
+                }
+
+                const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                path.setAttribute('d', pathD);
+                path.setAttribute('class', 'relation-line');
+                path.setAttribute('data-source', table.id);
+                path.setAttribute('data-target', targetTable.id);
+                path.setAttribute('marker-end', 'url(#arrow-default)');
+                svgConnections.appendChild(path);
+              }
+            }
+          }
+        });
+      });
+    }
+
+    // Viewport Pan & Zoom
+    viewport.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.table-card')) return;
+      isDragging = true;
+      startX = e.clientX - panX;
+      startY = e.clientY - panY;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!isDragging) return;
+      panX = e.clientX - startX;
+      panY = e.clientY - startY;
+      updateTransform();
+    });
+
+    window.addEventListener('mouseup', () => isDragging = false);
+
+    viewport.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const zoomFactor = e.deltaY < 0 ? 1.08 : 0.92;
+      const newScale = Math.min(Math.max(scale * zoomFactor, 0.2), 2.5);
+      
+      const rect = viewport.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      
+      panX = mouseX - (mouseX - panX) * (newScale / scale);
+      panY = mouseY - (mouseY - panY) * (newScale / scale);
+      scale = newScale;
+      
+      updateTransform();
+    });
+
+    // Control Buttons
+    document.getElementById('btnZoomIn').onclick = () => { scale = Math.min(scale * 1.15, 2.5); updateTransform(); };
+    document.getElementById('btnZoomOut').onclick = () => { scale = Math.max(scale / 1.15, 0.2); updateTransform(); };
+    document.getElementById('btnReset').onclick = () => { scale = 0.50; panX = 30; panY = 50; updateTransform(); };
+    document.getElementById('btnFit').onclick = () => { scale = 0.48; panX = 20; panY = 50; updateTransform(); };
+
+    // Theme Toggle
+    const themeBtn = document.getElementById('btnThemeToggle');
+    themeBtn.onclick = () => {
+      document.body.classList.toggle('dark-theme');
+      const isDark = document.body.classList.contains('dark-theme');
+      themeBtn.innerHTML = isDark ? `<i class="fa-solid fa-sun"></i> Chế độ Sáng` : `<i class="fa-solid fa-moon"></i> Chế độ Tối`;
+    };
+
+    // Auto Layout Button
+    document.getElementById('btnAutoLayout').onclick = () => {
+      databaseSchema.forEach(table => {
+        if (table.group === "user") table.y = 50;
+        if (table.group === "content") table.y = 500;
+        if (table.group === "interaction") table.y = 920;
+        if (table.group === "admin") table.y = 1280;
+        if (table.group === "community") table.y = 1600;
+      });
+      renderDiagram();
+    };
+
+    // Search Filter
+    document.getElementById('searchInput').addEventListener('input', (e) => {
+      const q = e.target.value.toLowerCase().trim();
+      databaseSchema.forEach(table => {
+        const card = document.getElementById(`card-${table.id}`);
+        const matchesTable = table.name.toLowerCase().includes(q) || table.desc.toLowerCase().includes(q);
+        const matchesCol = table.columns.some(c => c.name.toLowerCase().includes(q));
+        
+        if (q === '' || matchesTable || matchesCol) {
+          card.style.display = 'block';
+          card.style.opacity = '1';
+        } else {
+          card.style.opacity = '0.15';
+        }
+      });
+    });
+
+    // Module Filters
+    document.querySelectorAll('.filter-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.filter-tab').forEach(t => t.classList.remove('active'));
+        tab.classList.add('active');
+        const grp = tab.dataset.group;
+
+        databaseSchema.forEach(table => {
+          const card = document.getElementById(`card-${table.id}`);
+          if (grp === 'all' || table.group === grp) {
+            card.style.display = 'block';
+            card.style.opacity = '1';
+          } else {
+            card.style.opacity = '0.15';
+          }
+        });
+      });
+    });
+
+    // 100% OFF-SCREEN CONTAINER CLONING EXPORT
+    // FIXES LIVE VIEWPORT ZOOM/JUMP & PREVENTS ANY HIDDEN/CLIPPED SVG LINES
+    document.getElementById('btnExport').onclick = () => {
+      const exportBtn = document.getElementById('btnExport');
+      exportBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang xuất ảnh Nền Trắng HD...`;
+
+      // 1. Calculate tight bounding box around all cards
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      
+      databaseSchema.forEach(table => {
+        const card = document.getElementById(`card-${table.id}`);
+        if (card && card.style.display !== 'none' && card.style.opacity !== '0.15') {
+          const w = card.offsetWidth || 310;
+          const h = card.offsetHeight || 300;
+          minX = Math.min(minX, table.x);
+          minY = Math.min(minY, table.y);
+          maxX = Math.max(maxX, table.x + w);
+          maxY = Math.max(maxY, table.y + h);
+        }
+      });
+
+      const padding = 120;
+      const contentWidth = (maxX - minX) + (padding * 2);
+      const contentHeight = (maxY - minY) + (padding * 2);
+      const shiftX = padding - minX;
+      const shiftY = padding - minY;
+
+      // 2. Create off-screen container so LIVE viewport NEVER jumps or zooms!
+      const offscreenContainer = document.createElement('div');
+      offscreenContainer.style.position = 'fixed';
+      offscreenContainer.style.left = '-9999px';
+      offscreenContainer.style.top = '-9999px';
+      offscreenContainer.style.width = `${contentWidth}px`;
+      offscreenContainer.style.height = `${contentHeight}px`;
+      offscreenContainer.style.backgroundColor = '#ffffff';
+
+      const cloneCanvas = document.createElement('div');
+      cloneCanvas.style.position = 'relative';
+      cloneCanvas.style.width = `${contentWidth}px`;
+      cloneCanvas.style.height = `${contentHeight}px`;
+      cloneCanvas.style.backgroundColor = '#ffffff';
+
+      // SVG Connections for Clone
+      const cloneSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      cloneSvg.setAttribute('width', contentWidth);
+      cloneSvg.setAttribute('height', contentHeight);
+      cloneSvg.style.position = 'absolute';
+      cloneSvg.style.top = '0';
+      cloneSvg.style.left = '0';
+      cloneSvg.style.pointerEvents = 'none';
+
+      cloneCanvas.appendChild(cloneSvg);
+
+      // Copy cards into clone with shifted positions
+      databaseSchema.forEach(table => {
+        const origCard = document.getElementById(`card-${table.id}`);
+        if (origCard && origCard.style.display !== 'none' && origCard.style.opacity !== '0.15') {
+          const clonedCard = origCard.cloneNode(true);
+          clonedCard.style.left = `${table.x + shiftX}px`;
+          clonedCard.style.top = `${table.y + shiftY}px`;
+          clonedCard.style.transform = 'none';
+          clonedCard.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.08)';
+          cloneCanvas.appendChild(clonedCard);
+        }
+      });
+
+      // Draw 100% precise orthogonal lines inside cloneSvg
+      let linkCount = 0;
+      databaseSchema.forEach(table => {
+        table.columns.forEach((col, colIdx) => {
+          if (col.fk) {
+            const [targetTableId, targetColName] = col.fk.split('.');
+            const targetTable = databaseSchema.find(t => t.id === targetTableId);
+            if (targetTable) {
+              linkCount++;
+              const cardWidth = 310;
+              const headerHeight = 75;
+              const rowHeight = 28.5;
+
+              const sX_base = table.x + shiftX;
+              const sY_base = table.y + shiftY;
+              const tX_base = targetTable.x + shiftX;
+              const tY_base = targetTable.y + shiftY;
+
+              const sRowY = sY_base + headerHeight + (colIdx * rowHeight) + 14;
+
+              let targetColIdx = targetTable.columns.findIndex(c => c.name === (targetColName || 'id'));
+              if (targetColIdx === -1) targetColIdx = 0;
+              const tRowY = tY_base + headerHeight + (targetColIdx * rowHeight) + 14;
+
+              let sX, sY, tX, tY, pathD;
+              const dx = targetTable.x - table.x;
+              const dy = targetTable.y - table.y;
+
+              if (Math.abs(dx) >= Math.abs(dy)) {
+                if (dx > 0) {
+                  sX = sX_base + cardWidth;
+                  sY = sRowY;
+                  tX = tX_base;
+                  tY = tRowY;
+                } else {
+                  sX = sX_base;
+                  sY = sRowY;
+                  tX = tX_base + cardWidth;
+                  tY = tRowY;
+                }
+                const laneOffset = ((linkCount % 9) - 4) * 12;
+                const midX = sX + (tX - sX) * 0.5 + laneOffset;
+                pathD = `M ${sX} ${sY} H ${midX} V ${tY} H ${tX}`;
+              } else {
+                if (dy > 0) {
+                  sX = sX_base + 155;
+                  sY = sY_base + 250;
+                  tX = tX_base + 155;
+                  tY = tY_base;
+                } else {
+                  sX = sX_base + 155;
+                  sY = sY_base;
+                  tX = tX_base + 155;
+                  tY = tY_base + 250;
+                }
+                const laneOffset = ((linkCount % 9) - 4) * 12;
+                const midY = sY + (tY - sY) * 0.5 + laneOffset;
+                pathD = `M ${sX} ${sY} V ${midY} H ${tX} V ${tY}`;
+              }
+
+              const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+              path.setAttribute('d', pathD);
+              path.setAttribute('stroke', '#475569');
+              path.setAttribute('stroke-width', '1.8');
+              path.setAttribute('fill', 'none');
+              path.setAttribute('stroke-linejoin', 'round');
+              cloneSvg.appendChild(path);
+            }
+          }
+        });
+      });
+
+      offscreenContainer.appendChild(cloneCanvas);
+      document.body.appendChild(offscreenContainer);
+
+      setTimeout(() => {
+        html2canvas(cloneCanvas, {
+          backgroundColor: '#ffffff',
+          scale: 2.2,
+          width: contentWidth,
+          height: contentHeight,
+          useCORS: true
+        }).then(cvs => {
+          const link = document.createElement('a');
+          link.download = 'database_diagram.png';
+          link.href = cvs.toDataURL('image/png');
+          link.click();
+
+          // Remove offscreen container
+          document.body.removeChild(offscreenContainer);
+
+          exportBtn.innerHTML = `<i class="fa-solid fa-download"></i> Xuất ảnh Nền Trắng HD (Chuẩn A4)`;
+        });
+      }, 300);
+    };
+
+    // Initial setup
+    renderDiagram();
+    updateTransform();
+  </script>
+</body>
+</html>

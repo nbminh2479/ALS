@@ -60,12 +60,14 @@ class VoiceAssistantResult {
     required this.intent,
     required this.parameters,
     required this.speechResponse,
+    this.userTranscript = '',
     this.actions = const [],
   });
 
   final String intent;
   final Map<String, dynamic> parameters;
   final String speechResponse;
+  final String userTranscript;
   final List<VoiceAssistantResult> actions;
 
   factory VoiceAssistantResult.fromJson(Map<String, dynamic> json) {
@@ -76,16 +78,34 @@ class VoiceAssistantResult {
           .toList();
     }
 
+    final params = Map<String, dynamic>.from((json['parameters'] as Map<String, dynamic>?) ?? {});
+    json.forEach((key, value) {
+      if (key != 'actions' && key != 'intent' && key != 'speech_response' && value != null) {
+        params[key] = value;
+      }
+    });
+
+    final transcript = (json['user_transcript'] ??
+            json['transcript'] ??
+            json['recognized_text'] ??
+            json['query'] ??
+            json['text'] ??
+            params['transcript'] ??
+            params['query'] ??
+            '')
+        .toString();
+
     return VoiceAssistantResult(
       intent: (json['intent'] ?? 'qa').toString(),
-      parameters: (json['parameters'] as Map<String, dynamic>?) ?? {},
-      speechResponse: (json['speech_response'] ?? '').toString(),
+      parameters: params,
+      speechResponse: (json['speech_response'] ?? json['speech'] ?? '').toString(),
+      userTranscript: transcript,
       actions: actionList,
     );
   }
 
   @override
-  String toString() => 'VoiceAssistantResult(intent=$intent, params=$parameters, speech=$speechResponse, actionsCount=${actions.length})';
+  String toString() => 'VoiceAssistantResult(intent=$intent, transcript="$userTranscript", params=$parameters, speech=$speechResponse, actionsCount=${actions.length})';
 }
 
 /// Kết quả lỗi rate-limit.
@@ -106,53 +126,22 @@ class VoiceCommandService {
 
   static final VoiceCommandService instance = VoiceCommandService._();
 
-  /// URL mặc định của Next.js server.
-  static const String _serverUrlDefine = String.fromEnvironment(
-    'VOICE_SERVER_URL',
-    defaultValue: '',
-  );
-
-  static const Duration _requestTimeout = Duration(milliseconds: 10000);
+  static const Duration _requestTimeout = Duration(milliseconds: 25000);
 
   // Persistent HTTP client để tái sử dụng kết nối (Keep-Alive)
   final http.Client _client = http.Client();
 
-  // Cache URL hoạt động gần nhất để tối ưu tốc độ kết nối
-  String? _lastWorkingBaseUrl;
-
   /// Tự động xác định base URL dựa trên platform.
   List<String> get _baseUrls {
-    final defined = _serverUrlDefine.trim();
-    if (defined.isNotEmpty && !defined.contains('als-voice-server.vercel.app')) {
-      return [defined];
-    }
+    const primaryUrl = 'https://als-ai-voice.vercel.app';
 
-    final urls = <String>[];
-
-    // Ưu tiên Vercel Server mới đã được nâng cấp đầy đủ API Assistant
-    urls.add('https://als-rho.vercel.app');
-
-    // Chỉ giữ _lastWorkingBaseUrl nếu không phải là server cũ đã ngưng hỗ trợ
-    if (_lastWorkingBaseUrl != null &&
-        !_lastWorkingBaseUrl!.contains('als-voice-server.vercel.app') &&
-        !urls.contains(_lastWorkingBaseUrl)) {
-      urls.insert(0, _lastWorkingBaseUrl!);
-    }
-
-    final defaultUrls = <String>[
+    return [
+      primaryUrl,
       if (defaultTargetPlatform == TargetPlatform.android)
         'http://10.0.2.2:3000'
       else
         'http://127.0.0.1:3000',
     ];
-
-    for (final url in defaultUrls) {
-      if (!urls.contains(url)) {
-        urls.add(url);
-      }
-    }
-
-    return urls;
   }
 
   /// Gửi yêu cầu GET nhẹ nhàng để hâm nóng (warm up) server Vercel (tránh Cold Start)
@@ -303,9 +292,6 @@ class VoiceCommandService {
               : response.body;
           throw HttpException(cleanMsg);
         }
-
-        // Cache lại URL hoạt động tốt
-        _lastWorkingBaseUrl = baseUrl;
 
         return jsonDecode(response.body) as Map<String, dynamic>;
       } on RateLimitError {

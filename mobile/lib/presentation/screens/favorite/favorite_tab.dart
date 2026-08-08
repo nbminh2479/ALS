@@ -8,6 +8,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../accessibility/app_context_collector.dart';
 import '../../../data/models/playlist_model.dart';
 import '../../../core/services/supabase_service.dart';
+import '../../widgets/skeleton_loading.dart';
 import '../playlist/playlist_detail_screen.dart';
 
 /// Tab Yêu thích — Hiển thị các Danh sách phát và tạo danh sách phát mới.
@@ -49,14 +50,13 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
   @override
   void initState() {
     super.initState();
-    AppContextCollector.instance.setCurrentScreen('favorite_tab');
     FavoriteTab.refreshNotifier.addListener(_onRefreshSignal);
     _loadPlaylists();
   }
 
   void _onRefreshSignal() {
     if (mounted) {
-      _loadPlaylists();
+      _loadPlaylists(forceFetch: true);
     }
   }
 
@@ -66,7 +66,7 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
     super.dispose();
   }
 
-  Future<void> _loadPlaylists() async {
+  Future<void> _loadPlaylists({bool forceFetch = false}) async {
     final userId = SupabaseService.currentUserId;
     if (userId == null) {
       setState(() {
@@ -76,8 +76,8 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
       return;
     }
 
-    // Nếu đã có dữ liệu trong cache và không có thay đổi (isDirty == false) -> Không cần load lại từ Supabase
-    if (FavoriteTab._cachedPlaylists != null && !FavoriteTab.isDirty) {
+    // Nếu không ép buộc fetch mới (forceFetch == false) và cache còn sạch (isDirty == false) -> Dùng cache
+    if (!forceFetch && FavoriteTab._cachedPlaylists != null && !FavoriteTab.isDirty) {
       if (mounted) {
         setState(() {
           _playlists = List.from(FavoriteTab._cachedPlaylists!);
@@ -103,18 +103,32 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
           .order('created_at', ascending: false);
 
       final rawList = List<Map<String, dynamic>>.from(response as List);
+      final playlistIds = rawList
+          .map((j) => j['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toList();
+
+      // Batch query đếm bài học cho tất cả playlist trong 1 câu SQL duy nhất
+      final itemCountsMap = <String, int>{};
+      if (playlistIds.isNotEmpty) {
+        final countRes = await SupabaseService.client
+            .from('playlist_items')
+            .select('playlist_id')
+            .inFilter('playlist_id', playlistIds);
+
+        for (final row in List<Map<String, dynamic>>.from(countRes as List)) {
+          final pId = row['playlist_id']?.toString() ?? '';
+          if (pId.isNotEmpty) {
+            itemCountsMap[pId] = (itemCountsMap[pId] ?? 0) + 1;
+          }
+        }
+      }
+
       final items = <PlaylistModel>[];
 
       for (final json in rawList) {
         final playlistId = json['id']?.toString() ?? '';
-        int itemCount = 0;
-        if (playlistId.isNotEmpty) {
-          final countRes = await SupabaseService.client
-              .from('playlist_items')
-              .select('id')
-              .eq('playlist_id', playlistId);
-          itemCount = (countRes as List).length;
-        }
+        final itemCount = itemCountsMap[playlistId] ?? 0;
 
         final model = PlaylistModel.fromJson(json);
         items.add(
@@ -365,7 +379,7 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
       TextDirection.ltr,
     );
 
-    final result = await Navigator.of(context).push<bool>(
+    await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => PlaylistDetailScreen(
           playlistId: playlist.id,
@@ -375,9 +389,8 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
       ),
     );
 
-    if (result == true) {
-      _loadPlaylists();
-    }
+    FavoriteTab.markDirty();
+    _loadPlaylists(forceFetch: true);
   }
 
   @override
@@ -386,7 +399,7 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
     final textTheme = Theme.of(context).textTheme;
 
     return RefreshIndicator(
-      onRefresh: _loadPlaylists,
+      onRefresh: () => _loadPlaylists(forceFetch: true),
       color: _amberDark,
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -405,22 +418,7 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
 
   Widget _buildContent(TextTheme textTheme, double contentWidth) {
     if (_isLoading) {
-      return Center(
-        child: Semantics(
-          label: 'Đang tải danh sách phát',
-          child: const Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              CircularProgressIndicator(color: _yellowPrimary, strokeWidth: 3),
-              SizedBox(height: 16),
-              Text(
-                'Đang tải danh sách phát...',
-                style: TextStyle(color: Colors.grey, fontWeight: FontWeight.w500),
-              ),
-            ],
-          ),
-        ),
-      );
+      return const FavoriteTabSkeleton();
     }
 
     if (_error != null) {

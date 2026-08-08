@@ -23,10 +23,19 @@ function AuthBanner() {
     );
   }
   if (callbackError) {
+    let errorMsg = "Xác thực thất bại. Vui lòng thử lại hoặc yêu cầu gửi lại link.";
+    if (callbackError === "unauthorized_role") {
+      errorMsg = "Tài khoản của bạn chưa được cấp quyền truy cập Website. Vui lòng nộp đơn ứng tuyển và chờ Admin phê duyệt.";
+    } else if (callbackError === "account_disabled") {
+      errorMsg = "Tài khoản đã bị vô hiệu hóa. Liên hệ quản trị viên.";
+    } else if (callbackError === "account_suspended") {
+      errorMsg = "Tài khoản đang bị tạm khóa. Liên hệ quản trị viên.";
+    }
+
     return (
       <div className="mb-4 p-3 rounded-lg text-sm font-medium"
         style={{ background: "rgba(239, 68, 68, 0.1)", color: "#f87171", border: "1px solid rgba(248, 113, 113, 0.2)" }}>
-        Xác thực thất bại. Vui lòng thử lại hoặc yêu cầu gửi lại link.
+        {errorMsg}
       </div>
     );
   }
@@ -78,8 +87,8 @@ export default function LoginPage() {
       <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-cyan-500 to-blue-500"></div>
 
       <div className="flex justify-center mb-6">
-        <div className="w-12 h-12 bg-cyan-900/40 rounded-xl flex items-center justify-center border border-cyan-500/20 shadow-[0_0_15px_rgba(8,145,178,0.3)]">
-          <Activity className="w-7 h-7 text-cyan-400" />
+        <div className="w-14 h-14 bg-white/10 rounded-2xl flex items-center justify-center border border-amber-400/30 shadow-[0_0_20px_rgba(234,179,8,0.2)] overflow-hidden p-0.5">
+          <img src="/audify-logo.png" alt="Audify Logo" className="w-full h-full object-cover rounded-xl" />
         </div>
       </div>
 
@@ -87,7 +96,7 @@ export default function LoginPage() {
         Đăng nhập
       </h2>
       <p className="text-sm text-gray-400 text-center mb-8">
-        Hệ thống học tập hỗ trợ người khiếm thị ALS
+        Hệ thống học tập hỗ trợ người khiếm thị Audify
       </p>
 
       {/* Thông báo từ URL (verified, error) */}

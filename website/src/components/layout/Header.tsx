@@ -43,7 +43,7 @@ export default function Header({ role, username, fullName, avatarUrl }: HeaderPr
         
       if (data) {
         setNotifications(data);
-        setUnreadCount(data.filter(n => !n.is_read).length);
+        setUnreadCount(data.filter((n: any) => !n.is_read).length);
       }
     }
     

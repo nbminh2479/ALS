@@ -37,6 +37,8 @@ class VolumeButtonDetector {
   static final List<VolumeButtonDetector> _instances = [];
   static bool _isGlobalMethodChannelSetup = false;
 
+  static DateTime? _lastActivationTime;
+
   static void _setupGlobalMethodChannel() {
     if (_isGlobalMethodChannelSetup) return;
     _isGlobalMethodChannelSetup = true;
@@ -46,6 +48,13 @@ class VolumeButtonDetector {
       final current = _instances.last;
 
       if (call.method == 'onVoiceCommandActivated') {
+        final now = DateTime.now();
+        if (_lastActivationTime != null &&
+            now.difference(_lastActivationTime!) < const Duration(milliseconds: 350)) {
+          debugPrint('[VolumeButtonDetector] Rapid activation spam debounced');
+          return;
+        }
+        _lastActivationTime = now;
         current._hasActivated = true;
         HapticFeedback.heavyImpact();
         current.onActivated();

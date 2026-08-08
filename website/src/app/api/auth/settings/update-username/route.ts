@@ -35,7 +35,14 @@ export async function POST(request: Request) {
     }
 
     // Must have a contact email to change username, and OTP must be sent to that email
-    const verificationEmail = profile.contact_email || user.email;
+    const verificationEmail = (profile.contact_email && !profile.contact_email.endsWith("@als.internal"))
+      ? profile.contact_email
+      : null;
+
+    if (!verificationEmail) {
+      return NextResponse.json({ error: "Bạn cần liên kết email cá nhân trước khi đổi username" }, { status: 400 });
+    }
+
     if (email !== verificationEmail) {
       return NextResponse.json({ error: "Email không khớp với tài khoản" }, { status: 400 });
     }

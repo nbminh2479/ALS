@@ -1,0 +1,47 @@
+@startuml voice_sequence_diagram
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 10
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam sequenceArrowThickness 1.8
+skinparam sequenceGroupBorderColor #0284C7
+skinparam sequenceGroupBackgroundColor #F0F9FF
+skinparam ParticipantBorderColor #1E293B
+skinparam ParticipantBackgroundColor #E2E8F0
+
+title <b>SƠ ĐỒ TUẦN TỰ: CƠ CHẾ ĐIỀU KHIỂN GIỌNG NÓI 2 LUỒNG (ALS VOICE ENGINE)</b>
+
+actor "Người khiếm thị" as User #E0F2FE
+participant "Mobile App\n(Flutter)" as Mobile #FEF3C7
+participant "Máy chủ Trung gian\n(Backend API)" as Server #DCFCE7
+participant "Google Gemini AI\n(LLM Engine)" as Gemini #F3E8FF
+
+== 1. KÍCH HOẠT & CHUYỂN ĐỔI GIỌNG NÓI ==
+User -> Mobile: Giữ phím Volume Down 1.5s
+Mobile -> Mobile: Rung Haptic + Phát Earcon bắt đầu nghe
+User -> Mobile: Nói câu lệnh chỉ thị giọng nói
+Mobile -> Mobile: Chuyển giọng nói thành văn bản (Speech-to-Text)
+
+== 2. BỨC TƯỜNG KIỂM TRA CỤC BỘ (LOCAL FAST-PATH) ==
+Mobile -> Mobile: Kiểm tra từ khóa thiết lập sẵn\n(Ví dụ: "mở lịch sử", "thoát app", "tạm dừng")
+
+alt [TRƯỜNG HỢP A: Khớp từ khóa cục bộ]
+    Mobile -> Mobile: Kích hoạt ngay hành động (0ms latency, 0 token)
+    Mobile -> User: Phản hồi rung + Đọc to kết quả (TTS)
+
+else [TRƯỜNG HỢP B: Câu lệnh tự nhiên phức tạp]
+    == 3. GỬI LÊN SERVER & XỬ LÝ GEMINI AI ==
+    Mobile -> Server: Gửi đoạn Text + Ngữ cảnh màn hình hiện tại
+    Server -> Gemini: Gửi Prompt kèm Luật ép kiểu bắt buộc (JSON Schema)
+    Gemini -> Gemini: Phân tích ngữ cảnh & Nhận diện ý định
+    Gemini --> Server: Trả về dữ liệu chuẩn JSON\n{"intent": "...", "actions": [...], "speechResponse": "..."}
+    Server --> Mobile: Chuyển tiếp gói tin JSON về điện thoại
+
+    == 4. THỰC THI & PHẢN HỒI ĐA GIÁC QUAN ==
+    Mobile -> Mobile: Đọc cấu trúc JSON & VoiceActionExecutor thực thi
+    Mobile -> User: Rung Haptic + Đọc to câu trả lời (TTS)
+end
+
+@enduml

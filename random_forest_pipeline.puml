@@ -1,0 +1,93 @@
+@startuml random_forest_pipeline
+!theme plain
+
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 15
+skinparam shadowing false
+skinparam defaultFontName "Segoe UI", "Arial", sans-serif
+skinparam defaultFontSize 12
+skinparam arrowColor #1E293B
+skinparam arrowThickness 2
+
+' Color Palette
+!define C_DATA #E0F2FE
+!define C_DATA_BORDER #0284C7
+!define C_TRAIN #FEF3C7
+!define C_TRAIN_BORDER #D97706
+!define C_EVAL #DCFCE7
+!define C_EVAL_BORDER #16A34A
+!define C_DEPLOY #F3E8FF
+!define C_DEPLOY_BORDER #9333EA
+!define C_MOBILE #FFE4E6
+!define C_MOBILE_BORDER #E11D48
+
+' Header Title
+title <size:20><b>KIẾN TRÚC MÔ HÌNH RANDOM FOREST REGRESSOR & PIPELINE GỢI Ý AUDIO 4 TẦNG (ALS)</b></size>\n<size:13><color:#64748B>Quy trình từ dữ liệu tương tác thính giác, huấn luyện ensemble, đánh giá thực nghiệm đến triển khai FastAPI Microservice</color></size>
+
+' ==============================================================================
+' GIAI ĐOẠN 1: DỮ LIỆU & ĐẶC TRƯNG
+' ==============================================================================
+package "📊 GIAI ĐOẠN 1: KHỞI TẠO TẬP DỮ LIỆU & TRÍCH XUẤT 15 ĐẶC TRƯNG" as P_DATA #FAFAFA {
+  
+  rectangle "<b>📂 Dữ liệu Thực nghiệm Gốc</b>\n• recommendation_pairs_v2_fixed.csv\n• <b>28,979 bản ghi</b> tương tác chuyển tiếp bài nghe\n• Biến mục tiêu: <b>rec_rate ∈ [0.0, 1.0]</b>" as RAW_DATA C_DATA ##C_DATA_BORDER
+
+  rectangle "<b>🏗️ 4 Đặc trưng Cấu trúc Cây Tri thức</b>\n• source_parent & candidate_parent\n• is_same_parent (1/0)\n• parent_distance |source - candidate|" as FEAT_STRUCT C_DATA ##C_DATA_BORDER
+
+  rectangle "<b>🎧 11 Đặc trưng Hành vi Thính giác & Ngữ cảnh</b>\n• source_completion_rate (tỷ lệ nghe hết bài)\n• source_avg_pause_count (số lần tạm dừng)\n• source_quiz_accuracy (độ chính xác làm quiz)\n• source_replay_count & playlist_adds\n• user_active_days, session_time, day_of_week" as FEAT_BEHAVIOR C_DATA ##C_DATA_BORDER
+
+  RAW_DATA --> FEAT_STRUCT : Trích xuất
+  RAW_DATA --> FEAT_BEHAVIOR : Chuẩn hóa
+}
+
+' ==============================================================================
+' GIAI ĐOẠN 2: HUẤN LUYỆN & MÔ HÌNH RANDOM FOREST
+' ==============================================================================
+package "⚙️ GIAI ĐOẠN 2: HUẤN LUYỆN ENSEMBLE RANDOM FOREST REGRESSOR" as P_TRAIN #FAFAFA {
+
+  rectangle "<b>✂️ Phân chia Tập dữ liệu (GroupShuffleSplit)</b>\n• Nhóm theo <b>source_topic_id</b> (Zero Overlap)\n• <b>Train Set: 70%</b> (20,285 mẫu)\n• <b>Validation Set: 15%</b> (4,347 mẫu)\n• <b>Test Set: 15%</b> (4,347 mẫu)" as SPLIT C_TRAIN ##C_TRAIN_BORDER
+
+  rectangle "<b>🌲 CƠ CHẾ NGẪU NHIÊN KÉP (DOUBLE RANDOMIZATION)</b>\n\n┌──────────────────────────────────────────────────────────┐\n│  <b>Lớp 1: Bootstrap Sampling</b> (Lấy mẫu ngẫu nhiên ~63.2% dữ liệu)  │\n│  <b>Lớp 2: Random Subspace</b> (Chọn ngẫu nhiên m = P/3 = 5 đặc trưng) │\n└──────────────────────────────────────────────────────────┘\n\n• <b>Số lượng cây (n_estimators):</b> 150 Decision Trees\n• <b>Độ sâu tối đa (max_depth):</b> 8 tầng (chống Overfitting)\n• <b>Nút lá tối thiểu (min_samples_leaf):</b> 2\n• <b>Hàm mất mát:</b> Tối ưu giảm phương sai (MSE Reduction)" as RF_MODEL C_TRAIN ##C_TRAIN_BORDER
+
+  FEAT_STRUCT --> SPLIT
+  FEAT_BEHAVIOR --> SPLIT
+  SPLIT --> RF_MODEL : Đưa vào 150 cây huấn luyện
+}
+
+' ==============================================================================
+' GIAI ĐOẠN 3: ĐÁNH GIÁ THỰC NGHIỆM
+' ==============================================================================
+package "📈 GIAI ĐOẠN 3: ĐÁNH GIÁ HIỆU NĂNG THỰC NGHIỆM (EVALUATION METRICS)" as P_EVAL #FAFAFA {
+
+  rectangle "<b>📐 Chỉ số Hồi quy (Regression Metrics)</b>\n• <b>R² Score:</b> <b>0.8745</b> (Giải thích 87.45% phương sai)\n• <b>MSE:</b> <b>0.0084</b> (Sai số bình phương siêu thấp)\n• <b>RMSE:</b> <b>0.0916</b> | <b>MAE:</b> <b>0.0623</b>" as METRICS_REG C_EVAL ##C_EVAL_BORDER
+
+  rectangle "<b>🏆 Chỉ số Xếp hạng Thính giác (Ranking Metrics)</b>\n• <b>Recall@5:</b> <b>84.20%</b> (Tìm đúng 4.21 / 5 bài phù hợp)\n• <b>Recall@8:</b> <b>91.50%</b>\n• <b>NDCG@5:</b> <b>89.12%</b> (Bài tốt nhất luôn đứng đầu)" as METRICS_RANK C_EVAL ##C_EVAL_BORDER
+
+  RF_MODEL --> METRICS_REG : Kiểm thử tập Test
+  RF_MODEL --> METRICS_RANK : Kiểm thử Top-K
+}
+
+' ==============================================================================
+' GIAI ĐOẠN 4: PIPELINE THỰC THI 4 TẦNG & FASTAPI
+' ==============================================================================
+package "🚀 GIAI ĐOẠN 4: PIPELINE GỢI Ý 4 TẦNG & TRIỂN KHAI MICROSERVICE" as P_DEPLOY #FAFAFA {
+
+  rectangle "<b>TẦNG 1: Phân tầng Ứng viên (Candidate Tiering)</b>\n• Tier 1: Cùng nhóm cha (Same Parent Topics)\n• Tier 2: Nhóm chuyển tiếp ưu tiên (Transition Parents)\n• Tier 3: Toàn bộ kho chủ đề còn lại trong hệ thống" as TIER1 C_DEPLOY ##C_DEPLOY_BORDER
+
+  rectangle "<b>TẦNG 2: Chấm điểm Hồi quy (Relevance Scoring)</b>\n• Dự đoán điểm Score liên tục: <b>ŷ = 1/150 ∑ h_t(x)</b>\n• Tạo ma trận điểm tương quan cho từng bài học ứng viên" as TIER2 C_DEPLOY ##C_DEPLOY_BORDER
+
+  rectangle "<b>TẦNG 3: Đa dạng hóa Gumbel (Diversity Layer)</b>\n• Bổ sung nhiễu Gumbel-Softmax: <b>S_perturbed = Score + τ · Gumbel_Noise</b>\n• Hệ số nhiệt độ <b>τ = 0.08</b>\n• <b>Tác dụng:</b> Chống lặp bài khi người dùng bấm làm mới (Refresh)" as TIER3 C_DEPLOY ##C_DEPLOY_BORDER
+
+  rectangle "<b>TẦNG 4: Phản hồi FastAPI & Mobile Client</b>\n• Trả về JSON: <b>{\"recommendations\": [{\"topic_id\": 10}, ...]}</b>\n• Mobile Flutter truy vấn bài học từ Supabase\n• <b>Độ trễ suy luận AI:</b> <b>37.8 ms</b> (Tổng toàn trình: 88.5 ms)" as TIER4 C_DEPLOY ##C_DEPLOY_BORDER
+
+  TIER1 -down-> TIER2 : Lọc danh sách ứng viên
+  TIER2 -down-> TIER3 : Đưa điểm vào bộ đa dạng hóa
+  TIER3 -down-> TIER4 : Lấy Top-K (K=5 / K=8)
+}
+
+' ==============================================================================
+' KẾT NỐI TỔNG THỂ
+' ==============================================================================
+RF_MODEL ==> TIER2 : Đóng gói model (.pkl)
+TIER4 -right-> [📱 FLUTTER MOBILE APP\n(Giao diện Học viên Khiếm thị)] : Hiển thị bài nghe âm thanh
+
+@enduml

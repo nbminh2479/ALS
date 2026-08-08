@@ -156,7 +156,7 @@ export default function AudioDetailUniqueStylePage() {
           schema: "public",
           table: "lessons",
         },
-        (payload) => {
+        (payload: any) => {
           if (payload.new && (payload.new as any).id === id) {
             const updated = payload.new;
             setLesson((prev: any) => (prev ? { ...prev, ...updated } : updated));
@@ -184,7 +184,7 @@ export default function AudioDetailUniqueStylePage() {
           fetchComments();
         }
       )
-      .subscribe((status) => {
+      .subscribe((status: any) => {
         if (status === "SUBSCRIBED") {
           console.log(`✅ [REALTIME] Đã kết nối kênh cập nhật bình luận cho bài học: ${id}`);
         }
@@ -294,8 +294,8 @@ export default function AudioDetailUniqueStylePage() {
         const { data: taggedUsers } = await supabase.from("profiles").select("id, username").in("username", taggedUsernames);
         if (taggedUsers) {
           const notifications = taggedUsers
-            .filter(u => u.id !== currentUser.id && !notifiedUserIds.has(u.id))
-            .map(u => ({
+            .filter((u: any) => u.id !== currentUser.id && !notifiedUserIds.has(u.id))
+            .map((u: any) => ({
               user_id: u.id,
               type: "system",
               title: "💬 Bạn được nhắc đến trong một bình luận",

@@ -1,0 +1,57 @@
+@startuml voice_control_4steps
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 10
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam ActivityBorderColor #0284C7
+skinparam ActivityBackgroundColor #F0F9FF
+skinparam PartitionBorderColor #475569
+skinparam PartitionBackgroundColor #F8FAFC
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 1.8
+
+title <b>QUY TRÌNH 4 BƯỚC ĐIỀU KHIỂN GIỌNG NÓI & BỨC TƯỜNG KIỂM TRA CỤC BỘ (ALS)</b>
+
+start
+
+partition "**BƯỚC 1: TIẾP NHẬN GIỌNG NÓI & CHUYỂN ĐỔI VĂN BẢN (STT)**" {
+  :Người khiếm thị ra lệnh bằng giọng nói;
+  :Mobile App dùng <b>Speech-To-Text (STT)</b> chuyển giọng nói thành đoạn "Text" chỉ thị;
+}
+
+partition "**BƯỚC 2: BỨC TƯỜNG KIỂM TRA CỤC BỘ (LOCAL FAST-PATH)**" {
+  :Đoạn "Text" đi qua bộ lọc từ khóa định sẵn trên máy;
+  note right
+    Kiểm tra các câu lệnh mẫu:
+    • "mở lịch sử", "thoát app"
+    • "tạm dừng", "tiếp tục"...
+  end note
+
+  if (Đoạn "Text" chứa từ khóa có sẵn?) then (Có: Khớp lệnh)
+    :<b>Kích hoạt ngay chỉ thị trên Mobile</b>
+    (0 ms độ trễ, tiết kiệm 100% chi phí Token AI);
+    :Rung Haptic + Đọc to phản hồi (TTS);
+    stop
+  else (Không: Câu lệnh phức tạp)
+  endif
+}
+
+partition "**BƯỚC 3: MÁY CHỦ TRUNG GIAN & ÉP LUẬT ĐỊNH DẠNG GEMINI AI**" {
+  :Mobile gửi đoạn "Text" + Ngữ cảnh màn hình lên Server trung gian;
+  :Server áp dụng <b>Luật quy định nghiêm ngặt (System Rules)</b> cho Gemini AI:
+  <i>"Bắt buộc phân tích ngữ cảnh và CHỈ trả về dữ liệu đúng chuẩn JSON"</i>;
+  :Google Gemini AI phân tích ngữ cảnh và trích xuất ý định (Intent);
+}
+
+partition "**BƯỚC 4: PHẢN HỒI JSON & THỰC THI CHỈ THỊ TRÊN MOBILE**" {
+  :Gemini trả gói tin JSON chuẩn về Máy chủ trung gian:
+  <b>{ "intent": "...", "actions": [...], "speechResponse": "..." }</b>;
+  :Máy chủ chuyển tiếp JSON về Mobile App;
+  :Mobile giải mã cấu trúc JSON và <b>VoiceActionExecutor</b> thực thi lệnh;
+  :Phản hồi đa giác quan: <b>Rung Haptic + Giọng đọc TTS</b>;
+}
+
+stop
+@enduml

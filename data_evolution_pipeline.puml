@@ -1,0 +1,83 @@
+@startuml data_evolution_pipeline
+!theme plain
+top to bottom direction
+
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 12
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 12
+skinparam arrowColor #1E293B
+skinparam arrowThickness 2
+skinparam packageStyle rectangle
+
+' Bang mau phong cach hien dai
+!define C_COLD #E0F2FE
+!define C_COLD_BORDER #0284C7
+!define C_APP #FEF3C7
+!define C_APP_BORDER #D97706
+!define C_LOG #DCFCE7
+!define C_LOG_BORDER #16A34A
+!define C_RETRAIN #F3E8FF
+!define C_RETRAIN_BORDER #9333EA
+
+title <b>CHIEN LUOC TIEN HOA DU LIEU: TU GIA LAP DEN TAI HUAN LUYEN THUC TE (ALS)</b>\nGiai phap xu ly triet de bai toan Khoi dong lanh (Cold-Start) va Tu dong thich nghi
+
+' ==============================================================================
+' GIAI DOAN 1: KHOI TAO BAN DAU
+' ==============================================================================
+package "GIAI DOAN 1: KHOI TAO BAN DAU (COLD-START BOOTSTRAP)" as P_STAGE1 #F8FAFC {
+  
+  rectangle "<b>Cau truc Cay Tri thuc (Domain Knowledge)</b>\n---\n* Cay phan cap chu de (topics & parent_topic_id)\n* Logic su pham am thanh cho nguoi khiem thi" as DOMAIN_KNOWLEDGE C_COLD ##C_COLD_BORDER
+
+  rectangle "<b>Mo phong Hanh vi Thinh giac (Simulation)</b>\n---\n* Phan phoi xac suat Beta & Dirichlet\n* Sinh 15 dac trung: completion, pauses, quiz" as SIMULATION C_COLD ##C_COLD_BORDER
+
+  rectangle "<b>Tap Du lieu Gia lap Nen tang (Synthetic Dataset)</b>\n---\n* File: <b>recommendation_pairs_v2_fixed.csv</b>\n* Quy mo: <b>28,979 ban ghi</b> cap chuyen tiep\n* Bien muc tieu: <b>rec_rate in [0.0, 1.0]</b>" as SYNTHETIC_DATA C_COLD ##C_COLD_BORDER
+
+  rectangle "<b>Huan luyen Mo hinh Co so (Base Model)</b>\n---\n* Random Forest Regressor (150 cay, max_depth=8)\n* Xuat checkpoint: <b>recommendation_ranking_model_v2.pkl</b>" as BASE_MODEL C_COLD ##C_COLD_BORDER
+
+}
+
+' ==============================================================================
+' GIAI DOAN 2: HOAT DONG THUC TE
+' ==============================================================================
+package "GIAI DOAN 2: UNG DUNG VAN HANH & THU THAP LOG THUC TE" as P_STAGE2 #F8FAFC {
+
+  rectangle "<b>Trien khai FastAPI Microservice</b>\n---\n* Tai mo hinh ban dau phuc vu du doan Realtime\n* Do tre phan hoi thinh giac: <b>37.8 ms</b>" as FASTAPI_SERVICE C_APP ##C_APP_BORDER
+
+  rectangle "<b>Hoc vien Khiem thi Su dung Flutter App</b>\n---\n* Lang nghe bai giang audio chuyen dung\n* Bam nut Volume Down kich hoat giong noi\n* Thuc hien cac bai trac nghiem am thanh (Quiz)" as MOBILE_APP C_APP ##C_APP_BORDER
+
+  rectangle "<b>Ghi nhan Log Tuong tac Thuc te (Supabase DB)</b>\n---\n* <b>listening_history:</b> Thoi luong nghe that, so lan tam dung\n* <b>quiz_attempts:</b> Diem so dung/sai sau moi bai hoc\n* <b>user_interaction_logs:</b> Them playlist, nghe lai nhieu lan" as SUPABASE_LOGS C_LOG ##C_LOG_BORDER
+
+}
+
+' ==============================================================================
+' GIAI DOAN 3: TAI HUAN LUYEN
+' ==============================================================================
+package "GIAI DOAN 3: DINH KY TAI HUAN LUYEN & THICH NGHI DONG" as P_STAGE3 #F8FAFC {
+
+  rectangle "<b>Trich xuat & Tong hop Du lieu That (ETL)</b>\n---\n* Gom nhom lich su nghe thanh ma tran tan suat moi\n* Tinh toan lai ty le rec_rate thuc te tu cong dong" as REAL_DATASET C_RETRAIN ##C_RETRAIN_BORDER
+
+  rectangle "<b>Tai Huan luyen Mo hinh (Continuous Retraining)</b>\n---\n* Chay lai <b>trainning_model.py</b> voi du lieu moi\n* Tu dong hieu chinh trong so 150 cay quyet dinh\n* Danh gia R2, Recall@5, NDCG@5 truoc khi phat hanh" as RETRAIN_PROCESS C_RETRAIN ##C_RETRAIN_BORDER
+
+  rectangle "<b>Cap nhat Mo hinh Moi (Adaptive Model Release)</b>\n---\n* Dong goi checkpoint mo hinh the he tiep theo\n* Tai nong (Hot-reload) len FastAPI khong gian doan app" as NEW_MODEL C_RETRAIN ##C_RETRAIN_BORDER
+
+}
+
+' ==============================================================================
+' LIEN KET CAC THANH PHAN (RELATIONSHIPS)
+' ==============================================================================
+DOMAIN_KNOWLEDGE --> SIMULATION : Rang buoc quy tac
+SIMULATION --> SYNTHETIC_DATA : Sinh du lieu
+SYNTHETIC_DATA --> BASE_MODEL : Huan luyen ban dau
+
+BASE_MODEL --> FASTAPI_SERVICE : Trien khai thuc te
+FASTAPI_SERVICE --> MOBILE_APP : Goi y bai hoc
+MOBILE_APP --> SUPABASE_LOGS : Ghi nhan hanh vi that
+
+SUPABASE_LOGS --> REAL_DATASET : Trich xuat dinh ky
+REAL_DATASET --> RETRAIN_PROCESS : Cung cap du lieu that
+RETRAIN_PROCESS --> NEW_MODEL : Xuat mo hinh moi
+NEW_MODEL --> FASTAPI_SERVICE : Cap nhat Microservice
+
+@enduml

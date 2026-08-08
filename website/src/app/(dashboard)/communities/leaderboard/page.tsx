@@ -72,13 +72,13 @@ export default function InterCommunityLeaderboardPage() {
           <div className="space-y-3">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-400/10 border border-amber-400/20 text-amber-300 text-xs font-bold uppercase tracking-wider">
               <Trophy className="w-4 h-4 text-amber-400" />
-              {activeSeason?.name || "Giải Đấu Đua Top Cộng Đồng ALS 2026"}
+              {activeSeason?.name || "Giải Đấu Đua Top Cộng Đồng Audify 2026"}
             </div>
             <h1 className="text-3xl md:text-4xl font-black tracking-tight text-white">
               Bảng Vàng <span className="text-amber-400">Thi Đua Các Cộng Đồng</span>
             </h1>
             <p className="text-sm text-slate-300 max-w-2xl font-medium leading-relaxed">
-              Bảng xếp hạng theo dõi thứ hạng và thành tích thi đua giữa các Cộng đồng Kênh trên nền tảng ALS.
+              Bảng xếp hạng theo dõi thứ hạng và thành tích thi đua giữa các Cộng đồng Kênh trên nền tảng Audify.
             </p>
           </div>
 

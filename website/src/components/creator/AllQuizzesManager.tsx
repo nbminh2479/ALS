@@ -73,7 +73,7 @@ export default function AllQuizzesManager() {
     const lessonList = myLessons || [];
     setLessons(lessonList);
 
-    const lessonIds = lessonList.map((l) => l.id);
+    const lessonIds = lessonList.map((l: any) => l.id);
     if (lessonIds.length === 0) {
       setQuizzes([]);
       setLoading(false);

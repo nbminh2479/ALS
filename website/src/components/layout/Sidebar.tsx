@@ -86,15 +86,12 @@ export default function Sidebar({ role, username, avatarUrl }: SidebarProps) {
           </div>
         ) : (
           <div className="flex items-center gap-3 px-4 h-16 border-b border-white/10 flex-shrink-0">
-            <div
-              className="flex items-center justify-center w-9 h-9 rounded-lg flex-shrink-0"
-              style={{ background: "linear-gradient(135deg, #6366f1, #818cf8)" }}
-            >
-              <BookOpen className="w-5 h-5 text-white" />
+            <div className="relative flex items-center justify-center w-9 h-9 rounded-xl overflow-hidden flex-shrink-0 border border-amber-400/30 shadow-md bg-white">
+              <img src="/audify-logo.png" alt="Audify Logo" className="w-full h-full object-cover" />
             </div>
             {!collapsed && (
               <span className="text-white font-bold text-lg tracking-tight">
-                ALS Admin
+                Audify Admin
               </span>
             )}
           </div>
