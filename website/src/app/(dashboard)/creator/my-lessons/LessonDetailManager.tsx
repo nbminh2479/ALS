@@ -38,7 +38,8 @@ export default function LessonDetailManager({
   useEffect(() => {
     async function loadTopics() {
       const { data } = await supabase.from("topics").select("id, name").order("name");
-      setTopics(data || []);
+      const filtered = (data || []).filter((t: any) => t.name && t.name.trim().toLowerCase() !== "notopic");
+      setTopics(filtered);
     }
     loadTopics();
   }, []);

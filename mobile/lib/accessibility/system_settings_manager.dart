@@ -18,6 +18,7 @@ class SystemSettingsManager extends ChangeNotifier {
 
   final FlutterTts _tts = FlutterTts();
   bool _isTtsConfigured = false;
+  int _speechSessionId = 0;
 
   double _speechRate = 1.0;
   bool _isAiVoiceEnabled = true;
@@ -75,16 +76,19 @@ class SystemSettingsManager extends ChangeNotifier {
     }
   }
 
-  /// Phát âm thanh giọng đọc TTS đồng bộ tốc độ và kiểm tra cài đặt Bật/Tắt
+  /// Phát âm thanh giọng đọc TTS
   Future<void> speak(String text, {bool force = false}) async {
     if (text.trim().isEmpty) return;
     if (!_isAiVoiceEnabled && !force) return;
+    final session = ++_speechSessionId;
     try {
       if (!_isTtsConfigured) {
         await _configureTts();
       }
+      if (_speechSessionId != session) return;
       await _tts.stop();
       await Future.delayed(const Duration(milliseconds: 50));
+      if (_speechSessionId != session) return;
       await _tts.setSpeechRate(effectiveSpeechRate);
       await _tts.speak(text);
     } catch (e) {
@@ -96,26 +100,39 @@ class SystemSettingsManager extends ChangeNotifier {
   Future<void> speakAndWait(String text, {Duration maxWait = const Duration(seconds: 4), bool force = false}) async {
     if (text.trim().isEmpty) return;
     if (!_isAiVoiceEnabled && !force) return;
+    final session = ++_speechSessionId;
     try {
       if (!_isTtsConfigured) {
         await _configureTts();
       }
+      if (_speechSessionId != session) return;
       await _tts.stop();
       await Future.delayed(const Duration(milliseconds: 50));
+      if (_speechSessionId != session) return;
       await _tts.setSpeechRate(effectiveSpeechRate);
       await _tts.speak(text);
 
-      // Đợi ước tính thời gian đọc thực tế qua loa (khoảng 70ms / ký tự dựa theo tốc độ)
+      // Đợi ước tính thời gian đọc thực tế qua loa (khoảng 50ms / ký tự dựa theo tốc độ)
       final rateFactor = effectiveSpeechRate > 0 ? effectiveSpeechRate : 0.5;
       final msPerChar = (50 / rateFactor).round();
       final estimatedMs = (text.length * msPerChar).clamp(600, maxWait.inMilliseconds);
-      await Future.delayed(Duration(milliseconds: estimatedMs));
+
+      int elapsed = 0;
+      while (elapsed < estimatedMs) {
+        if (_speechSessionId != session) {
+          try { await _tts.stop(); } catch (_) {}
+          return;
+        }
+        await Future.delayed(const Duration(milliseconds: 50));
+        elapsed += 50;
+      }
     } catch (e) {
       debugPrint('[SystemSettingsManager] speakAndWait error: $e');
     }
   }
 
   Future<void> stop() async {
+    _speechSessionId++;
     try {
       await _tts.stop();
     } catch (_) {}

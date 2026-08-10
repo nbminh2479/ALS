@@ -1157,7 +1157,7 @@ class _InteractiveOnboardingScreenState
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Trung tâm Khiếm thị ALS',
+                              'Trung tâm Khiếm thị Audify',
                               style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w700, color: _textDark),
                             ),
                             Text(

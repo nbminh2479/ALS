@@ -203,6 +203,8 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
   void onSetSpeed(double speed) => _audioPlayer.setSpeed(speed);
   @override
   void onPlayIndex(int index) {}
+  @override
+  void onPlaylistSaved(String playlistId) {}
 
   @override
   bool get isFavorite => _isFavorite;
@@ -227,31 +229,60 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
     });
 
     try {
-      final response = await SupabaseService.client
+      final posFuture = restoreFromSession
+          ? Future.value(_savedPositions[lessonId] ?? Duration.zero)
+          : _fetchPersistedPosition(lessonId);
+
+      final lessonFuture = SupabaseService.client
           .from('lessons')
           .select('*, profiles!lessons_creator_id_fkey(full_name, avatar_url), topics(name)')
           .eq('id', lessonId)
           .single();
 
+      final results = await Future.wait<dynamic>([
+        lessonFuture,
+        posFuture,
+      ]);
+
       if (requestId != _activeLoadRequestId) return;
 
+      final response = results[0] as Map<String, dynamic>;
+      final resumePosition = results[1] as Duration;
       final lesson = LessonModel.fromJson(response);
 
-      // Kiểm tra nếu bài audio này thuộc Cộng đồng đang bị khóa
+      // Kiểm tra nếu bài audio này thuộc Cộng đồng và người dùng chưa gia nhập
       final comm = await CommunityService.instance.getCommunityByCreator(lesson.creatorId);
-      if (comm != null && comm.isFrozen) {
-        await _audioPlayer.stop();
-        final lockNotice = '🔒 Bài audio này thuộc Cộng đồng "${comm.name}" hiện đang bị khóa. Lý do: ${comm.freezeReason ?? "Vi phạm quy chế"}. Bạn chỉ có thể nghe bài này khi Cộng đồng được mở khóa lại.';
-        SemanticsService.announce(lockNotice, TextDirection.ltr);
-        SystemSettingsManager.instance.speak(lockNotice);
-        if (mounted) {
-          setState(() {
-            _lesson = lesson;
-            _isLoading = false;
-            _errorMessage = lockNotice;
-          });
+      if (comm != null) {
+        if (comm.isFrozen) {
+          await _audioPlayer.stop();
+          final lockNotice = '🔒 Bài audio này thuộc Cộng đồng "${comm.name}" hiện đang bị khóa. Lý do: ${comm.freezeReason ?? "Vi phạm quy chế"}.';
+          SemanticsService.announce(lockNotice, TextDirection.ltr);
+          SystemSettingsManager.instance.speak(lockNotice);
+          if (mounted) {
+            setState(() {
+              _lesson = lesson;
+              _isLoading = false;
+              _errorMessage = lockNotice;
+            });
+          }
+          return;
         }
-        return;
+
+        final memberStatus = await CommunityService.instance.getMemberStatus(comm.id);
+        if (!memberStatus.isMember) {
+          await _audioPlayer.stop();
+          final lockNotice = '🔒 Bài học này thuộc Lộ trình Cộng đồng "${comm.name}". Vui lòng gia nhập Cộng đồng trên Kênh tác giả trước khi tham gia học chặng này nhé!';
+          SemanticsService.announce(lockNotice, TextDirection.ltr);
+          SystemSettingsManager.instance.speak(lockNotice);
+          if (mounted) {
+            setState(() {
+              _lesson = lesson;
+              _isLoading = false;
+              _errorMessage = lockNotice;
+            });
+          }
+          return;
+        }
       }
 
       if (mounted) {
@@ -259,6 +290,8 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
           _lesson = lesson;
           _listenCount = lesson.listenCount;
           _likeCount = lesson.ratingCount;
+          _position = resumePosition;
+          _isLoading = false;
         });
         AppContextCollector.instance.setActivePlayingLesson(
           id: lesson.id,
@@ -270,31 +303,13 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
 
       unawaited(_incrementListenCount(lessonId));
 
-      final posFuture = restoreFromSession
-          ? Future.value(_savedPositions[lessonId] ?? Duration.zero)
-          : _fetchPersistedPosition(lessonId);
-
       final audioUrl = _resolveAudioUrl(lesson.audioUrl);
-
-      final results = await Future.wait<dynamic>([
-        _audioPlayer.setUrl(audioUrl),
-        posFuture,
-      ]);
-
-      if (requestId != _activeLoadRequestId) return;
-
-      final resumePosition = results[1] as Duration;
-      if (resumePosition > Duration.zero) {
-        await _audioPlayer.seek(resumePosition);
-      }
-
-      unawaited(_audioPlayer.play());
-
-      if (mounted) {
-        setState(() {
-          _position = resumePosition;
-          _isLoading = false;
-        });
+      if (audioUrl.isNotEmpty) {
+        await _audioPlayer.setUrl(audioUrl);
+        if (resumePosition > Duration.zero) {
+          await _audioPlayer.seek(resumePosition);
+        }
+        unawaited(_audioPlayer.play());
       }
 
       unawaited(_loadAuxiliaryDataForLesson(requestId));
@@ -332,31 +347,49 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
 
   /// Tải duy nhất các bài học thuộc Chặng kế tiếp trong Lộ trình Cộng đồng này
   Future<void> _loadRoadmapNextLessons() async {
-    if (_lesson == null) return;
-    setState(() => _isLoadingNext = true);
+    final currentId = _currentLessonId.isNotEmpty ? _currentLessonId : widget.lessonId;
+    final roadmapId = widget.roadmapId;
+    if (roadmapId.isEmpty) return;
+
+    if (mounted) setState(() => _isLoadingNext = true);
 
     try {
-      final missionRes = await SupabaseService.client
+      final missionsRes = await SupabaseService.client
           .from('community_missions')
-          .select('roadmap_id, order_index')
-          .eq('lesson_id', _lesson!.id)
-          .maybeSingle();
+          .select('id, title, lesson_id, step_order, lessons(*, profiles!lessons_creator_id_fkey(full_name, avatar_url), topics(name))')
+          .eq('roadmap_id', roadmapId);
 
-      final roadmapId = missionRes?['roadmap_id']?.toString() ?? widget.roadmapId;
-      final currentOrder = (missionRes?['order_index'] as int?) ?? 0;
+      final rawList = List<Map<String, dynamic>>.from(missionsRes as List? ?? []);
+      rawList.sort((a, b) {
+        final orderA = (a['step_order'] as int?) ?? 0;
+        final orderB = (b['step_order'] as int?) ?? 0;
+        return orderA.compareTo(orderB);
+      });
 
-      final nextMissionsRes = await SupabaseService.client
-          .from('community_missions')
-          .select('lesson_id, order_index, lessons(*, profiles!lessons_creator_id_fkey(full_name, avatar_url))')
-          .eq('roadmap_id', roadmapId)
-          .gt('order_index', currentOrder)
-          .order('order_index', ascending: true);
+      final currentIndex = rawList.indexWhere((m) => m['lesson_id']?.toString() == currentId);
+      final nextMissions = (currentIndex >= 0 && currentIndex + 1 < rawList.length)
+          ? [rawList[currentIndex + 1]]
+          : <Map<String, dynamic>>[];
 
       final nextLessons = <LessonModel>[];
-      for (final m in (nextMissionsRes as List)) {
-        final lMap = m['lessons'] as Map<String, dynamic>?;
-        if (lMap != null && lMap['id'] != null) {
-          nextLessons.add(LessonModel.fromJson(Map<String, dynamic>.from(lMap)));
+      for (final m in nextMissions) {
+        dynamic lData = m['lessons'];
+        if (lData is List && lData.isNotEmpty) {
+          lData = lData.first;
+        }
+        if (lData is Map<String, dynamic> && lData['id'] != null) {
+          nextLessons.add(LessonModel.fromJson(Map<String, dynamic>.from(lData)));
+        } else if (m['lesson_id'] != null) {
+          try {
+            final fallbackLesson = await SupabaseService.client
+                .from('lessons')
+                .select('*, profiles!lessons_creator_id_fkey(full_name, avatar_url), topics(name)')
+                .eq('id', m['lesson_id'])
+                .maybeSingle();
+            if (fallbackLesson != null) {
+              nextLessons.add(LessonModel.fromJson(fallbackLesson));
+            }
+          } catch (_) {}
         }
       }
 
@@ -367,7 +400,7 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
         });
       }
     } catch (e) {
-      debugPrint('Error loading roadmap next missions: $e');
+      debugPrint('[CommunityAudioScreen] Error loading roadmap next missions: $e');
       if (mounted) setState(() => _isLoadingNext = false);
     }
   }
@@ -487,21 +520,9 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
   }
 
   Future<void> _loadLikeState() async {
-    final userId = SupabaseService.currentUserId;
-    if (userId == null || _lesson == null) return;
-
-    try {
-      final List<dynamic> likes = await SupabaseService.client
-          .from('lesson_likes')
-          .select('id')
-          .eq('user_id', userId)
-          .eq('lesson_id', _lesson!.id)
-          .limit(1);
-
-      if (!mounted) return;
-      setState(() => _isLiked = likes.isNotEmpty);
-    } catch (error) {
-      debugPrint('Load like state error: $error');
+    // Bảng lesson_likes không tồn tại; lượt thích/yêu thích quản lý qua playlist_items
+    if (mounted) {
+      setState(() => _isLiked = false);
     }
   }
 
@@ -595,28 +616,7 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
     if (userId == null || _lesson == null) return;
     HapticFeedback.mediumImpact();
 
-    final newStatus = !_isFavorite;
-    setState(() => _isFavorite = newStatus);
-
-    try {
-      final playlistId = _favoritePlaylistId;
-      if (playlistId != null) {
-        if (newStatus) {
-          await SupabaseService.client.from('playlist_items').insert({
-            'playlist_id': playlistId,
-            'lesson_id': _lesson!.id,
-          });
-        } else {
-          await SupabaseService.client
-              .from('playlist_items')
-              .delete()
-              .eq('playlist_id', playlistId)
-              .eq('lesson_id', _lesson!.id);
-        }
-      }
-    } catch (e) {
-      debugPrint('Toggle favorite error: $e');
-    }
+    setState(() => _isFavorite = !_isFavorite);
   }
 
   Future<void> _saveCurrentProgress({bool completed = false}) async {
@@ -626,7 +626,7 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
     if (userId == null) return;
 
     final lastPosition = _position.inSeconds;
-    final durationSeconds = _duration.inSeconds;
+    final durationSeconds = _duration.inSeconds > 0 ? _duration.inSeconds : (_lesson?.durationSeconds ?? 0);
 
     final bool isCompleted = completed ||
         _isCompleted ||
@@ -636,6 +636,29 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
     _savedPositions[_currentLessonId] = Duration(seconds: savedSecs);
 
     try {
+      if (isCompleted && durationSeconds > 0 && !_isXpClaimed) {
+        final xpRes = await CommunityService.instance.recordAudioLessonXp(
+          lessonId: _lesson!.id,
+          creatorId: _lesson?.creatorId,
+          durationSeconds: durationSeconds,
+        );
+        debugPrint('[CommunityAudioScreen] recordAudioLessonXp result: success=${xpRes.success}, xp=${xpRes.xpEarned}, msg=${xpRes.message}');
+        if (xpRes.success && mounted) {
+          setState(() {
+            _isXpClaimed = true;
+          });
+          if (xpRes.message != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(xpRes.message!),
+                backgroundColor: const Color(0xFF00897B),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+        }
+      }
+
       await SupabaseService.client.from('listening_history').insert({
         'user_id': userId,
         'lesson_id': _lesson!.id,
@@ -661,26 +684,6 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
           lessonId: _lesson!.id,
           totalSeconds: durationSeconds,
         ));
-      }
-
-      if (isCompleted && _lesson?.creatorId != null && durationSeconds > 0) {
-        final xpRes = await CommunityService.instance.recordAudioLessonXp(
-          lessonId: _lesson!.id,
-          creatorId: _lesson!.creatorId,
-          durationSeconds: durationSeconds,
-        );
-        if (xpRes.success && xpRes.message != null && mounted) {
-          setState(() {
-            _isXpClaimed = true;
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(xpRes.message!),
-              backgroundColor: const Color(0xFF00897B),
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
       }
     } catch (error) {
       debugPrint('Save current progress error: $error');
@@ -742,7 +745,7 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
 
   Widget _buildCommunityPlayerCard(ThemeData theme) {
     final durSec = _duration > Duration.zero ? _duration.inSeconds : (_lesson?.durationSeconds ?? 0);
-    final expectedXp = (durSec * 1.9).round();
+    final expectedXp = durSec < 15 ? 0 : (durSec < 60 ? 10 : (durSec * 1.9).round());
 
     return Card(
       color: Colors.white,
@@ -1240,41 +1243,56 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
     }
 
     return ListView.builder(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       itemCount: _roadmapNextLessons.length,
       itemBuilder: (context, index) {
         final lesson = _roadmapNextLessons[index];
-        final isNextImmediate = index == 0;
 
         return Card(
           margin: const EdgeInsets.symmetric(vertical: 4),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          color: isNextImmediate ? const Color(0xFFFEF3C7) : Colors.white,
-          child: ListTile(
-            leading: Icon(
-              isNextImmediate ? Icons.play_circle_fill_rounded : Icons.lock_clock_rounded,
-              color: isNextImmediate ? _amberDark : Colors.grey,
-              size: 28,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          color: const Color(0xFFFEF3C7),
+          elevation: 1,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFDE68A),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.skip_next_rounded,
+                  color: _amberDark,
+                  size: 28,
+                ),
+              ),
+              title: Text(
+                'Chặng kế tiếp: ${lesson.title}',
+                style: GoogleFonts.lexend(fontSize: 14.5, fontWeight: FontWeight.bold, color: _textDark),
+              ),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Thời lượng: ${formatDurationSpoken(lesson.durationSeconds)}',
+                  style: GoogleFonts.inter(fontSize: 12.5, color: Colors.grey.shade700),
+                ),
+              ),
+              trailing: ElevatedButton.icon(
+                onPressed: () {
+                  _loadLessonById(lesson.id, restoreFromSession: false, addToHistory: true);
+                },
+                icon: const Icon(Icons.play_arrow_rounded, size: 18, color: Colors.black),
+                label: Text('Vào Chặng', style: GoogleFonts.lexend(fontSize: 12.5, color: Colors.black, fontWeight: FontWeight.bold)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _amberAccent,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+              ),
             ),
-            title: Text(
-              'Chặng ${index + 2}: ${lesson.title}',
-              style: GoogleFonts.lexend(fontSize: 14, fontWeight: FontWeight.bold),
-            ),
-            subtitle: Text(
-              'Thời lượng: ${formatDurationSpoken(lesson.durationSeconds)}',
-              style: GoogleFonts.inter(fontSize: 12, color: Colors.grey.shade700),
-            ),
-            trailing: isNextImmediate
-                ? ElevatedButton(
-                    onPressed: () {
-                      _loadLessonById(lesson.id, restoreFromSession: false, addToHistory: true);
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _amberDark,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                    child: Text('Phát Chặng', style: GoogleFonts.lexend(fontSize: 12, color: Colors.white)),
-                  )
-                : const Icon(Icons.lock_rounded, size: 18, color: Colors.grey),
           ),
         );
       },

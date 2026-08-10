@@ -144,7 +144,12 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     if (!mounted) return;
     final currentRoute = AppNavigator.observer.currentRouteName.value;
     if (currentRoute != null && currentRoute.isNotEmpty) {
-      AppContextCollector.instance.setCurrentScreen(currentRoute);
+      if (currentRoute == AppRoutes.home || currentRoute == '/' || currentRoute == 'home' || currentRoute == 'HomePage') {
+        // Nếu trở về HomePage, khôi phục tên màn hình về Tab đang hiển thị thực tế (favorite_tab, community_tab, home_tab, settings_tab)
+        AppContextCollector.instance.resetToCurrentTabScreen();
+      } else {
+        AppContextCollector.instance.setCurrentScreen(currentRoute);
+      }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;

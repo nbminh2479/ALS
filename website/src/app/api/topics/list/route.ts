@@ -16,7 +16,9 @@ export async function GET() {
       return NextResponse.json({ topics: [] }, { status: 500 });
     }
 
-    return NextResponse.json({ topics: topics || [] });
+    const filteredTopics = (topics || []).filter((t: any) => t.name && t.name.trim().toLowerCase() !== "notopic");
+
+    return NextResponse.json({ topics: filteredTopics });
   } catch (err: any) {
     console.error("[GET /api/topics/list] Exception:", err);
     return NextResponse.json({ topics: [] }, { status: 500 });

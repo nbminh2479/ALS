@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:als_mobile/accessibility/app_context_collector.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_navigator.dart';
@@ -178,6 +179,7 @@ class _SettingsTabState extends State<SettingsTab>
         _cachedEmail = _email;
         _cachedAvatarUrl = _avatarUrl;
         _isProfileLoading = false;
+        AppContextCollector.instance.setUserProfileName(_fullName);
       });
     } catch (e) {
       debugPrint('[SettingsTab] Load profile error: $e');
@@ -356,12 +358,14 @@ class _SettingsTabState extends State<SettingsTab>
 
   Future<void> _performLogout() async {
     try {
-      await SupabaseService.client.auth.signOut();
-      if (!mounted) return;
-      SemanticsService.announce('Đã đăng xuất tài khoản thành công', TextDirection.ltr);
-      AppNavigator.replaceWithNamed(context, AppRoutes.login);
+      await SupabaseService.signOut();
     } catch (e) {
-      debugPrint('[SettingsTab] Logout error: $e');
+      debugPrint('[SettingsTab] Logout network notice: $e');
+    } finally {
+      if (mounted) {
+        SemanticsService.announce('Đã đăng xuất tài khoản thành công', TextDirection.ltr);
+        AppNavigator.replaceWithNamed(context, AppRoutes.login);
+      }
     }
   }
 

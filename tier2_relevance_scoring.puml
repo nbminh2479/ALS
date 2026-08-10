@@ -1,0 +1,44 @@
+@startuml
+!theme plain
+skinparam dpi 300
+scale 1.8
+
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 14
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 14
+skinparam ActivityFontSize 14
+skinparam ActivityBorderThickness 2.2
+skinparam ActivityPadding 14
+skinparam ActivityMargin 10
+skinparam ActivityBorderColor #0284C7
+skinparam ActivityBackgroundColor #F0F9FF
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 2.5
+
+title <size:18><b>TẦNG 2: CHẤM ĐIỂM TƯƠNG QUAN (RELEVANCE SCORING)</b></size>\n<size:12><color:#64748B>Kích hoạt mô hình Random Forest Regressor nạp trong RAM để chấm điểm liên tục</color></size>
+
+start
+
+:<b>1. Nhận Tập Ứng viên từ Tầng 1</b>
+• Danh sách N ứng viên tiềm năng đã được phân tầng;
+
+:<b>2. Trích xuất Ma trận 15 Đặc trưng (Feature Matrix X)</b>
+• <b>4 Đặc trưng Cây:</b> is_same_parent, parent_distance...
+• <b>11 Đặc trưng Hành vi:</b> completion_rate, pause_count, quiz_accuracy...;
+
+:<b>3. Kích hoạt Mô hình Random Forest Regressor</b>
+• Nạp trọng số 150 cây từ file <b>recommendation_ranking_model_v2.pkl</b>
+• Thực thi hàm <b>model.predict(X_cand)</b> trực tiếp trong RAM;
+
+:<b>4. Tổng hợp Dự báo theo Trung bình Cộng</b>
+• Công thức tính điểm tương quan cho từng bài ứng viên i:
+• <b>Score_i = ŷ_i = (1 / 150) * ∑ h_t(x_i) ∈ [0.0, 1.0]</b>;
+
+:<b>Đầu ra Tầng 2: Bảng Điểm Tương quan Thô (Base Scores)</b>
+• Mỗi chủ đề ứng viên được gán một điểm số thực tế
+• Chuyển sang Tầng 3 để tiến hành Đa dạng hóa;
+
+stop
+@enduml

@@ -83,16 +83,11 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
 
   @override
   Widget build(BuildContext context) {
-    final isListening = widget.state == VoiceCommandState.listening;
     final isProcessing = widget.state == VoiceCommandState.processing;
 
     return ExcludeSemantics(
-      excluding: isListening,
-      child: Semantics(
-        container: true,
-        liveRegion: isProcessing,
-        label: isProcessing ? 'Đang xử lý lệnh giọng nói' : '',
-        child: Stack(
+      excluding: true,
+      child: Stack(
           children: [
             // 1. Phông nền mờ ảo đậm đà
             AnimatedBuilder(
@@ -147,7 +142,6 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
               ),
           ],
         ),
-      ),
     );
   }
 
@@ -234,25 +228,28 @@ class _VoiceOverlayContentState extends State<_VoiceOverlayContent>
               // Nút Hủy phong cách tối giản chữ to rõ nét
               Semantics(
                 button: true,
-                label: 'Hủy lệnh giọng nói',
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: TextButton(
-                    onPressed: widget.onCancel,
-                    style: TextButton.styleFrom(
-                      backgroundColor: const Color(0xFFFF4B4B).withValues(alpha: 0.15),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
+                label: 'Hủy bỏ',
+                hint: 'Chạm đúp để đóng trợ lý giọng nói',
+                child: ExcludeSemantics(
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: TextButton(
+                      onPressed: widget.onCancel,
+                      style: TextButton.styleFrom(
+                        backgroundColor: const Color(0xFFFF4B4B).withValues(alpha: 0.15),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
                       ),
-                    ),
-                    child: const Text(
-                      'Hủy bỏ',
-                      style: TextStyle(
-                        color: Color(0xFFFF4B4B),
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                        decoration: TextDecoration.none,
+                      child: const Text(
+                        'Hủy bỏ',
+                        style: TextStyle(
+                          color: Color(0xFFFF4B4B),
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          decoration: TextDecoration.none,
+                        ),
                       ),
                     ),
                   ),

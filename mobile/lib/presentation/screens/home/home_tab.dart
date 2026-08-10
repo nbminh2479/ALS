@@ -388,6 +388,8 @@ class _HomeTabState extends State<HomeTab>
       _isLoading = true;
     });
 
+    _syncTopicsToContext();
+
     if (announceAccessibility) {
       final announceMsg = topicId == null
           ? 'Đã chọn hiển thị tất cả bài học gợi ý.'

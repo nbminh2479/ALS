@@ -192,13 +192,7 @@ class _HistoryTabState extends State<HistoryTab>
         if (lesson is! Map) continue;
 
         final lessonId = (raw['lesson_id'] ?? lesson['id']).toString();
-        if (lessonId.isEmpty || dedup.containsKey(lessonId)) continue;
-
-        final profile = lesson['profiles'];
-        String channelName = 'Kênh chưa rõ';
-        if (profile is Map && profile['full_name'] != null) {
-          channelName = profile['full_name'].toString();
-        }
+        if (lessonId.isEmpty) continue;
 
         final listenedAtStr = raw['listened_at']?.toString();
         DateTime listenedAt = DateTime.now();
@@ -206,7 +200,19 @@ class _HistoryTabState extends State<HistoryTab>
           listenedAt = DateTime.tryParse(listenedAtStr) ?? DateTime.now();
         }
 
-        dedup[lessonId] = _HistoryItem(
+        final localDate = listenedAt.toLocal();
+        final dateKey = '${localDate.year}-${localDate.month}-${localDate.day}';
+        final dedupKey = '$dateKey-$lessonId';
+
+        if (dedup.containsKey(dedupKey)) continue;
+
+        final profile = lesson['profiles'];
+        String channelName = 'Kênh chưa rõ';
+        if (profile is Map && profile['full_name'] != null) {
+          channelName = profile['full_name'].toString();
+        }
+
+        dedup[dedupKey] = _HistoryItem(
           lessonId: lessonId,
           title: (lesson['title'] ?? 'Không có tiêu đề').toString(),
           channelName: channelName,

@@ -10,12 +10,18 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../accessibility/app_context_collector.dart';
 import '../../../core/services/community_service.dart';
 import '../../../core/utils/app_formatter.dart';
-import '../channel/channel_detail_screen.dart';
+import 'community_detail_screen.dart';
 
 /// Tab Cộng Đồng — Tìm kiếm, xem danh sách và gia nhập các Cộng đồng thi đua ALS
 /// Thiết kế chuẩn Hallmark Design System & Mobile Accessibility cho Người Khiếm Thị.
 class CommunityTab extends StatefulWidget {
   const CommunityTab({super.key});
+
+  static Future<Map<String, dynamic>> Function(String idOrName)? activeJoinCommunityHandler;
+  static Future<Map<String, dynamic>> Function(String idOrName)? activeLeaveCommunityHandler;
+  static void Function(String tier)? activeFilterTierHandler;
+  static void Function(String? query, String? tier)? activeSearchCommunityHandler;
+  static bool Function(String? name, int? index, bool onlyJoined)? activeOpenCommunityDetailHandler;
 
   @override
   State<CommunityTab> createState() => _CommunityTabState();
@@ -64,11 +70,101 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
   void initState() {
     super.initState();
     _searchController.addListener(_onSearchChanged);
+
+    CommunityTab.activeJoinCommunityHandler = (idOrName) async {
+      CommunityInfo? target;
+      for (final c in _communities) {
+        if (c.id == idOrName || c.name.toLowerCase().contains(idOrName.toLowerCase())) {
+          target = c;
+          break;
+        }
+      }
+      if (target != null) {
+        final isJoined = _joinedCommunityIds.contains(target.id);
+        if (isJoined) {
+          return {'success': true, 'message': 'Bạn đã gia nhập cộng đồng ${target.name}.'};
+        }
+        final res = await CommunityService.instance.joinCommunity(target.id);
+        await _loadData();
+        return res;
+      }
+      return {'success': false, 'error': 'Không tìm thấy cộng đồng "$idOrName".'};
+    };
+
+    CommunityTab.activeLeaveCommunityHandler = (idOrName) async {
+      CommunityInfo? target;
+      for (final c in _communities) {
+        if (c.id == idOrName || c.name.toLowerCase().contains(idOrName.toLowerCase())) {
+          target = c;
+          break;
+        }
+      }
+      if (target != null) {
+        final res = await CommunityService.instance.leaveCommunity(target.id);
+        await _loadData();
+        return res;
+      }
+      return {'success': false, 'error': 'Không tìm thấy cộng đồng "$idOrName".'};
+    };
+
+    CommunityTab.activeFilterTierHandler = (tier) {
+      if (mounted) {
+        setState(() {
+          _selectedTier = tier;
+        });
+        _loadData();
+      }
+    };
+
+    CommunityTab.activeSearchCommunityHandler = (query, tier) {
+      if (mounted) {
+        setState(() {
+          if (query != null) {
+            _searchQuery = query;
+            _searchController.text = query;
+          }
+          if (tier != null && tier.isNotEmpty) {
+            _selectedTier = tier;
+          }
+        });
+        _loadData();
+      }
+    };
+
+    CommunityTab.activeOpenCommunityDetailHandler = (name, index, onlyJoined) {
+      if (!mounted) return false;
+      CommunityInfo? target;
+      final sourceList = onlyJoined ? _joinedCommunities.map((j) => j.community).toList() : _communities;
+
+      if (index != null && index >= 0 && index < sourceList.length) {
+        target = sourceList[index];
+      } else if (name != null && name.isNotEmpty) {
+        final q = name.toLowerCase().trim();
+        for (final c in sourceList) {
+          if (c.name.toLowerCase().contains(q)) {
+            target = c;
+            break;
+          }
+        }
+      }
+
+      if (target != null) {
+        _openCommunityDetail(target);
+        return true;
+      }
+      return false;
+    };
+
     _loadData();
   }
 
   @override
   void dispose() {
+    CommunityTab.activeJoinCommunityHandler = null;
+    CommunityTab.activeLeaveCommunityHandler = null;
+    CommunityTab.activeFilterTierHandler = null;
+    CommunityTab.activeSearchCommunityHandler = null;
+    CommunityTab.activeOpenCommunityDetailHandler = null;
     _debounceTimer?.cancel();
     _searchController.removeListener(_onSearchChanged);
     _searchController.dispose();
@@ -119,6 +215,27 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
           'id': c.id,
           'title': c.name,
           'tier': c.tier,
+          'isJoined': joinedIds.contains(c.id),
+        }).toList(),
+      );
+
+      AppContextCollector.instance.setCommunityContext(
+        joinedCommunities: joined.map((j) => {
+          'id': j.community.id,
+          'name': j.community.name,
+          'tier': j.community.tier,
+          'level': j.community.level,
+          'pointsContributed': j.memberStatus.pointsContributed,
+          'todayXpContributed': j.memberStatus.todayXpContributed,
+          'streakCount': j.memberStatus.streakCount,
+        }).toList(),
+        visibleCommunities: communities.map((c) => {
+          'id': c.id,
+          'name': c.name,
+          'tier': c.tier,
+          'level': c.level,
+          'memberCount': c.memberCount,
+          'seasonPoints': c.seasonPoints,
           'isJoined': joinedIds.contains(c.id),
         }).toList(),
       );
@@ -196,6 +313,79 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
     }
   }
 
+  void _showJoinRequiredDialog(CommunityInfo comm) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return Container(
+          padding: const EdgeInsets.all(24),
+          decoration: const BoxDecoration(
+            color: Color(0xFF0C0A1C),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+            border: Border(top: BorderSide(color: _yellowPrimary, width: 2)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _yellowPrimary.withValues(alpha: 0.15),
+                  border: Border.all(color: _yellowPrimary, width: 2),
+                ),
+                child: const Center(
+                  child: Icon(Icons.groups_rounded, color: _yellowPrimary, size: 34),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Gia nhập Cộng đồng',
+                style: GoogleFonts.lexend(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Bạn cần gia nhập "${comm.name}" để mở khóa và xem Lộ trình thi đua, bài học chặng và Bảng xếp hạng bên trong.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(fontSize: 14, color: Colors.grey.shade300, height: 1.45),
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton.icon(
+                  onPressed: () async {
+                    Navigator.of(ctx).pop();
+                    await _handleJoinLeave(comm);
+                    if (_joinedCommunityIds.contains(comm.id)) {
+                      _openCommunityDetail(comm);
+                    }
+                  },
+                  icon: const Icon(Icons.group_add_rounded, color: Colors.black),
+                  label: Text(
+                    'Gia nhập ngay để vào xem',
+                    style: GoogleFonts.lexend(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _yellowPrimary,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text('Đóng', style: GoogleFonts.inter(color: Colors.grey.shade400)),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   void _openCommunityDetail(CommunityInfo comm) {
     if (comm.isFrozen) {
       HapticFeedback.vibrate();
@@ -213,16 +403,24 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
       return;
     }
 
+    final isJoined = _joinedCommunityIds.contains(comm.id);
+    if (!isJoined) {
+      HapticFeedback.vibrate();
+      _showJoinRequiredDialog(comm);
+      return;
+    }
+
     HapticFeedback.lightImpact();
-    SemanticsService.announce('Mở kênh tác giả của Cộng đồng ${comm.name}', TextDirection.ltr);
+    SemanticsService.announce('Mở chi tiết Cộng đồng ${comm.name}', TextDirection.ltr);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => CreatorChannelDetailScreen(
+        builder: (_) => CommunityDetailScreen(
+          communityId: comm.id,
           creatorId: comm.creatorId,
-          creatorName: comm.name,
+          communityName: comm.name,
         ),
       ),
-    );
+    ).then((_) => _loadData());
   }
 
   @override
@@ -1243,7 +1441,6 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
                           ),
                         ],
                       ),
-
                       isLoadingAction
                           ? const SizedBox(
                               width: 28,
@@ -1253,23 +1450,24 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
                           : SizedBox(
                               height: 48,
                               child: isJoined
-                                  ? OutlinedButton.icon(
-                                      onPressed: () => _handleJoinLeave(comm),
-                                      icon: const Icon(Icons.check_circle_rounded, size: 18, color: Color(0xFF4ADE80)),
+                                  ? ElevatedButton.icon(
+                                      onPressed: () => _openCommunityDetail(comm),
+                                      icon: const Icon(Icons.arrow_forward_rounded, size: 18, color: Colors.black),
                                       label: Text(
-                                        'Đã gia nhập',
+                                        'Vào xem',
                                         style: GoogleFonts.inter(
-                                          fontSize: 13.5,
+                                          fontSize: 14,
                                           fontWeight: FontWeight.bold,
-                                          color: const Color(0xFF4ADE80),
+                                          color: Colors.black,
                                         ),
                                       ),
-                                      style: OutlinedButton.styleFrom(
-                                        side: const BorderSide(color: Color(0xFF4ADE80), width: 1.5),
-                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: _yellowPrimary,
+                                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                                         shape: RoundedRectangleBorder(
                                           borderRadius: BorderRadius.circular(12),
                                         ),
+                                        elevation: 2,
                                       ),
                                     )
                                   : ElevatedButton.icon(
@@ -1287,7 +1485,7 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
                                         backgroundColor: _yellowPrimary,
                                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                                         shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(14),
+                                          borderRadius: BorderRadius.circular(12),
                                         ),
                                         elevation: 2,
                                       ),
