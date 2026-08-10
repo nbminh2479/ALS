@@ -13,6 +13,7 @@ import '../core/services/voice_command_service.dart';
 import '../core/utils/stt_phonetic_repair.dart';
 import 'app_context_collector.dart';
 import 'gestures/volume_button_detector.dart';
+import 'local_voice_rule_matcher.dart';
 import 'system_settings_manager.dart';
 import 'voice_action_executor.dart';
 
@@ -82,6 +83,7 @@ class VoiceCommandController extends ChangeNotifier {
 
   bool _isSttInitialized = false;
   String _sttRecognizedWords = '';
+  bool _isSttFinalReceived = false;
   bool _isAudioRecordingActive = false;
 
   StreamSubscription<Amplitude>? _amplitudeSubscription;
@@ -236,10 +238,11 @@ class VoiceCommandController extends ChangeNotifier {
       _amplitudeSubscription = null;
 
       _sttRecognizedWords = '';
+      _isSttFinalReceived = false;
       _isAudioRecordingActive = false;
 
-      // Đệm 150ms để hệ thống âm thanh thiết bị loại bỏ hoàn toàn nhiễu từ chuông báo và giải phóng mic hardware DSP
-      await Future.delayed(const Duration(milliseconds: 150));
+      // Đệm 100ms để mic hardware DSP sẵn sàng thu âm ổn định ngay sau khi chạm phím
+      await Future.delayed(const Duration(milliseconds: 100));
 
       // 3. KÍCH HOẠT GOOGLE STT ENGINE (DÙNG LISTEN_MODE: SEARCH ĐỂ BẮT LỆNH NGẮN CHÍNH XÁC NGUYÊN BẢN)
       bool sttStarted = false;
@@ -267,6 +270,9 @@ class VoiceCommandController extends ChangeNotifier {
               if (words.isNotEmpty) {
                 _hasUserSpoken = true;
                 _sttRecognizedWords = words;
+                if (result.finalResult) {
+                  _isSttFinalReceived = true;
+                }
                 soundLevelNotifier.value = 0.6;
                 _resetSilenceTimer();
                 debugPrint('🎤 [VoiceCommand STT Recognized Text]: "$_sttRecognizedWords" (final=${result.finalResult}, confidence=${result.confidence})');
@@ -354,12 +360,31 @@ class VoiceCommandController extends ChangeNotifier {
       await SystemSound.play(SystemSoundType.click);
     } catch (_) {}
 
-    // Dừng Google Native STT Engine nếu đang chạy
+    // Đệm 500ms (0.5s) tiếp tục giữ mic thu âm sau khi buông phím để thu trọn vẹn 100% âm tiết cuối khi người dùng nói nhanh
+    await Future.delayed(const Duration(milliseconds: 500));
+
+    // 1. Dừng Google Native STT Engine để Android SpeechRecognizer chuyển sang giai đoạn Final Transcription Pass
     try {
       if (_speechToText.isListening) {
         await _speechToText.stop();
       }
     } catch (_) {}
+
+    // 2. Chờ thông minh (Smart Await) tối đa 800ms để STT kịp giải mã và trả về event final=true
+    debugPrint('⏳ [STT SMART AWAIT]: Đang chờ Google STT xác nhận kết quả hoàn tất (final=true)...');
+    int waitedMs = 0;
+    for (int i = 0; i < 16; i++) {
+      if (_isSttFinalReceived) {
+        debugPrint('✅ [STT FINAL CONFIRMED]: Đã nhận kết quả hoàn tất (final=true) sau ${waitedMs}ms: "$_sttRecognizedWords"');
+        break;
+      }
+      await Future.delayed(const Duration(milliseconds: 50));
+      waitedMs += 50;
+    }
+
+    if (!_isSttFinalReceived && _sttRecognizedWords.isNotEmpty) {
+      debugPrint('ℹ️ [STT FINAL FALLBACK]: Đã hết thời gian chờ final=true (${waitedMs}ms), tiến hành xử lý câu lệnh: "$_sttRecognizedWords"');
+    }
 
     // Dừng AudioRecorder nếu đang chạy ở chế độ fallback
     String? finishedAudioPath;
@@ -372,11 +397,10 @@ class VoiceCommandController extends ChangeNotifier {
       }
     }
 
-    // Chờ 300ms đệm cho event onResult cuối cùng của Android STT kịp đẩy từ vào _sttRecognizedWords
-    await Future.delayed(const Duration(milliseconds: 300));
-
     final rawTextCommand = _sttRecognizedWords.trim();
+    final wasFinal = _isSttFinalReceived;
     _sttRecognizedWords = ''; // Xóa sạch từ thu âm để không bao giờ bị xử lý lặp lại 2 lần
+    _isSttFinalReceived = false;
 
     final textCommand = SttPhoneticRepair.repair(rawTextCommand);
 
@@ -384,9 +408,9 @@ class VoiceCommandController extends ChangeNotifier {
       _isProcessingCommand = true;
       debugPrint('');
       debugPrint('========================================================');
-      debugPrint('🎤 [STT RAW FROM MIC]: "$rawTextCommand"');
+      debugPrint('🎤 [STT RAW FROM MIC]: "$rawTextCommand" (final=$wasFinal)');
       debugPrint('🛠️ [STT REPAIRED]: "$textCommand"');
-      debugPrint('📡 [GỬI TEXT SANG SERVER]: /api/voice/assistant');
+      debugPrint('⚡ [KIỂM TRA CÂU LỆNH]: Ưu tiên phân tích luật cục bộ trên máy...');
       debugPrint('========================================================');
       debugPrint('');
 
@@ -518,11 +542,55 @@ class VoiceCommandController extends ChangeNotifier {
     if (text.trim().isEmpty) return;
     _setState(VoiceCommandState.processing);
 
+    final contextPayload =
+        payload ?? AppContextCollector.instance.collectPayload();
+
+    // 1. ƯU TIÊN KIỂM TRA LUẬT CỨNG TRÊN MOBILE TRƯỚC (EDGE INTENT ENGINE <1ms)
+    final localResult = LocalVoiceRuleMatcher.match(
+      text,
+      contextPayload: contextPayload,
+    );
+
+    if (localResult != null) {
+      debugPrint('');
+      debugPrint('========================================================');
+      debugPrint('⚡ [LOCAL EDGE VOICE ENGINE]: Khớp luật giọng nói trên máy!');
+      debugPrint('🎤 [CÂU LỆNH]: "$text"');
+      debugPrint('🎯 [LOCAL INTENT]: ${localResult.intent}');
+      debugPrint('⚙️ [PARAMETERS]: ${localResult.parameters}');
+      debugPrint('🔊 [PHẢN HỒI]: "${localResult.speechResponse}"');
+      debugPrint('========================================================');
+      debugPrint('');
+
+      onAssistantResult?.call(localResult);
+
+      try {
+        _setState(VoiceCommandState.completed);
+        _isProcessingCommand = false;
+
+        Future.delayed(const Duration(milliseconds: 300), () {
+          if (_state == VoiceCommandState.completed) {
+            _setState(VoiceCommandState.idle);
+          }
+        });
+
+        // Thực thi ngay lập tức trên máy với độ trễ cực thấp
+        await VoiceActionExecutor.instance.execute(localResult);
+      } catch (execErr) {
+        debugPrint('[VoiceCommandController] Local Executor Error: $execErr');
+      } finally {
+        _isProcessingCommand = false;
+        if (_state != VoiceCommandState.listening) {
+          _setState(VoiceCommandState.idle);
+        }
+      }
+      return;
+    }
+
+    // 2. NẾU CÂU LỆNH PHỨC TẠP / HỎI ĐÁP / CẦN HIỂU NGỮ CẢNH: GỬI SANG GEMINI LLM API
+    debugPrint('📡 [FALLBACK TO GEMINI AI]: Gửi câu lệnh phức tạp sang Server AI...');
     VoiceAssistantResult? result;
     try {
-      // Gửi 100% văn bản + Context tới Server Vercel API để AI xử lý
-      final contextPayload =
-          payload ?? AppContextCollector.instance.collectPayload();
       result = await _service.assistantWithText(
         text,
         context: contextPayload,

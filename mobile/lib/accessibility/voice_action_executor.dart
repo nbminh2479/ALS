@@ -303,8 +303,12 @@ class VoiceActionExecutor {
         if (creatorId != null && creatorId.isNotEmpty) {
           final navState = AppNavigator.navigatorKey.currentState;
           if (navState != null) {
+            if (navState.canPop()) {
+              navState.popUntil((route) => route.settings.name == AppRoutes.home || route.isFirst);
+            }
             navState.push(
               MaterialPageRoute(
+                settings: const RouteSettings(name: 'channel_detail_screen'),
                 builder: (_) => CreatorChannelDetailScreen(
                   creatorId: creatorId!,
                   creatorName: creatorName ?? 'Tác giả',
@@ -343,6 +347,17 @@ class VoiceActionExecutor {
 
       case 'play_history_index':
       case 'play_recent_history':
+        final currentScreen = AppContextCollector.instance.currentScreen;
+        final isCommunityAudio = currentScreen == 'community_audio_screen' || currentScreen == 'community_roadmap_lesson';
+        if (isCommunityAudio) {
+          if (!isPartOfMultiAction) {
+            await SystemSettingsManager.instance.speakAndWait(
+              'Trong chặng nhiệm vụ cộng đồng, bài học phát tuyến tính theo lộ trình. Bạn vui lòng hoàn thành hoặc thoát chặng trước khi mở lại bài học cũ.',
+            );
+          }
+          return;
+        }
+
         final index = params['index'] is int
             ? params['index'] as int
             : int.tryParse(params['index']?.toString() ?? '0') ?? 0;
@@ -1060,8 +1075,12 @@ class VoiceActionExecutor {
         if (playlistId != null) {
           final navState = AppNavigator.navigatorKey.currentState;
           if (navState != null) {
+            if (navState.canPop()) {
+              navState.popUntil((route) => route.settings.name == AppRoutes.home || route.isFirst);
+            }
             navState.push(
               MaterialPageRoute(
+                settings: const RouteSettings(name: 'playlist_detail'),
                 builder: (_) => PlaylistDetailScreen(
                   playlistId: playlistId!,
                   playlistName: targetTitle ?? playlistName,
@@ -2131,6 +2150,12 @@ class VoiceActionExecutor {
         int optionIdx = -1;
         if (option.length == 1 && option.codeUnitAt(0) >= 65 && option.codeUnitAt(0) <= 70) {
           optionIdx = option.codeUnitAt(0) - 65;
+        } else if (int.tryParse(option) != null) {
+          final n = int.parse(option);
+          if (n >= 1 && n <= 6) {
+            optionIdx = n - 1;
+            option = String.fromCharCode(65 + optionIdx);
+          }
         }
 
         // Tự động kích hoạt tap chọn trên giao diện UI thực tế
@@ -2439,14 +2464,38 @@ class VoiceActionExecutor {
     if (lessonId != null && lessonId.isNotEmpty) {
       final navState = AppNavigator.navigatorKey.currentState;
       if (navState != null) {
-        navState.push(
-          MaterialPageRoute(
-            builder: (_) => AudioScreenWidget(
-              lessonId: lessonId!,
-              initialLesson: initialLesson,
+        final currentScreen = AppContextCollector.instance.currentScreen;
+        final isAlreadyInAudioScreen = currentScreen == 'audio_screen' ||
+            currentScreen == 'audio_screen_comments' ||
+            currentScreen == 'audio_screen_related';
+
+        if (isAlreadyInAudioScreen) {
+          // Thay thế màn hình Audio hiện tại để giải phóng hoàn toàn bộ nhớ và AudioPlayer cũ
+          navState.pushReplacement(
+            MaterialPageRoute(
+              settings: const RouteSettings(name: 'audio_screen'),
+              builder: (_) => AudioScreenWidget(
+                lessonId: lessonId!,
+                initialLesson: initialLesson,
+              ),
             ),
-          ),
-        );
+          );
+        } else {
+          // Dọn dẹp stack về HomePage trước khi mở AudioScreen
+          if (navState.canPop()) {
+            navState.popUntil((route) => route.settings.name == AppRoutes.home || route.isFirst);
+          }
+          navState.push(
+            MaterialPageRoute(
+              settings: const RouteSettings(name: 'audio_screen'),
+              builder: (_) => AudioScreenWidget(
+                lessonId: lessonId!,
+                initialLesson: initialLesson,
+              ),
+            ),
+          );
+        }
+
         final speechText = customSpeech ??
             (lessonTitle != null && lessonTitle.isNotEmpty
                 ? 'Đang mở audio $lessonTitle bạn nghe gần nhất.'
