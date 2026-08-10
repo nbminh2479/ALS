@@ -6,6 +6,7 @@ import {
   Award,
   Plus,
   Trash2,
+  Edit2,
   Save,
   CheckCircle,
   Clock,
@@ -115,6 +116,110 @@ export default function CreatorCommunityPage() {
   const [isCommunityOnly, setIsCommunityOnly] = useState(true);
   const [isSeekDisabled, setIsSeekDisabled] = useState<boolean>(false);
   const [addingMission, setAddingMission] = useState(false);
+
+  // States & Handlers cho Modal Chỉnh Sửa Lộ Trình
+  const [showEditRoadmapModal, setShowEditRoadmapModal] = useState(false);
+  const [editingRoadmap, setEditingRoadmap] = useState<any>(null);
+  const [editRoadmapTitle, setEditRoadmapTitle] = useState("");
+  const [editRoadmapDesc, setEditRoadmapDesc] = useState("");
+  const [editUnlockType, setEditUnlockType] = useState<"parallel" | "sequential">("parallel");
+  const [editPrerequisiteRoadmapId, setEditPrerequisiteRoadmapId] = useState("");
+  const [updatingRoadmap, setUpdatingRoadmap] = useState(false);
+
+  const openEditRoadmap = (rm: any) => {
+    setEditingRoadmap(rm);
+    setEditRoadmapTitle(rm.title || "");
+    setEditRoadmapDesc(rm.description || "");
+    setEditUnlockType(rm.unlock_type === "sequential" ? "sequential" : "parallel");
+    setEditPrerequisiteRoadmapId(rm.prerequisite_roadmap_id || "");
+    setShowEditRoadmapModal(true);
+  };
+
+  const handleUpdateRoadmap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRoadmap || !editRoadmapTitle.trim()) {
+      showToast("error", "Vui lòng nhập tên Lộ trình");
+      return;
+    }
+    setUpdatingRoadmap(true);
+    try {
+      const res = await fetch("/api/creator/community/roadmaps", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingRoadmap.id,
+          title: editRoadmapTitle.trim(),
+          description: editRoadmapDesc,
+          unlock_type: editUnlockType,
+          prerequisite_roadmap_id: editUnlockType === "sequential" ? editPrerequisiteRoadmapId || null : null,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast("success", "Đã cập nhật Lộ trình thành công!");
+        setShowEditRoadmapModal(false);
+        fetchCommunityData(true);
+      } else {
+        showToast("error", data.error || "Không thể cập nhật Lộ trình");
+      }
+    } catch (err: any) {
+      showToast("error", err.message || "Lỗi cập nhật");
+    } finally {
+      setUpdatingRoadmap(false);
+    }
+  };
+
+  // States & Handlers cho Modal Chỉnh Sửa Chặng Nhiệm Vụ
+  const [showEditMissionModal, setShowEditMissionModal] = useState(false);
+  const [editingMission, setEditingMission] = useState<any>(null);
+  const [editMissionTitle, setEditMissionTitle] = useState("");
+  const [editMissionDesc, setEditMissionDesc] = useState("");
+  const [editMissionRoadmapId, setEditMissionRoadmapId] = useState("");
+  const [editMissionLessonId, setEditMissionLessonId] = useState("");
+  const [updatingMission, setUpdatingMission] = useState(false);
+
+  const openEditMission = (m: any) => {
+    setEditingMission(m);
+    setEditMissionTitle(m.title || "");
+    setEditMissionDesc(m.description || "");
+    setEditMissionRoadmapId(m.roadmap_id || "");
+    setEditMissionLessonId(m.lesson_id || "");
+    setShowEditMissionModal(true);
+  };
+
+  const handleUpdateMission = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMission || !editMissionTitle.trim()) {
+      showToast("error", "Vui lòng nhập tiêu đề Chặng");
+      return;
+    }
+    setUpdatingMission(true);
+    try {
+      const res = await fetch("/api/creator/community/missions", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingMission.id,
+          title: editMissionTitle.trim(),
+          description: editMissionDesc,
+          roadmap_id: editMissionRoadmapId || null,
+          lesson_id: editMissionLessonId || null,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast("success", "Đã cập nhật Chặng thành công!");
+        setShowEditMissionModal(false);
+        fetchCommunityData(true);
+      } else {
+        showToast("error", data.error || "Không thể cập nhật Chặng");
+      }
+    } catch (err: any) {
+      showToast("error", err.message || "Lỗi cập nhật");
+    } finally {
+      setUpdatingMission(false);
+    }
+  };
 
   // States cho Modal Khiếu nại Khóa Cộng đồng
   const [showAppealModal, setShowAppealModal] = useState(false);
@@ -371,9 +476,10 @@ export default function CreatorCommunityPage() {
     try {
       const supabase = createClient();
       const { data } = await supabase.from("topics").select("id, name").order("name");
-      setTopics(data || []);
-      if (data && data.length > 0) {
-        setSelectedTopicId((prev) => prev || data[0].id);
+      const filtered = (data || []).filter((t: any) => t.name && t.name.trim().toLowerCase() !== "notopic");
+      setTopics(filtered);
+      if (filtered && filtered.length > 0) {
+        setSelectedTopicId((prev) => prev || filtered[0].id);
       }
     } catch (e) { }
   };
@@ -436,14 +542,18 @@ export default function CreatorCommunityPage() {
     }
     setAddingRoadmap(true);
     try {
+      const isFirstRoadmap = roadmaps.length === 0;
+      const finalUnlockType = isFirstRoadmap ? "parallel" : unlockType;
+      const finalPrerequisiteId = (!isFirstRoadmap && unlockType === "sequential") ? prerequisiteRoadmapId : null;
+
       const res = await fetch("/api/creator/community/roadmaps", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: roadmapTitle,
+          title: roadmapTitle.trim(),
           description: roadmapDesc,
-          unlock_type: unlockType,
-          prerequisite_roadmap_id: unlockType === "sequential" ? prerequisiteRoadmapId : null,
+          unlock_type: finalUnlockType,
+          prerequisite_roadmap_id: finalPrerequisiteId,
         }),
       });
       const data = await res.json();
@@ -525,6 +635,24 @@ export default function CreatorCommunityPage() {
     }
   };
 
+  const resetMissionForm = () => {
+    setMissionTitle("");
+    setMissionDesc("");
+    setSelectedLessonId("");
+    setTargetRoadmapId("");
+    setPointsReward(50);
+    setUploadFile(null);
+    setSelectedTopicId("");
+    setIsCommunityOnly(true);
+    setIsSeekDisabled(true);
+    // Reset sạch dữ liệu bài kiểm tra & mốc thời gian cũ
+    setHasQuizDirect(false);
+    setQuizQuestionsDirect([]);
+    setCreatedCheckpointsDirect([]);
+    setNewCheckpointSecDirect(0);
+    setActiveUploadTargetSecDirect(null);
+  };
+
   const handleCreateMission = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!missionTitle.trim()) {
@@ -577,7 +705,7 @@ export default function CreatorCommunityPage() {
 
         // Giải quyết Topic ID nếu là Topic đề xuất mới
         let finalTopicId = selectedTopicId;
-        if (selectedTopicId && selectedTopicId.startsWith("proposed__")) {
+        if (selectedTopicId && typeof selectedTopicId === "string" && selectedTopicId.startsWith("proposed__")) {
           try {
             finalTopicId = await resolveTopicIdIfNeeded(selectedTopicId, missionTitle.trim(), missionDesc || "");
           } catch (tErr: any) {
@@ -596,7 +724,7 @@ export default function CreatorCommunityPage() {
             title: missionTitle.trim(),
             description: missionDesc || "",
             audio_url: publicUrl,
-            is_community_only: isCommunityOnly,
+            is_community_only: true, // Luôn luôn là true cho bài học thuộc Chặng Cộng đồng
             is_seek_disabled: true,
             is_approved: false,
             is_hidden: false,
@@ -673,13 +801,9 @@ export default function CreatorCommunityPage() {
       }
 
       if (res.ok && data.success) {
-        showToast("success", audioMode === "upload" ? "🚀  & chạy ngầm!" : "Đã thêm Chặng thành công!");
+        showToast("success", audioMode === "upload" ? "🚀 Đã tải lên Audio & thêm Chặng thành công!" : "Đã thêm Chặng thành công!");
         setShowMissionModal(false);
-        setMissionTitle("");
-        setMissionDesc("");
-        setSelectedLessonId("");
-        setUploadFile(null);
-        setPointsReward(50);
+        resetMissionForm();
         await fetchCommunityData(true);
       } else {
         showToast("error", data.error || "Không thể giao nhiệm vụ");
@@ -800,6 +924,7 @@ export default function CreatorCommunityPage() {
   };
 
   const handleOpenMissionModal = () => {
+    resetMissionForm();
     if (roadmaps.length === 0) {
       showToast("error", "⚠️ Bạn cần tạo Lộ Trình Học trước khi thêm Chặng bài học!");
       setShowRoadmapModal(true);
@@ -1109,13 +1234,26 @@ export default function CreatorCommunityPage() {
                 )}
                 <span>{rm.title}</span>
                 <button
+                  type="button"
+                  title="Chỉnh sửa Lộ Trình"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openEditRoadmap(rm);
+                  }}
+                  className="p-1 rounded-lg text-gray-400 hover:text-amber-300 hover:bg-white/10 transition-colors ml-1"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title="Xóa Lộ Trình"
                   onClick={(e) => {
                     e.stopPropagation();
                     handleDeleteRoadmap(rm.id);
                   }}
-                  className="text-gray-400 hover:text-red-500 ml-1"
+                  className="p-1 rounded-lg text-gray-400 hover:text-red-400 hover:bg-white/10 transition-colors"
                 >
-                  ×
+                  <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
             ))}
@@ -1208,12 +1346,24 @@ export default function CreatorCommunityPage() {
                     )}
                   </div>
 
-                  <button
-                    onClick={() => handleDeleteMission(m.id)}
-                    className="p-2 rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      title="Chỉnh sửa Chặng"
+                      onClick={() => openEditMission(m)}
+                      className="p-2 rounded-xl text-slate-400 hover:text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-950/40 transition-colors cursor-pointer"
+                    >
+                      <Edit2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Xóa Chặng"
+                      onClick={() => handleDeleteMission(m.id)}
+                      className="p-2 rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1657,58 +1807,84 @@ export default function CreatorCommunityPage() {
                 />
               </div>
 
-              {/* CHẾ ĐỘ MỞ KHÓA: SONG SONG HOẶC TUẦN TỰ */}
+              {/* CHẾ ĐỘ MỞ KHÓA: NẾU CHƯA CÓ LỘ TRÌNH NÀO THÌ MẶC ĐỊNH 1 NÚT TỰ DO */}
               <div className="space-y-2 pt-1">
-                <label className="block text-sm font-bold text-slate-900 dark:text-slate-200">Chế độ Mở Khóa Lộ Trình *</label>
+                <label className="block text-sm font-bold text-slate-900 dark:text-slate-200">
+                  Chế độ Mở Khóa Lộ Trình *
+                </label>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label
-                    onClick={() => setUnlockType("parallel")}
-                    className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 ${unlockType === "parallel"
-                      ? "bg-purple-50 dark:bg-purple-950/40 border-purple-500"
-                      : "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
-                      }`}
-                  >
+                {roadmaps.length === 0 ? (
+                  <div className="p-3.5 rounded-2xl bg-purple-50 dark:bg-purple-950/40 border-2 border-purple-500 flex items-start gap-3">
                     <input
                       type="radio"
-                      name="unlockType"
-                      checked={unlockType === "parallel"}
-                      onChange={() => setUnlockType("parallel")}
-                      className="mt-1 accent-purple-600"
+                      checked={true}
+                      readOnly
+                      className="mt-1 accent-purple-600 cursor-not-allowed"
                     />
-                    <div>
-                      <p className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-1">
-                        <Unlock className="w-3.5 h-3.5 text-emerald-500" /> Song Song (Tự Do)
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <p className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-1">
+                          <Unlock className="w-3.5 h-3.5 text-emerald-500" /> Song Song (Tự Do)
+                        </p>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-600 text-white uppercase shadow-sm">
+                          Lộ Trình Khởi Đầu
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                        Đây là Lộ trình đầu tiên của Cộng đồng, Hội viên có thể học ngay tự do mà không cần điều kiện tiên quyết.
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Hội viên có thể học ngay không cần điều kiện</p>
                     </div>
-                  </label>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label
+                      onClick={() => setUnlockType("parallel")}
+                      className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 ${unlockType === "parallel"
+                        ? "bg-purple-50 dark:bg-purple-950/40 border-purple-500"
+                        : "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
+                        }`}
+                    >
+                      <input
+                        type="radio"
+                        name="unlockType"
+                        checked={unlockType === "parallel"}
+                        onChange={() => setUnlockType("parallel")}
+                        className="mt-1 accent-purple-600"
+                      />
+                      <div>
+                        <p className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-1">
+                          <Unlock className="w-3.5 h-3.5 text-emerald-500" /> Song Song (Tự Do)
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Hội viên có thể học ngay không cần điều kiện</p>
+                      </div>
+                    </label>
 
-                  <label
-                    onClick={() => setUnlockType("sequential")}
-                    className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 ${unlockType === "sequential"
-                      ? "bg-purple-50 dark:bg-purple-950/40 border-purple-500"
-                      : "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
-                      }`}
-                  >
-                    <input
-                      type="radio"
-                      name="unlockType"
-                      checked={unlockType === "sequential"}
-                      onChange={() => setUnlockType("sequential")}
-                      className="mt-1 accent-purple-600"
-                    />
-                    <div>
-                      <p className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-1">
-                        <Lock className="w-3.5 h-3.5 text-amber-500" /> Tuần Tự (Nối Tiếp)
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Yêu cầu xong Lộ trình trước mới mở</p>
-                    </div>
-                  </label>
-                </div>
+                    <label
+                      onClick={() => setUnlockType("sequential")}
+                      className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 ${unlockType === "sequential"
+                        ? "bg-purple-50 dark:bg-purple-950/40 border-purple-500"
+                        : "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
+                        }`}
+                    >
+                      <input
+                        type="radio"
+                        name="unlockType"
+                        checked={unlockType === "sequential"}
+                        onChange={() => setUnlockType("sequential")}
+                        className="mt-1 accent-purple-600"
+                      />
+                      <div>
+                        <p className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-1">
+                          <Lock className="w-3.5 h-3.5 text-amber-500" /> Tuần Tự (Nối Tiếp)
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Yêu cầu xong Lộ trình trước mới mở</p>
+                      </div>
+                    </label>
+                  </div>
+                )}
               </div>
 
-              {unlockType === "sequential" && (
+              {roadmaps.length > 0 && unlockType === "sequential" && (
                 <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 space-y-2">
                   <label className="block text-xs font-bold text-amber-900 dark:text-amber-300">Chọn Lộ Trình Tiên Quyết (Phải hoàn thành 100% trước):</label>
                   <select
@@ -1757,8 +1933,11 @@ export default function CreatorCommunityPage() {
               </h3>
               <button
                 type="button"
-                onClick={() => setShowMissionModal(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white flex items-center justify-center font-bold"
+                onClick={() => {
+                  setShowMissionModal(false);
+                  resetMissionForm();
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white flex items-center justify-center font-bold cursor-pointer"
               >
                 ✕
               </button>
@@ -1888,12 +2067,12 @@ export default function CreatorCommunityPage() {
                       </div>
 
                       <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700">
-                        <label className="flex items-center gap-2 cursor-pointer">
+                        <label className="flex items-center gap-2 cursor-not-allowed opacity-90">
                           <input
                             type="checkbox"
-                            checked={isCommunityOnly}
-                            onChange={(e) => setIsCommunityOnly(e.target.checked)}
-                            className="w-4 h-4 accent-purple-600 rounded cursor-pointer"
+                            checked={true}
+                            disabled
+                            className="w-4 h-4 accent-purple-600 rounded cursor-not-allowed"
                           />
                           <span className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1">
                             <Lock className="w-3.5 h-3.5 text-purple-500" /> Dành riêng cho Hội viên Cộng đồng
@@ -2403,6 +2582,235 @@ export default function CreatorCommunityPage() {
                   className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow-md transition-all flex items-center gap-2"
                 >
                   {submittingAppeal ? "Đang gửi..." : "Gửi Đơn Khiếu Nại"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: CHỈNH SỬA LỘ TRÌNH HỌC */}
+      {showEditRoadmapModal && editingRoadmap && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
+          <div className="w-full max-w-lg p-6 sm:p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-6 animate-scale-up my-6">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
+              <h3 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Edit2 className="w-6 h-6 text-purple-600" />
+                Chỉnh Sửa Lộ Trình Học
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowEditRoadmapModal(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white flex items-center justify-center font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateRoadmap} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">
+                  Tên Lộ Trình *
+                </label>
+                <input
+                  type="text"
+                  value={editRoadmapTitle}
+                  onChange={(e) => setEditRoadmapTitle(e.target.value)}
+                  placeholder="VD: Lộ trình 1: Kỹ năng sinh hoạt..."
+                  required
+                  className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">
+                  Mô Tả Lộ Trình
+                </label>
+                <textarea
+                  rows={2}
+                  value={editRoadmapDesc}
+                  onChange={(e) => setEditRoadmapDesc(e.target.value)}
+                  placeholder="Mô tả mục tiêu của lộ trình này..."
+                  className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-medium"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">
+                  Cơ Chế Mở Khóa Lộ Trình
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setEditUnlockType("parallel")}
+                    className={`p-3 rounded-2xl border text-left flex flex-col gap-1 cursor-pointer transition-all ${
+                      editUnlockType === "parallel"
+                        ? "border-purple-600 bg-purple-50 dark:bg-purple-950/40 text-purple-900 dark:text-purple-200 shadow-sm"
+                        : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400"
+                    }`}
+                  >
+                    <span className="font-extrabold text-xs flex items-center gap-1.5">
+                      <Unlock className="w-3.5 h-3.5 text-emerald-500" /> Song Song
+                    </span>
+                    <span className="text-[11px] text-slate-500">Mở tự do cùng lúc</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setEditUnlockType("sequential")}
+                    className={`p-3 rounded-2xl border text-left flex flex-col gap-1 cursor-pointer transition-all ${
+                      editUnlockType === "sequential"
+                        ? "border-purple-600 bg-purple-50 dark:bg-purple-950/40 text-purple-900 dark:text-purple-200 shadow-sm"
+                        : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400"
+                    }`}
+                  >
+                    <span className="font-extrabold text-xs flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-amber-500" /> Tuần Tự
+                    </span>
+                    <span className="text-[11px] text-slate-500">Cần qua lộ trình trước</span>
+                  </button>
+                </div>
+              </div>
+
+              {editUnlockType === "sequential" && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">
+                    Lộ Trình Tiên Quyết Bắt Buộc Hoàn Thành Trước
+                  </label>
+                  <select
+                    value={editPrerequisiteRoadmapId}
+                    onChange={(e) => setEditPrerequisiteRoadmapId(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold"
+                  >
+                    <option value="">-- Mặc định (Lộ trình liền trước) --</option>
+                    {roadmaps
+                      .filter((r) => r.id !== editingRoadmap.id)
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          🗺️ {r.title}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowEditRoadmapModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                >
+                  Hủy Bỏ
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatingRoadmap}
+                  className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold flex items-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
+                >
+                  {updatingRoadmap ? "Đang lưu..." : "Lưu Cập Nhật"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 4: CHỈNH SỬA CHẶNG LỘ TRÌNH */}
+      {showEditMissionModal && editingMission && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
+          <div className="w-full max-w-lg p-6 sm:p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-6 animate-scale-up my-6">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
+              <h3 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Edit2 className="w-6 h-6 text-purple-600" />
+                Chỉnh Sửa Chặng Lộ Trình
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowEditMissionModal(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white flex items-center justify-center font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateMission} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">
+                  Thuộc Lộ Trình Nào?
+                </label>
+                <select
+                  value={editMissionRoadmapId}
+                  onChange={(e) => setEditMissionRoadmapId(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold"
+                >
+                  <option value="">-- Lộ trình mặc định --</option>
+                  {roadmaps.map((rm) => (
+                    <option key={rm.id} value={rm.id}>
+                      🗺️ {rm.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">
+                  Tên Chặng Lộ Trình / Bài đọc *
+                </label>
+                <input
+                  type="text"
+                  value={editMissionTitle}
+                  onChange={(e) => setEditMissionTitle(e.target.value)}
+                  placeholder="VD: Chặng 1: Cách sử dụng máy tính..."
+                  required
+                  className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">
+                  Mô Tả Chặng
+                </label>
+                <textarea
+                  rows={2}
+                  value={editMissionDesc}
+                  onChange={(e) => setEditMissionDesc(e.target.value)}
+                  placeholder="Hướng dẫn cho hội viên khi học chặng này..."
+                  className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-medium"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-900 dark:text-slate-200 mb-1">
+                  Gắn Bài Audio Từ Kênh
+                </label>
+                <select
+                  value={editMissionLessonId}
+                  onChange={(e) => setEditMissionLessonId(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-medium"
+                >
+                  <option value="">-- Chọn bài audio từ Kênh --</option>
+                  {myLessons.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowEditMissionModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                >
+                  Hủy Bỏ
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatingMission}
+                  className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold flex items-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
+                >
+                  {updatingMission ? "Đang lưu..." : "Lưu Cập Nhật"}
                 </button>
               </div>
             </form>

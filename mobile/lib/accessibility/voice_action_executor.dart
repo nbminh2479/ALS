@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../config/routes/app_routes.dart';
@@ -6,11 +7,14 @@ import '../core/services/community_service.dart';
 import '../core/services/supabase_service.dart';
 import '../core/services/voice_command_service.dart';
 import '../core/utils/app_navigator.dart';
+import '../core/utils/profanity_filter.dart';
 import '../data/models/lesson_model.dart';
 import '../presentation/screens/audio/audio_screen.dart';
 import '../presentation/screens/audio/community_audio_screen.dart';
 import '../presentation/screens/channel/channel_detail_screen.dart';
 import '../presentation/screens/channel/channel_tab.dart';
+import '../presentation/screens/community/community_detail_screen.dart';
+import '../presentation/screens/community/community_tab.dart';
 import '../presentation/screens/favorite/favorite_tab.dart';
 import '../presentation/screens/history/history_tab.dart';
 import '../presentation/screens/home/home_tab.dart';
@@ -108,38 +112,52 @@ class VoiceActionExecutor {
     switch (intent) {
       case 'get_screen_location':
       case 'get_screen_state':
-        final payload = AppContextCollector.instance.collectPayload();
-        final description = _getScreenLocationDescription(payload);
-        await SystemSettingsManager.instance.speakAndWait(description);
+        if (result.speechResponse.isNotEmpty) {
+          await SystemSettingsManager.instance.speakAndWait(result.speechResponse);
+        } else {
+          final payload = AppContextCollector.instance.collectPayload();
+          final description = _getScreenLocationDescription(payload);
+          await SystemSettingsManager.instance.speakAndWait(description);
+        }
         break;
 
       case 'read_screen_info':
-        final payload = AppContextCollector.instance.collectPayload();
-        final description = _readScreenInfoDescription(payload);
-        await SystemSettingsManager.instance.speakAndWait(description);
+        if (result.speechResponse.isNotEmpty) {
+          await SystemSettingsManager.instance.speakAndWait(result.speechResponse);
+        } else {
+          final payload = AppContextCollector.instance.collectPayload();
+          final description = _readScreenInfoDescription(payload);
+          await SystemSettingsManager.instance.speakAndWait(description);
+        }
         break;
 
       case 'describe_screen_purpose':
       case 'get_screen_purpose':
-        final payload = AppContextCollector.instance.collectPayload();
-        final description = _describeScreenPurpose(payload);
-        await SystemSettingsManager.instance.speakAndWait(description);
+        if (result.speechResponse.isNotEmpty) {
+          await SystemSettingsManager.instance.speakAndWait(result.speechResponse);
+        } else {
+          final payload = AppContextCollector.instance.collectPayload();
+          final description = _describeScreenPurpose(payload);
+          await SystemSettingsManager.instance.speakAndWait(description);
+        }
         break;
 
       case 'go_back':
       case 'pop':
       case 'navigate':
         final target = params['target']?.toString().trim() ?? '';
-        final isBack = target == 'back' ||
+        final isHome = target == 'home_tab' || target == 'home' || target == 'main' || target == 'home_screen';
+
+        final isBack = !isHome && (
+            intent == 'go_back' ||
+            intent == 'pop' ||
+            target == 'back' ||
             target == 'previous' ||
             target == 'go_back' ||
             target == 'trở về' ||
             target == 'quay về' ||
-            target.contains('trước') ||
-            target.contains('quay lại') ||
-            target.contains('trở về') ||
-            result.speechResponse.contains('quay về') ||
-            result.speechResponse.contains('trở về');
+            target.contains('trước')
+        );
 
         if (isBack) {
           final navState = AppNavigator.navigatorKey.currentState;
@@ -149,6 +167,9 @@ class VoiceActionExecutor {
           } else if (context != null && Navigator.of(context).canPop()) {
             Navigator.of(context).pop();
             await SystemSettingsManager.instance.speakAndWait('Đã quay về giao diện trước.');
+          } else if (GlobalSearchController.instance.isSearchActive.value) {
+            GlobalSearchController.instance.clearSearch();
+            await SystemSettingsManager.instance.speakAndWait('Đã đóng kết quả tìm kiếm và quay về trang chủ.');
           } else {
             await SystemSettingsManager.instance.speakAndWait('Bạn đang ở trang chủ, không thể quay về trước.');
           }
@@ -342,6 +363,7 @@ class VoiceActionExecutor {
           await SystemSettingsManager.instance.speakAndWait('Vui lòng đọc rõ từ khóa bạn muốn tìm kiếm, ví dụ: "tìm kiếm lập trình Python".');
           return;
         }
+        AppNavigator.switchTab(0);
         GlobalSearchController.instance.performSearch(query);
         if (!isPartOfMultiAction) {
           await SystemSettingsManager.instance.speakAndWait(
@@ -352,11 +374,33 @@ class VoiceActionExecutor {
         }
         break;
 
+      case 'clear_community_search':
+        if (CommunityTab.activeSearchCommunityHandler != null) {
+          CommunityTab.activeSearchCommunityHandler!('', 'Tất cả');
+          await HapticFeedback.lightImpact();
+          await SystemSettingsManager.instance.speakAndWait('Đã xóa từ khóa tìm kiếm và hiển thị tất cả các cộng đồng.');
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Đã xóa từ khóa tìm kiếm tại Tab Cộng đồng.');
+        }
+        break;
+
       case 'clear_search':
       case 'reset_search':
       case 'clear_filter':
-        GlobalSearchController.instance.clearSearch();
-        await SystemSettingsManager.instance.speakAndWait('Đã xóa từ khóa tìm kiếm và quay về trang chủ.');
+        final scope = params['scope']?.toString().toLowerCase().trim() ?? '';
+        final currentScreen = AppContextCollector.instance.currentScreen;
+        if (scope == 'community' || currentScreen == 'community_tab' || currentScreen == 'community') {
+          if (CommunityTab.activeSearchCommunityHandler != null) {
+            CommunityTab.activeSearchCommunityHandler!('', 'Tất cả');
+            await HapticFeedback.lightImpact();
+            await SystemSettingsManager.instance.speakAndWait('Đã xóa từ khóa tìm kiếm và hiển thị tất cả các cộng đồng.');
+          } else {
+            await SystemSettingsManager.instance.speakAndWait('Đã xóa từ khóa tìm kiếm tại Tab Cộng đồng.');
+          }
+        } else {
+          GlobalSearchController.instance.clearSearch();
+          await SystemSettingsManager.instance.speakAndWait('Đã xóa từ khóa tìm kiếm bài học và quay về trang chủ.');
+        }
         break;
 
       case 'switch_channel_tab':
@@ -384,8 +428,35 @@ class VoiceActionExecutor {
             ? params['mission_index'] as int
             : (int.tryParse(params['mission_index']?.toString() ?? '0') ?? 0);
         final missionTitle = params['mission_title']?.toString() ?? '';
-
         final roadmaps = AppContextCollector.instance.creatorChannelRoadmaps;
+        final playHandler = CommunityDetailScreen.activePlayMissionHandler;
+        if (playHandler != null) {
+          final res = await playHandler(
+            roadmapIndex: roadmapIdx >= 0 ? roadmapIdx : null,
+            missionIndex: missionIdx >= 0 ? missionIdx : null,
+            missionTitle: missionTitle.isNotEmpty ? missionTitle : null,
+          );
+          if (res['success'] == true) {
+            await HapticFeedback.mediumImpact();
+            await SystemSettingsManager.instance.speakAndWait(
+              'Đang mở chặng bài học ${res['missionTitle']} thuộc lộ trình ${res['roadmapTitle']}.',
+            );
+            return;
+          } else if (res['isLocked'] == true) {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait(
+              res['error']?.toString() ?? 'Chặng nhiệm vụ hiện đang bị khóa.',
+            );
+            return;
+          } else {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait(
+              res['error']?.toString() ?? 'Không thể mở chặng nhiệm vụ.',
+            );
+            return;
+          }
+        }
+
         Map<String, dynamic>? targetMission;
         Map<String, dynamic>? targetRoadmap;
 
@@ -452,6 +523,66 @@ class VoiceActionExecutor {
           await SystemSettingsManager.instance.speakAndWait('Kênh này hiện chưa có lộ trình chặng nhiệm vụ nào.');
         } else {
           await SystemSettingsManager.instance.speakAndWait('Không tìm thấy chặng nhiệm vụ phù hợp.');
+        }
+        break;
+
+      case 'search_community':
+      case 'filter_community':
+      case 'filter_tier':
+        final query = params['query']?.toString().trim() ?? params['keyword']?.toString().trim() ?? '';
+        final rawTier = params['tier']?.toString().trim() ?? params['filter']?.toString().trim();
+        final normalizedTier = _normalizeCommunityTier(rawTier);
+
+        final currentScreen = AppContextCollector.instance.currentScreen;
+        if (currentScreen != 'community_tab' && currentScreen != 'community') {
+          AppNavigator.switchTab(1);
+          await Future.delayed(const Duration(milliseconds: 300));
+        }
+
+        if (CommunityTab.activeSearchCommunityHandler != null) {
+          CommunityTab.activeSearchCommunityHandler!(query, rawTier != null && rawTier.isNotEmpty ? normalizedTier : null);
+          await HapticFeedback.lightImpact();
+          final sb = StringBuffer();
+          if (query.isNotEmpty) {
+            sb.write('Đã tìm kiếm cộng đồng theo từ khóa "$query"');
+            if (rawTier != null && rawTier.isNotEmpty && normalizedTier != 'Tất cả') {
+              sb.write(' thuộc hạng $normalizedTier.');
+            } else {
+              sb.write('.');
+            }
+          } else if (rawTier != null && rawTier.isNotEmpty) {
+            if (normalizedTier == 'Tất cả') {
+              sb.write('Đã chọn hiển thị tất cả các cộng đồng.');
+            } else {
+              sb.write('Đã chọn bộ lọc cộng đồng hạng $normalizedTier.');
+            }
+          } else {
+            sb.write('Đã chọn hiển thị tất cả các cộng đồng.');
+          }
+          await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Đã chuyển sang tab Cộng đồng.');
+        }
+        break;
+
+      case 'open_community':
+      case 'enter_community':
+      case 'open_joined_community':
+        final name = params['name']?.toString().trim() ?? params['community_name']?.toString().trim() ?? '';
+        final index = params['index'] is int ? params['index'] as int : int.tryParse(params['index']?.toString() ?? '-1') ?? -1;
+        final onlyJoined = params['only_joined'] == true || intent == 'open_joined_community';
+
+        if (CommunityTab.activeOpenCommunityDetailHandler != null) {
+          final ok = CommunityTab.activeOpenCommunityDetailHandler!(name, index >= 0 ? index : null, onlyJoined);
+          if (ok) {
+            await HapticFeedback.mediumImpact();
+            await SystemSettingsManager.instance.speakAndWait('Đang mở thông tin kênh cộng đồng.');
+          } else {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Không tìm thấy cộng đồng phù hợp trong danh sách.');
+          }
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở tab Cộng đồng để truy cập các kênh cộng đồng.');
         }
         break;
 
@@ -945,7 +1076,13 @@ class VoiceActionExecutor {
         break;
 
       case 'create_playlist':
+      case 'create_playlist_and_save':
         final name = params['name']?.toString().trim() ?? params['playlist_name']?.toString().trim() ?? '';
+        final shouldSaveCurrent = intent == 'create_playlist_and_save' ||
+            params['save_current'] == true ||
+            params['save_current'] == 'true' ||
+            params['save'] == true;
+
         if (name.isEmpty) {
           await SystemSettingsManager.instance.speakAndWait('Vui lòng đọc tên danh sách phát bạn muốn tạo.');
           return;
@@ -967,11 +1104,12 @@ class VoiceActionExecutor {
           final newId = res['id']?.toString();
           final activeLesson = AppContextCollector.instance.activePlayingLesson;
 
-          if (activeLesson != null && activeLesson['id'] != null && newId != null) {
+          if (shouldSaveCurrent && activeLesson != null && activeLesson['id'] != null && newId != null) {
             await SupabaseService.client.from('playlist_items').insert({
               'playlist_id': newId,
               'lesson_id': activeLesson['id'],
             });
+            GlobalAudioController.instance.notifyPlaylistSaved(newId);
             await SystemSettingsManager.instance.speakAndWait('Đã tạo danh sách phát "$name" và lưu bài học vào danh sách.');
           } else {
             await SystemSettingsManager.instance.speakAndWait('Đã tạo danh sách phát "$name" mới thành công.');
@@ -994,22 +1132,28 @@ class VoiceActionExecutor {
         try {
           final res = await SupabaseService.client
               .from('playlists')
-              .select('name')
+              .select('name, is_default_favorite')
               .eq('owner_id', userId)
-              .eq('is_default_favorite', false)
+              .order('is_default_favorite', ascending: false)
               .order('created_at', ascending: false);
 
-          final customNames = (res as List)
-              .map((e) => (e['name'] ?? '').toString())
-              .where((n) => n.isNotEmpty && n.toLowerCase() != 'bài học yêu thích')
-              .toList();
+          final playlistList = List<Map<String, dynamic>>.from(res as List);
 
-          if (customNames.isNotEmpty) {
+          if (playlistList.isNotEmpty) {
+            final names = playlistList
+                .map((e) {
+                  final isFav = e['is_default_favorite'] == true;
+                  final rawName = (e['name'] ?? '').toString();
+                  return isFav ? 'Yêu thích' : rawName;
+                })
+                .where((n) => n.isNotEmpty)
+                .toList();
+
             await SystemSettingsManager.instance.speakAndWait(
-              'Các danh sách phát hiện có của bạn gồm: ${customNames.join(", ")}.',
+              'Các danh sách phát hiện có của bạn gồm: ${names.join(", ")}.',
             );
           } else {
-            await SystemSettingsManager.instance.speakAndWait('Bạn hiện chưa có danh sách phát riêng nào.');
+            await SystemSettingsManager.instance.speakAndWait('Bạn hiện có danh sách phát Yêu thích mặc định.');
           }
         } catch (e) {
           debugPrint('Error reading playlists: $e');
@@ -1095,6 +1239,7 @@ class VoiceActionExecutor {
             });
 
             AudioScreenWidget.closePlaylistSheetIfOpen();
+            GlobalAudioController.instance.notifyPlaylistSaved(plId);
             FavoriteTab.markDirty();
             await SystemSettingsManager.instance.speakAndWait('Đã lưu bài học vào danh sách phát $plName thành công.');
             return;
@@ -1107,6 +1252,323 @@ class VoiceActionExecutor {
         } catch (e) {
           debugPrint('Error adding to playlist: $e');
           await SystemSettingsManager.instance.speakAndWait('Không thể lưu vào danh sách phát: $e');
+        }
+        break;
+
+      case 'ai_comment':
+      case 'generate_comment':
+        final mainIdea = params['main_idea']?.toString().trim() ?? params['content']?.toString().trim() ?? 'Bài học này rất bổ ích và dễ hiểu.';
+        if (AudioScreenWidget.activeGenerateAiCommentHandler != null) {
+          final generatedText = await AudioScreenWidget.activeGenerateAiCommentHandler!(mainIdea);
+          if (generatedText != null && generatedText.isNotEmpty) {
+            await HapticFeedback.mediumImpact();
+            await SystemSettingsManager.instance.speakAndWait('Tôi đã dùng AI hoàn thiện nội dung bình luận cho bạn: "$generatedText". Bạn chọn bấm gửi ngay hay viết lại?');
+          } else {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Không thể tạo gợi ý bình luận bằng AI. Vui lòng thử lại.');
+          }
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở bài học audio để tạo gợi ý bình luận bằng AI.');
+        }
+        break;
+
+      case 'read_draft_comment':
+      case 'get_draft_comment':
+        final draft = AudioScreenWidget.activeGetDraftCommentHandler?.call();
+        if (draft != null && draft.trim().isNotEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Bình luận bạn đang soạn là: "$draft".');
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Bạn chưa viết nội dung bình luận nào.');
+        }
+        break;
+
+      case 'clear_draft_comment':
+      case 'cancel_comment':
+        AudioScreenWidget.activeClearCommentHandler?.call();
+        await HapticFeedback.lightImpact();
+        await SystemSettingsManager.instance.speakAndWait('Đã xóa nội dung bình luận đang soạn.');
+        break;
+
+      case 'read_comments':
+      case 'get_comments':
+        final comments = AudioScreenWidget.activeGetCommentsHandler?.call();
+        if (comments == null || comments.isEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Bài học này chưa có bình luận nào.');
+        } else {
+          final countStr = params['count']?.toString();
+          int limit = comments.length;
+          if (countStr != null && int.tryParse(countStr) != null) {
+            limit = math.min(int.parse(countStr), comments.length);
+          } else {
+            limit = math.min(3, comments.length);
+          }
+          final sb = StringBuffer('Bài học hiện có ${comments.length} bình luận. Dưới đây là $limit bình luận đầu tiên: ');
+          for (int i = 0; i < limit; i++) {
+            final c = comments[i];
+            sb.write('Bình luận thứ ${i + 1} của ${c['author']}: ${c['content']}. ');
+          }
+          await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        }
+        break;
+
+      case 'reply_comment':
+        final index = params['index'] is int ? params['index'] as int : int.tryParse(params['index']?.toString() ?? '1') ?? 1;
+        final content = params['content']?.toString().trim() ?? '';
+        if (content.isEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng đọc nội dung câu trả lời bình luận.');
+          break;
+        }
+        if (AudioScreenWidget.activeReplyCommentHandler != null) {
+          final ok = await AudioScreenWidget.activeReplyCommentHandler!(index, content);
+          if (ok) {
+            await HapticFeedback.mediumImpact();
+            await SystemSettingsManager.instance.speakAndWait('Đã gửi phản hồi cho bình luận thứ $index thành công.');
+          } else {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Không tìm thấy bình luận thứ $index để phản hồi.');
+          }
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở giao diện bài học audio để phản hồi bình luận.');
+        }
+        break;
+
+      case 'delete_comment':
+        final index = params['index'] is int ? params['index'] as int : int.tryParse(params['index']?.toString() ?? '-1') ?? -1;
+        final content = params['content']?.toString().trim() ?? params['comment']?.toString().trim() ?? '';
+        final deleteAll = params['delete_all'] == true || params['all'] == true;
+
+        if (AudioScreenWidget.activeDeleteCommentHandler != null) {
+          final res = await AudioScreenWidget.activeDeleteCommentHandler!(
+            index: index >= 1 ? index : null,
+            content: content.isNotEmpty ? content : null,
+            deleteAll: deleteAll,
+          );
+          final status = res['status']?.toString();
+          if (status == 'no_own_comments') {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Bạn chưa đăng bình luận nào trong bài học này để xóa.');
+          } else if (status == 'multiple_own_comments') {
+            await HapticFeedback.lightImpact();
+            final count = res['count'];
+            final latest = res['latestContent'];
+            await SystemSettingsManager.instance.speakAndWait('Bạn đang có $count bình luận trong bài học này. Bình luận mới nhất là "$latest". Bạn muốn xóa bình luận thứ mấy hay muốn xóa tất cả bình luận của bạn?');
+          } else if (status == 'deleted_all_success') {
+            await HapticFeedback.mediumImpact();
+            final count = res['count'];
+            await SystemSettingsManager.instance.speakAndWait('Đã xóa tất cả $count bình luận của bạn trong bài học này thành công!');
+          } else if (status == 'content_not_found') {
+            await HapticFeedback.vibrate();
+            final q = res['query'];
+            await SystemSettingsManager.instance.speakAndWait('Không tìm thấy bình luận nào của bạn có nội dung "$q".');
+          } else if (status == 'not_owner') {
+            await HapticFeedback.vibrate();
+            final author = res['author'] ?? 'người khác';
+            final idx = res['index'] ?? index;
+            await SystemSettingsManager.instance.speakAndWait('Bình luận thứ $idx là của $author. Bạn chỉ có thể xóa bình luận do chính mình đã đăng.');
+          } else if (status == 'success') {
+            await HapticFeedback.mediumImpact();
+            final deletedContent = res['content'];
+            if (deletedContent != null && deletedContent.toString().isNotEmpty) {
+              await SystemSettingsManager.instance.speakAndWait('Đã xóa bình luận của bạn thành công: "$deletedContent".');
+            } else {
+              await SystemSettingsManager.instance.speakAndWait('Đã xóa bình luận của bạn thành công.');
+            }
+          } else {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Không tìm thấy bình luận phù hợp để xóa.');
+          }
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở giao diện bài học audio để xóa bình luận.');
+        }
+        break;
+
+      case 'report_comment':
+        final index = params['index'] is int ? params['index'] as int : int.tryParse(params['index']?.toString() ?? '-1') ?? -1;
+        final authorOrContent = params['target']?.toString().trim() ?? params['author']?.toString().trim() ?? params['content']?.toString().trim() ?? '';
+        final reason = params['reason']?.toString().trim();
+        if (AudioScreenWidget.activeReportCommentHandler != null) {
+          final res = await AudioScreenWidget.activeReportCommentHandler!(
+            index: index >= 1 ? index : null,
+            authorOrContent: authorOrContent.isNotEmpty ? authorOrContent : null,
+            reason: (reason != null && reason.isNotEmpty) ? reason : null,
+          );
+          final status = res['status']?.toString();
+          final author = res['author'] ?? 'người dùng';
+          final idx = res['index'] ?? 1;
+
+          if (status == 'own_comment') {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Bạn không thể báo cáo bình luận do chính mình đã đăng.');
+          } else if (status == 'already_reported') {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Bạn đã báo cáo bình luận này trước đó.');
+          } else if (status == 'modal_opened') {
+            await HapticFeedback.lightImpact();
+            await SystemSettingsManager.instance.speakAndWait('Đã mở cửa sổ chọn lý do báo cáo cho bình luận thứ $idx của $author. Bạn vui lòng chọn hoặc nói lý do báo cáo.');
+          } else if (status == 'success') {
+            await HapticFeedback.mediumImpact();
+            await SystemSettingsManager.instance.speakAndWait('Đã gửi báo cáo vi phạm cho bình luận thứ $idx thành công. Cảm ơn bạn đã phản hồi!');
+          } else {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Không tìm thấy bình luận phù hợp để báo cáo.');
+          }
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở giao diện bài học audio để báo cáo bình luận.');
+        }
+        break;
+
+      case 'open_recommended_audios':
+      case 'open_related_audios':
+        final currentScreen = AppContextCollector.instance.currentScreen;
+        if (currentScreen == 'audio' || currentScreen == 'community_audio') {
+          if (AudioScreenWidget.activeSwitchTabHandler != null) {
+            AudioScreenWidget.activeSwitchTabHandler!(1);
+            await HapticFeedback.lightImpact();
+            await SystemSettingsManager.instance.speakAndWait('Đã mở tab Audio gợi ý liên quan.');
+          } else {
+            await SystemSettingsManager.instance.speakAndWait('Đã chuyển sang tab Audio gợi ý.');
+          }
+        } else {
+          AppNavigator.switchTab(0);
+          await Future.delayed(const Duration(milliseconds: 300));
+          if (HomeTab.activeSelectTopicHandler != null) {
+            HomeTab.activeSelectTopicHandler!(null, 'Đề xuất dành cho bạn');
+          }
+          await HapticFeedback.lightImpact();
+          await SystemSettingsManager.instance.speakAndWait('Đã chuyển về Trang chủ và chọn danh sách bài học Audio đề xuất.');
+        }
+        break;
+
+      case 'read_report_reasons':
+      case 'get_report_reasons':
+        final reasons = AudioScreenWidget.activeGetReportReasonsHandler?.call();
+        if (reasons != null && reasons.isNotEmpty) {
+          final sb = StringBuffer('Cửa sổ báo cáo gồm ${reasons.length} lý do: ');
+          for (int i = 0; i < reasons.length; i++) {
+            sb.write('${i + 1}: ${reasons[i]}. ');
+          }
+          sb.write('Bạn chọn lý do thứ mấy?');
+          await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Chưa mở cửa sổ chọn lý do báo cáo trên màn hình.');
+        }
+        break;
+
+      case 'select_report_reason':
+      case 'submit_report_reason':
+        final index = params['index'] is int ? params['index'] as int : int.tryParse(params['index']?.toString() ?? params['reason_index']?.toString() ?? '-1') ?? -1;
+        final reasonText = params['reason']?.toString().trim() ?? params['content']?.toString().trim();
+        if (AudioScreenWidget.activeSubmitActiveReportHandler != null) {
+          final res = await AudioScreenWidget.activeSubmitActiveReportHandler!(
+            reasonIndex: index >= 1 ? index : null,
+            reasonText: reasonText,
+          );
+          final status = res['status']?.toString();
+          final reasonName = res['reason'] ?? 'đã chọn';
+          if (status == 'success') {
+            await HapticFeedback.mediumImpact();
+            await SystemSettingsManager.instance.speakAndWait('Đã chọn lý do "$reasonName" và gửi báo cáo vi phạm thành công!');
+          } else if (status == 'already_reported') {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Bạn đã báo cáo bình luận này trước đó.');
+          } else {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Không thể gửi báo cáo vi phạm. Vui lòng thử lại.');
+          }
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng chọn nút báo cáo của bình luận để mở cửa sổ lý do.');
+        }
+        break;
+
+      case 'switch_audio_tab':
+      case 'switch_tab':
+        final tabStr = params['tab']?.toString().toLowerCase().trim() ?? params['target']?.toString().toLowerCase().trim() ?? '';
+        int tabIdx = 0;
+        if (tabStr.contains('gợi ý') || tabStr.contains('liên quan') || tabStr.contains('related') || tabStr == '1') {
+          tabIdx = 1;
+        }
+        if (AudioScreenWidget.activeSwitchTabHandler != null) {
+          AudioScreenWidget.activeSwitchTabHandler!(tabIdx);
+          await HapticFeedback.lightImpact();
+          await SystemSettingsManager.instance.speakAndWait(
+            tabIdx == 1 ? 'Đã chuyển sang tab Audio gợi ý liên quan.' : 'Đã chuyển sang tab Bình luận.',
+          );
+        } else {
+          await SystemSettingsManager.instance.speakAndWait(
+            tabIdx == 1 ? 'Đang chuyển sang tab Audio gợi ý.' : 'Đang chuyển sang tab Bình luận.',
+          );
+        }
+        break;
+
+      case 'read_related_audios':
+      case 'get_related_audios':
+        final related = AudioScreenWidget.activeGetRelatedAudiosHandler?.call();
+        if (related == null || related.isEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Chưa có danh sách audio gợi ý cho bài học này.');
+        } else {
+          final countStr = params['count']?.toString();
+          int limit = related.length;
+          if (countStr != null && int.tryParse(countStr) != null) {
+            limit = math.min(int.parse(countStr), related.length);
+          } else {
+            limit = math.min(3, related.length);
+          }
+          final sb = StringBuffer('Danh sách có ${related.length} audio gợi ý liên quan. Dưới đây là $limit bài đầu tiên: ');
+          for (int i = 0; i < limit; i++) {
+            final r = related[i];
+            sb.write('Bài thứ ${i + 1}: ${r['title']} của tác giả ${r['creatorName']}. ');
+          }
+          await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        }
+        break;
+
+      case 'generate_comment':
+      case 'ai_comment':
+      case 'write_comment':
+        final mainIdea = params['content']?.toString().trim() ?? params['comment']?.toString().trim() ?? params['main_idea']?.toString().trim() ?? '';
+        if (mainIdea.isEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng đọc ngắn gọn cảm nghĩ hoặc ý chính bạn muốn bình luận.');
+          break;
+        }
+        if (AudioScreenWidget.activeGenerateAiCommentHandler != null) {
+          final generatedText = await AudioScreenWidget.activeGenerateAiCommentHandler!(mainIdea);
+          if (generatedText != null && generatedText.isNotEmpty) {
+            await HapticFeedback.mediumImpact();
+            await SystemSettingsManager.instance.speakAndWait('Tôi đã dùng AI hoàn thiện nội dung bình luận cho bạn: "$generatedText". Bạn chọn bấm gửi ngay hay viết lại?');
+          } else {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Không thể tạo gợi ý bình luận bằng AI. Vui lòng thử lại.');
+          }
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở bài học audio để tạo gợi ý bình luận bằng AI.');
+        }
+        break;
+
+      case 'submit_comment':
+      case 'send_comment':
+      case 'post_comment':
+        final content = params['content']?.toString().trim() ?? params['comment']?.toString().trim() ?? '';
+        if (AudioScreenWidget.activeSubmitCommentHandler != null) {
+          final status = await AudioScreenWidget.activeSubmitCommentHandler!(content.isNotEmpty ? content : null);
+          if (status == 'success') {
+            await HapticFeedback.mediumImpact();
+            await SystemSettingsManager.instance.speakAndWait('Đã đăng bình luận của bạn thành công!');
+          } else if (status == 'empty') {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Bạn chưa nhập nội dung bình luận trong ô soạn thảo.');
+          } else if (status == 'banned_user') {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Tài khoản của bạn đã bị tạm khóa chức năng bình luận.');
+          } else if (status.startsWith('banned_word:')) {
+            await HapticFeedback.vibrate();
+            final word = status.split(':').last;
+            await SystemSettingsManager.instance.speakAndWait('Bình luận chứa từ ngữ không phù hợp ("$word"). Vui lòng chỉnh sửa lại.');
+          } else {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Không thể đăng bình luận. Vui lòng thử lại sau.');
+          }
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở giao diện bài học audio để gửi bình luận.');
         }
         break;
 
@@ -1369,6 +1831,18 @@ class VoiceActionExecutor {
         }
         break;
 
+      case 'filter_community_tier':
+      case 'filter_tier':
+        final tier = params['tier']?.toString().trim() ?? 'Tất cả';
+        if (CommunityTab.activeFilterTierHandler != null) {
+          CommunityTab.activeFilterTierHandler!(tier);
+          await HapticFeedback.lightImpact();
+          await SystemSettingsManager.instance.speakAndWait('Đã lọc danh sách cộng đồng theo hạng $tier.');
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở tab Cộng đồng để lọc theo hạng.');
+        }
+        break;
+
       case 'delete_playlist':
         final playlistName = params['playlist_name']?.toString().trim() ?? '';
         final index = params['index'] is int ? params['index'] as int : int.tryParse(params['index']?.toString() ?? '-1') ?? -1;
@@ -1382,8 +1856,28 @@ class VoiceActionExecutor {
         String? targetId;
         String? targetTitle;
 
+        final currentScreen = AppContextCollector.instance.currentScreen;
+        final activePlaylistId = AppContextCollector.instance.activePlaylistId;
+        final activePlaylistName = AppContextCollector.instance.activePlaylistName;
+
+        // 1. Nếu đang mở màn hình chi tiết danh sách phát và yêu cầu xóa "này" / "hiện tại" / hoặc tên trùng khớp
+        if (currentScreen == 'playlist_detail' && activePlaylistId != null) {
+          final isThisPlaylist = playlistName.isEmpty ||
+              playlistName == 'này' ||
+              playlistName == 'này nè' ||
+              playlistName == 'hiện tại' ||
+              _normalizeText(playlistName).contains(_normalizeText(activePlaylistName ?? '')) ||
+              _normalizeText(activePlaylistName ?? '').contains(_normalizeText(playlistName));
+
+          if (isThisPlaylist) {
+            targetId = activePlaylistId;
+            targetTitle = activePlaylistName ?? playlistName;
+          }
+        }
+
+        // 2. Tìm theo số thứ tự
         final visiblePlaylists = AppContextCollector.instance.visiblePlaylists;
-        if (index >= 0) {
+        if (targetId == null && index >= 0) {
           if (index < visiblePlaylists.length) {
             targetId = visiblePlaylists[index]['id']?.toString();
             targetTitle = visiblePlaylists[index]['name']?.toString();
@@ -1397,9 +1891,10 @@ class VoiceActionExecutor {
           }
         }
 
+        // 3. Tìm theo tên
         if (targetId == null && playlistName.isNotEmpty) {
           final normalizedSearch = _normalizeText(playlistName);
-          for (final pl in AppContextCollector.instance.visiblePlaylists) {
+          for (final pl in visiblePlaylists) {
             final name = pl['name']?.toString() ?? '';
             final norm = _normalizeText(name);
             if (norm.contains(normalizedSearch) || normalizedSearch.contains(norm)) {
@@ -1441,8 +1936,19 @@ class VoiceActionExecutor {
           try {
             await SupabaseService.client.from('playlist_items').delete().eq('playlist_id', targetId);
             await SupabaseService.client.from('playlists').delete().eq('id', targetId);
-            await SystemSettingsManager.instance.speakAndWait('Đã xóa danh sách phát ${targetTitle ?? playlistName} thành công.');
+
             FavoriteTab.markDirty();
+
+            final bool shouldPopDetail = (currentScreen == 'playlist_detail') || (activePlaylistId == targetId);
+
+            await SystemSettingsManager.instance.speakAndWait('Đã xóa danh sách phát ${targetTitle ?? playlistName} thành công.');
+
+            if (shouldPopDetail) {
+              final navState = AppNavigator.navigatorKey.currentState;
+              if (navState != null && navState.canPop()) {
+                navState.pop();
+              }
+            }
             return;
           } catch (e) {
             await SystemSettingsManager.instance.speakAndWait('Không thể xóa danh sách phát: $e');
@@ -1752,11 +2258,12 @@ class VoiceActionExecutor {
             ? 'đề xuất dành cho bạn'
             : targetName;
 
+        AppNavigator.switchTab(0);
         if (HomeTab.activeSelectTopicHandler != null) {
           HomeTab.activeSelectTopicHandler!(targetId, targetName);
-          await SystemSettingsManager.instance.speakAndWait('Đã chọn chủ đề $displayName.');
+          await SystemSettingsManager.instance.speakAndWait('Đã chuyển sang trang chủ và chọn chủ đề $displayName.');
         } else {
-          await SystemSettingsManager.instance.speakAndWait('Vui lòng quay về trang chủ để lọc chủ đề $displayName.');
+          await SystemSettingsManager.instance.speakAndWait('Đã chuyển sang trang chủ.');
         }
         break;
 
@@ -2169,5 +2676,29 @@ class VoiceActionExecutor {
       return 'Bạn đang ở trang Tìm kiếm. Tại đây bạn có thể tra cứu bài giảng audio hoặc kênh tác giả theo từ khóa.';
     }
     return 'Bạn đang ở Trang chủ. Tại đây bạn có thể xem bài học đang nghe dở, lọc bài học theo chủ đề và khám phá các audio bài học đề xuất.';
+  }
+
+  String _normalizeCommunityTier(String? rawTier) {
+    if (rawTier == null || rawTier.trim().isEmpty) return 'Tất cả';
+    final lower = rawTier.toLowerCase().trim();
+    if (lower.contains('tất cả') || lower.contains('tat ca') || lower == 'all' || lower.contains('reset') || lower.contains('bỏ lọc') || lower.contains('không lọc')) {
+      return 'Tất cả';
+    }
+    if (lower.contains('vàng') || lower.contains('vang') || lower.contains('gold')) {
+      return 'Gold';
+    }
+    if (lower.contains('bạch kim') || lower.contains('bach kim') || lower.contains('platinum')) {
+      return 'Platinum';
+    }
+    if (lower.contains('kim cương') || lower.contains('kim cuong') || lower.contains('diamond')) {
+      return 'Diamond';
+    }
+    if (lower.contains('bạc') || lower.contains('bac') || lower.contains('silver')) {
+      return 'Silver';
+    }
+    if (lower.contains('đồng') || lower.contains('dong') || lower.contains('bronze')) {
+      return 'Bronze';
+    }
+    return rawTier;
   }
 }

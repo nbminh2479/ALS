@@ -53,7 +53,7 @@ export default function UploadLessonPage() {
   // States cho Lộ trình Cộng đồng
   const [roadmaps, setRoadmaps] = useState<any[]>([]);
   const [selectedRoadmapId, setSelectedRoadmapId] = useState("");
-  const [addToCommunityMission, setAddToCommunityMission] = useState(true);
+  const [addToCommunityMission, setAddToCommunityMission] = useState(false);
 
   // States cho bài kiểm tra trắc nghiệm & mốc thời gian
   const [hasQuiz, setHasQuiz] = useState(false);
@@ -72,6 +72,9 @@ export default function UploadLessonPage() {
       .then((data) => {
         if (data.roadmaps) {
           setRoadmaps(data.roadmaps);
+          if (data.roadmaps.length > 0) {
+            setSelectedRoadmapId((prev) => prev || data.roadmaps[0].id);
+          }
         }
       })
       .catch(() => {});
@@ -468,8 +471,13 @@ export default function UploadLessonPage() {
       return;
     }
 
+    if (addToCommunityMission && !selectedRoadmapId) {
+      showToast("warning", "Vui lòng chọn 1 Lộ trình cho Chặng Cộng đồng");
+      return;
+    }
+
     let topicId = selectedTopicId;
-    if (topicId.startsWith("proposed__")) {
+    if (topicId && typeof topicId === "string" && topicId.startsWith("proposed__")) {
       try {
         topicId = await resolveTopicIdIfNeeded(selectedTopicId, title, description);
       } catch (tErr: any) {
@@ -787,9 +795,10 @@ export default function UploadLessonPage() {
                     <select
                       value={selectedRoadmapId}
                       onChange={(e) => setSelectedRoadmapId(e.target.value)}
+                      required={addToCommunityMission}
                       className="w-full px-3 py-2 text-xs rounded-xl border border-indigo-200 bg-white font-bold text-gray-800 focus:ring-2 focus:ring-indigo-500"
                     >
-                      <option value="">-- Nhiệm vụ độc lập (Không thuộc cây Lộ trình) --</option>
+                      <option value="" disabled>-- Chọn Lộ trình bắt buộc --</option>
                       {roadmaps.map((r) => (
                         <option key={r.id} value={r.id}>
                           🗺️ Lộ trình: {r.title}

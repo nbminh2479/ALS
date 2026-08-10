@@ -1,0 +1,42 @@
+@startuml
+!theme plain
+skinparam dpi 300
+scale 1.8
+
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 14
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 14
+skinparam ActivityFontSize 14
+skinparam ActivityBorderThickness 2.2
+skinparam ActivityPadding 14
+skinparam ActivityMargin 10
+skinparam ActivityBorderColor #0284C7
+skinparam ActivityBackgroundColor #F0F9FF
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 2.5
+
+title <size:18><b>TẦNG 4: ĐÓNG GÓI KẾT QUẢ TOP-K & PHẢN HỒI MOBILE (CLIENT DELIVERY)</b></size>\n<size:12><color:#64748B>FastAPI phản hồi JSON trong 37.8 ms để Mobile truy vấn Supabase stream audio</color></size>
+
+start
+
+:<b>1. Sắp xếp Xếp hạng Danh sách (Ranking & Top-K Slicing)</b>
+• Sắp xếp các chủ đề theo điểm S_perturbed từ cao xuống thấp
+• Lọc lấy <b>Top-K chủ đề tối ưu nhất (K = 5 hoặc K = 8)</b>;
+
+:<b>2. Đóng gói Dữ liệu JSON Chuẩn hóa trên FastAPI</b>
+• Tạo cấu trúc JSON siêu nhẹ:
+• <b>{ "status": "success", "recommendations": [ { "topic_id": 10, "score": 0.94 }... ] }</b>;
+
+:<b>3. Gửi Phản hồi RESTful về Flutter Mobile (< 40ms)</b>
+• FastAPI truyền gói tin JSON qua kết nối HTTPS an toàn
+• Thời gian xử lý AI toàn trình: <b>37.8 ms</b>;
+
+:<b>4. Flutter Mobile Truy vấn Supabase & Phát Âm thanh MP3</b>
+• Dùng mảng topic_id lọc bảng <b>lessons</b> trên Supabase
+• Lấy tiêu đề bài học, hình ảnh và đường dẫn tệp âm thanh
+• Người khiếm thị bấm chọn ➔ Stream audio MP3 từ Storage CDN;
+
+stop
+@enduml

@@ -1,0 +1,46 @@
+@startuml
+!theme plain
+skinparam dpi 300
+scale 1.8
+
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 14
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 14
+skinparam ActivityFontSize 14
+skinparam ActivityBorderThickness 2.2
+skinparam ActivityPadding 14
+skinparam ActivityMargin 10
+skinparam ActivityBorderColor #0284C7
+skinparam ActivityBackgroundColor #F0F9FF
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 2.5
+
+title <size:18><b>TẦNG 3: ĐA DẠNG HÓA GUMBEL-SOFTMAX (DIVERSITY OPTIMIZATION)</b></size>\n<size:12><color:#64748B>Bổ sung nhiễu có kiểm soát (τ = 0.08) triệt tiêu hoàn toàn hiện tượng lặp bài cũ</color></size>
+
+start
+
+:<b>1. Nhận Bảng Điểm Thô từ Tầng 2 (Base Score)</b>
+• Điểm số dự đoán ban đầu: <b>Score_i ∈ [0.0, 1.0]</b>;
+
+:<b>2. Sinh Nhiễu Ngẫu nhiên Phân phối Gumbel Cực trị</b>
+• Rút mẫu ngẫu nhiên: <b>U_i ~ Uniform(0, 1)</b>
+• Công thức trích xuất nhiễu Gumbel:
+• <b>G_i = -ln( -ln( U_i ) )</b>;
+
+:<b>3. Tính Điểm Số Đã Xáo Trộn Nhẹ (Perturbed Score)</b>
+• Công thức kết hợp điểm số và nhiệt độ đa dạng hóa:
+• <b>S_perturbed_i = Score_i + τ · G_i</b>
+• <i>Tham số nhiệt độ tối ưu thực nghiệm: <b>τ = 0.08</b></i>;
+
+:<b>4. Cơ chế Xác suất Đề xuất Mềm (Softmax Probability)</b>
+• Công thức xác suất chọn chủ đề i khi người học Refresh:
+• <b>P(Topic_i) = exp( S_i / τ ) / ∑ exp( S_j / τ )</b>;
+
+:<b>Đầu ra Tầng 3: Bảng Điểm Đã Đa Dạng Hóa (Diversified Scores)</b>
+• Triệt tiêu 100% bẫy lặp bài cũ (Echo Chamber) khi người học bấm làm mới
+• Cân bằng giữa Khai thác bài học chuẩn (90%) và Khám phá bài mới (10%);
+
+stop
+@enduml

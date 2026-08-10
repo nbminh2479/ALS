@@ -52,6 +52,19 @@ class AudioScreenWidget extends StatefulWidget {
   final bool? initialIsFavorite;
   final bool isSeekDisabled;
 
+  static Future<String> Function(String? content)? activeSubmitCommentHandler;
+  static VoidCallback? activeClearCommentHandler;
+  static String Function()? activeGetDraftCommentHandler;
+  static Future<String?> Function(String mainIdea)? activeGenerateAiCommentHandler;
+  static List<Map<String, String>> Function()? activeGetCommentsHandler;
+  static Future<bool> Function(int commentIndex, String content)? activeReplyCommentHandler;
+  static Future<Map<String, dynamic>> Function({int? index, String? content, bool? deleteAll})? activeDeleteCommentHandler;
+  static Future<Map<String, dynamic>> Function({int? index, String? authorOrContent, String? reason})? activeReportCommentHandler;
+  static void Function(int tabIndex)? activeSwitchTabHandler;
+  static List<Map<String, String>> Function()? activeGetRelatedAudiosHandler;
+  static List<String> Function()? activeGetReportReasonsHandler;
+  static Future<Map<String, dynamic>> Function({int? reasonIndex, String? reasonText})? activeSubmitActiveReportHandler;
+
   static void closePlaylistSheetIfOpen() {
     _AddToPlaylistSheet.closeIfOpen();
   }
@@ -79,6 +92,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   List<QuizQuestionModel> _quizQuestions = <QuizQuestionModel>[];
   final Set<String> _triggeredQuizQuestionIds = <String>{};
   bool _isQuizDialogShowing = false;
+  BuildContext? _reportModalContext;
 
   late final TabController _tabController;
   StreamSubscription<Duration>? _positionSubscription;
@@ -173,6 +187,226 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   void initState() {
     super.initState();
     GlobalAudioController.instance.registerDelegate(this);
+    AudioScreenWidget.activeSubmitCommentHandler = (content) => _submitComment(overrideContent: content);
+    AudioScreenWidget.activeClearCommentHandler = () {
+      if (mounted) {
+        setState(() {
+          _commentController.clear();
+        });
+      }
+    };
+    AudioScreenWidget.activeGetDraftCommentHandler = () => _commentController.text;
+    AudioScreenWidget.activeGenerateAiCommentHandler = (mainIdea) async {
+      final res = await VoiceCommandService.instance.commentWithText(mainIdea);
+      if (res.isValid && res.content.isNotEmpty) {
+        if (mounted) {
+          setState(() {
+            _commentController.text = res.content;
+          });
+        }
+        return res.content;
+      }
+      return null;
+    };
+    AudioScreenWidget.activeGetCommentsHandler = () {
+      final list = <Map<String, String>>[];
+      int idx = 1;
+      for (final thread in _commentThreads) {
+        list.add({
+          'index': idx.toString(),
+          'id': thread.parent.id,
+          'author': thread.parent.userName ?? 'Người dùng',
+          'content': thread.parent.content,
+          'userId': thread.parent.userId,
+        });
+        idx++;
+      }
+      return list;
+    };
+    AudioScreenWidget.activeReplyCommentHandler = (index, content) async {
+      if (index >= 1 && index <= _commentThreads.length) {
+        final thread = _commentThreads[index - 1];
+        _replyingToComment = thread.parent;
+        await _submitComment(overrideContent: content);
+        return true;
+      }
+      return false;
+    };
+    AudioScreenWidget.activeDeleteCommentHandler = ({index, content, deleteAll}) async {
+      final currentUserId = SupabaseService.currentUserId;
+      if (currentUserId == null) return {'status': 'unauthenticated'};
+
+      final ownThreads = _commentThreads.where((t) => t.parent.userId == currentUserId).toList();
+
+      // 1. Ngoại lệ: Người dùng chưa có bình luận nào trong bài học này
+      if (ownThreads.isEmpty) {
+        return {'status': 'no_own_comments'};
+      }
+
+      // 2. Trường hợp xóa tất cả bình luận của người dùng
+      if (deleteAll == true) {
+        int deletedCount = 0;
+        for (final t in ownThreads) {
+          try {
+            await _deleteOwnComment(t.parent.id);
+            deletedCount++;
+          } catch (_) {}
+        }
+        return {
+          'status': 'deleted_all_success',
+          'count': deletedCount,
+        };
+      }
+
+      _CommentThread? targetThread;
+
+      // 3. Nếu người dùng chỉ định thứ tự (1-indexed)
+      if (index != null && index >= 1) {
+        if (index <= _commentThreads.length) {
+          final threadAtIndex = _commentThreads[index - 1];
+          if (threadAtIndex.parent.userId == currentUserId) {
+            targetThread = threadAtIndex;
+          } else {
+            return {
+              'status': 'not_owner',
+              'author': threadAtIndex.parent.userName ?? 'Người dùng',
+              'index': index,
+            };
+          }
+        } else if (index <= ownThreads.length) {
+          targetThread = ownThreads[index - 1];
+        }
+      } 
+      // 4. Nếu chỉ định theo nội dung từ khóa
+      else if (content != null && content.isNotEmpty) {
+        final q = content.toLowerCase().trim();
+        for (final t in ownThreads) {
+          if (t.parent.content.toLowerCase().contains(q)) {
+            targetThread = t;
+            break;
+          }
+        }
+        if (targetThread == null) {
+          return {
+            'status': 'content_not_found',
+            'query': content,
+          };
+        }
+      } 
+      // 5. Nếu KHÔNG chỉ định thứ tự và người dùng có NỀU ( > 1 ) bình luận
+      else if (ownThreads.length > 1) {
+        return {
+          'status': 'multiple_own_comments',
+          'count': ownThreads.length,
+          'latestContent': ownThreads.first.parent.content,
+        };
+      } 
+      // 6. Mặc định (chỉ có duy nhất 1 bình luận của chính họ)
+      else {
+        targetThread = ownThreads.first;
+      }
+
+      if (targetThread != null) {
+        try {
+          await _deleteOwnComment(targetThread.parent.id);
+          return {
+            'status': 'success',
+            'content': targetThread.parent.content,
+          };
+        } catch (e) {
+          debugPrint('[AudioScreen] Delete comment error: $e');
+          return {'status': 'error', 'message': e.toString()};
+        }
+      }
+      return {'status': 'not_found'};
+    };
+
+    AudioScreenWidget.activeReportCommentHandler = ({index, authorOrContent, reason}) async {
+      final currentUserId = SupabaseService.currentUserId;
+      if (currentUserId == null) return {'status': 'unauthenticated'};
+
+      _CommentThread? targetThread;
+      int targetIndex = 1;
+
+      if (index != null && index >= 1 && index <= _commentThreads.length) {
+        targetThread = _commentThreads[index - 1];
+        targetIndex = index;
+      } else if (authorOrContent != null && authorOrContent.isNotEmpty) {
+        final q = authorOrContent.toLowerCase().trim();
+        int idx = 1;
+        for (final t in _commentThreads) {
+          final author = (t.parent.userName ?? '').toLowerCase();
+          final text = t.parent.content.toLowerCase();
+          if (author.contains(q) || text.contains(q)) {
+            targetThread = t;
+            targetIndex = idx;
+            break;
+          }
+          idx++;
+        }
+      } else if (_commentThreads.isNotEmpty) {
+        targetThread = _commentThreads.first;
+        targetIndex = 1;
+      }
+
+      if (targetThread == null) {
+        return {'status': 'not_found'};
+      }
+
+      final authorName = targetThread.parent.userName ?? 'Người dùng';
+
+      if (targetThread.parent.userId == currentUserId) {
+        return {
+          'status': 'own_comment',
+          'author': authorName,
+          'index': targetIndex,
+        };
+      }
+
+      if (_reportModalContext != null && _reportModalContext!.mounted) {
+        try {
+          Navigator.of(_reportModalContext!).pop();
+        } catch (_) {}
+      }
+
+      if (reason == null || reason.trim().isEmpty) {
+        _showReportCommentModal(targetThread.parent);
+        return {
+          'status': 'modal_opened',
+          'author': authorName,
+          'index': targetIndex,
+          'content': targetThread.parent.content,
+        };
+      }
+
+      final resStatus = await _submitCommentReportWithStatus(targetThread.parent.id, reason);
+      return {
+        'status': resStatus,
+        'author': authorName,
+        'index': targetIndex,
+        'reason': reason,
+      };
+    };
+    AudioScreenWidget.activeSwitchTabHandler = (tabIndex) {
+      if (mounted && tabIndex >= 0 && tabIndex < 2) {
+        _tabController.animateTo(tabIndex);
+      }
+    };
+    AudioScreenWidget.activeGetRelatedAudiosHandler = () {
+      final list = <Map<String, String>>[];
+      int idx = 1;
+      for (final lesson in _relatedLessons) {
+        list.add({
+          'index': idx.toString(),
+          'id': lesson.id,
+          'title': lesson.title,
+          'creatorName': lesson.creatorName ?? 'Tác giả',
+        });
+        idx++;
+      }
+      return list;
+    };
+
     _currentLessonId = widget.lessonId;
     if (widget.initialListenCount != null) {
       _listenCount = widget.initialListenCount!;
@@ -245,6 +479,16 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
   @override
   void dispose() {
+    AudioScreenWidget.activeSubmitCommentHandler = null;
+    AudioScreenWidget.activeClearCommentHandler = null;
+    AudioScreenWidget.activeGetDraftCommentHandler = null;
+    AudioScreenWidget.activeGenerateAiCommentHandler = null;
+    AudioScreenWidget.activeGetCommentsHandler = null;
+    AudioScreenWidget.activeReplyCommentHandler = null;
+    AudioScreenWidget.activeDeleteCommentHandler = null;
+    AudioScreenWidget.activeReportCommentHandler = null;
+    AudioScreenWidget.activeSwitchTabHandler = null;
+    AudioScreenWidget.activeGetRelatedAudiosHandler = null;
     GlobalAudioController.instance.unregisterDelegate(this);
     _tabController
       ..removeListener(_handleTabChanged)
@@ -263,6 +507,14 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     _commentController.dispose();
     _commentFocusNode.dispose();
     super.dispose();
+  }
+
+  @override
+  void onPlaylistSaved(String playlistId) {
+    if (!mounted) return;
+    setState(() {
+      _isSavedInAnyPlaylist = true;
+    });
   }
 
   // ─── GlobalAudioDelegate Implementations ──────────────────────────────────
@@ -538,6 +790,14 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         id: lesson.id,
         title: lesson.title,
         creatorId: lesson.creatorId,
+        creatorName: lesson.creatorName ?? 'Tác giả',
+      );
+      AppContextCollector.instance.updatePlayerState(
+        currentTitle: lesson.title,
+        durationSeconds: _duration.inSeconds > 0 ? _duration.inSeconds : lesson.durationSeconds,
+        likeCount: _likeCount,
+        listenCount: _listenCount,
+        isFavorite: _isFavorite,
         creatorName: lesson.creatorName ?? 'Tác giả',
       );
       unawaited(HomeDataCache.instance.updateContinueListening(lessonMap));
@@ -893,13 +1153,17 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
     if (userId == null) {
       if (!mounted) return;
-      await SystemSettingsManager.instance.speak('Vui lòng đăng nhập để theo dõi kênh.');
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Vui lòng đăng nhập để theo dõi kênh.')),
+      );
       return;
     }
 
     if (userId == lesson.creatorId) {
       if (!mounted) return;
-      await SystemSettingsManager.instance.speak('Bạn không thể theo dõi kênh của chính mình.');
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Bạn không thể theo dõi kênh của chính mình.')),
+      );
       return;
     }
 
@@ -908,7 +1172,9 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       final msg = targetFollow
           ? 'Bạn đã theo dõi kênh tác giả ${lesson.creatorName ?? ""} từ trước.'
           : 'Bạn chưa theo dõi kênh tác giả ${lesson.creatorName ?? ""} để bỏ theo dõi.';
-      await SystemSettingsManager.instance.speak(msg);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg)),
+      );
       return;
     }
 
@@ -942,12 +1208,17 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       final msg = targetFollow
           ? 'Đã theo dõi kênh tác giả ${lesson.creatorName ?? ""} thành công.'
           : 'Đã bỏ theo dõi kênh tác giả ${lesson.creatorName ?? ""} thành công.';
-      await SystemSettingsManager.instance.speak(msg);
+      SemanticsService.announce(msg, TextDirection.ltr);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg)),
+      );
     } catch (error) {
       debugPrint('Toggle follow creator error: $error');
       await _loadFollowSnapshot();
       if (!mounted) return;
-      await SystemSettingsManager.instance.speak('Không thể cập nhật trạng thái theo dõi.');
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Không thể cập nhật trạng thái theo dõi.')),
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -1029,25 +1300,23 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     try {
       final userId = SupabaseService.currentUserId;
       if (userId != null) {
-        final nowStr = DateTime.now().toUtc().toIso8601String();
+        final now = DateTime.now();
+        final nowStr = now.toUtc().toIso8601String();
+        final todayStartStr = DateTime(now.year, now.month, now.day).toUtc().toIso8601String();
+
         try {
-          await SupabaseService.client.from('listening_history').upsert({
-            'user_id': userId,
-            'lesson_id': lessonId,
-            'listened_at': nowStr,
-          }, onConflict: 'user_id,lesson_id');
-        } catch (e) {
-          final existing = await SupabaseService.client
+          final existingToday = await SupabaseService.client
               .from('listening_history')
               .select('id')
               .eq('user_id', userId)
               .eq('lesson_id', lessonId)
+              .gte('listened_at', todayStartStr)
               .maybeSingle();
-          if (existing != null) {
+          if (existingToday != null) {
             await SupabaseService.client
                 .from('listening_history')
                 .update({'listened_at': nowStr})
-                .eq('id', existing['id']);
+                .eq('id', existingToday['id']);
           } else {
             await SupabaseService.client.from('listening_history').insert({
               'user_id': userId,
@@ -1055,6 +1324,8 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
               'listened_at': nowStr,
             });
           }
+        } catch (e) {
+          debugPrint('[AudioScreen] Error saving listening history: $e');
         }
 
         // Ghi nhận tương tác nghe bài học vào user_interaction_logs
@@ -1523,16 +1794,16 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
   );
   }
 
-  Future<void> _submitComment({String? overrideContent}) async {
+  Future<String> _submitComment({String? overrideContent}) async {
     _commentFocusNode.unfocus();
     FocusManager.instance.primaryFocus?.unfocus();
 
     final userId = SupabaseService.currentUserId;
     final text = (overrideContent ?? _commentController.text).trim();
 
-    if (_lesson == null || userId == null || text.isEmpty || _isSubmittingComment) {
-      return;
-    }
+    if (_lesson == null || userId == null) return 'error:Chưa đăng nhập hoặc chưa chọn bài';
+    if (text.isEmpty) return 'empty';
+    if (_isSubmittingComment) return 'busy';
 
     setState(() {
       _isSubmittingComment = true;
@@ -1541,25 +1812,27 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     try {
       final isBanned = await _checkCommentBanned(userId);
       if (isBanned) {
-        if (!mounted) return;
-        AppNotification.showError(
-          context,
-          title: 'Tài khoản bị khóa',
-          message: 'Tài khoản của bạn đã bị khóa chức năng bình luận do vi phạm Quy tắc ứng xử.',
-        );
-        return;
+        if (mounted) {
+          AppNotification.showError(
+            context,
+            title: 'Tài khoản bị khóa',
+            message: 'Tài khoản của bạn đã bị khóa chức năng bình luận do vi phạm Quy tắc ứng xử.',
+          );
+        }
+        return 'banned_user';
       }
 
       final bannedWord = ProfanityFilter.findBannedWord(text);
       if (bannedWord != null) {
         _commentFocusNode.unfocus();
-        if (!mounted) return;
-        AppNotification.showWarning(
-          context,
-          title: 'Từ ngữ không phù hợp',
-          message: 'Bình luận chứa từ ngữ không phù hợp ("$bannedWord"). Vui lòng chỉnh sửa lại.',
-        );
-        return;
+        if (mounted) {
+          AppNotification.showWarning(
+            context,
+            title: 'Từ ngữ không phù hợp',
+            message: 'Bình luận chứa từ ngữ không phù hợp ("$bannedWord"). Vui lòng chỉnh sửa lại.',
+          );
+        }
+        return 'banned_word:$bannedWord';
       }
 
       final parentId = _replyingToComment != null
@@ -1580,11 +1853,14 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
       }
       _replyingToComment = null;
       await _loadComments();
+      return 'success';
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Không thể gửi bình luận: $error')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Không thể gửi bình luận: $error')),
+        );
+      }
+      return 'error:$error';
     } finally {
       if (mounted) {
         setState(() {
@@ -1723,6 +1999,33 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
 
     String selectedReason = reasons.first;
 
+    AudioScreenWidget.activeGetReportReasonsHandler = () => reasons;
+    AudioScreenWidget.activeSubmitActiveReportHandler = ({reasonIndex, reasonText}) async {
+      String targetReason = selectedReason;
+      if (reasonIndex != null && reasonIndex >= 1 && reasonIndex <= reasons.length) {
+        targetReason = reasons[reasonIndex - 1];
+      } else if (reasonText != null && reasonText.isNotEmpty) {
+        final q = reasonText.toLowerCase().trim();
+        for (final r in reasons) {
+          if (r.toLowerCase().contains(q)) {
+            targetReason = r;
+            break;
+          }
+        }
+      }
+      if (_reportModalContext != null && _reportModalContext!.mounted) {
+        try {
+          Navigator.of(_reportModalContext!).pop();
+        } catch (_) {}
+      }
+      _reportModalContext = null;
+      final resStatus = await _submitCommentReportWithStatus(comment.id, targetReason);
+      return {
+        'status': resStatus,
+        'reason': targetReason,
+      };
+    };
+
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.white,
@@ -1731,6 +2034,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (modalContext) {
+        _reportModalContext = modalContext;
         return StatefulBuilder(
           builder: (context, setModalState) {
             return Padding(
@@ -1806,7 +2110,10 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                     children: [
                       Expanded(
                         child: OutlinedButton(
-                          onPressed: () => Navigator.of(modalContext).pop(),
+                          onPressed: () {
+                            _reportModalContext = null;
+                            Navigator.of(modalContext).pop();
+                          },
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -1824,6 +2131,7 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           ),
                           onPressed: () async {
+                            _reportModalContext = null;
                             Navigator.of(modalContext).pop();
                             await _submitCommentReport(comment.id, selectedReason);
                           },
@@ -1840,7 +2148,64 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
           },
         );
       },
-    );
+    ).then((_) {
+      _reportModalContext = null;
+      AudioScreenWidget.activeGetReportReasonsHandler = null;
+      AudioScreenWidget.activeSubmitActiveReportHandler = null;
+    });
+  }
+
+  Future<String> _submitCommentReportWithStatus(String commentId, String reason) async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) return 'unauthenticated';
+
+    try {
+      final inserted = await SupabaseService.client
+          .from('comment_reports')
+          .insert({
+            'comment_id': commentId,
+            'reporter_id': userId,
+            'reason': reason,
+          })
+          .select('id')
+          .single();
+
+      final reportId = inserted['id'] as String?;
+
+      if (mounted) {
+        AppNotification.showSuccess(
+          context,
+          title: 'Báo cáo vi phạm',
+          message: 'Đã gửi báo cáo vi phạm thành công. Cảm ơn bạn đã phản hồi!',
+        );
+      }
+
+      if (reportId != null) {
+        unawaited(_triggerAutoModeration(reportId));
+      }
+      return 'success';
+    } catch (e) {
+      final errStr = e.toString();
+      if (errStr.contains('23505') || errStr.contains('unique constraint') || errStr.contains('comment_reports_comment_reporter_unique')) {
+        if (mounted) {
+          AppNotification.showInfo(
+            context,
+            title: 'Thông báo',
+            message: 'Bạn đã báo cáo bình luận này trước đó.',
+          );
+        }
+        return 'already_reported';
+      } else {
+        if (mounted) {
+          AppNotification.showError(
+            context,
+            title: 'Gửi báo cáo thất bại',
+            message: '$e',
+          );
+        }
+        return 'error';
+      }
+    }
   }
 
   Future<void> _submitCommentReport(String commentId, String reason) async {
@@ -1952,26 +2317,29 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     try {
       final missionRes = await SupabaseService.client
           .from('community_missions')
-          .select('roadmap_id, order_index')
+          .select('roadmap_id, step_order')
           .eq('lesson_id', _lesson!.id)
           .maybeSingle();
 
       if (missionRes != null) {
         final roadmapId = missionRes['roadmap_id'].toString();
-        final currentOrder = missionRes['order_index'] as int? ?? 0;
+        final currentOrder = missionRes['step_order'] as int? ?? 0;
 
         final nextMissionsRes = await SupabaseService.client
             .from('community_missions')
-            .select('lesson_id, order_index, lessons(*, profiles!lessons_creator_id_fkey(full_name, avatar_url))')
+            .select('lesson_id, step_order, lessons(*, profiles!lessons_creator_id_fkey(full_name, avatar_url))')
             .eq('roadmap_id', roadmapId)
-            .gt('order_index', currentOrder)
-            .order('order_index', ascending: true);
+            .gt('step_order', currentOrder)
+            .order('step_order', ascending: true);
 
         final roadmapNextLessons = <LessonModel>[];
         for (final m in (nextMissionsRes as List)) {
-          final lMap = m['lessons'] as Map<String, dynamic>?;
-          if (lMap != null && lMap['id'] != null) {
-            roadmapNextLessons.add(LessonModel.fromJson(Map<String, dynamic>.from(lMap)));
+          dynamic lData = m['lessons'];
+          if (lData is List && lData.isNotEmpty) {
+            lData = lData.first;
+          }
+          if (lData is Map<String, dynamic> && lData['id'] != null) {
+            roadmapNextLessons.add(LessonModel.fromJson(Map<String, dynamic>.from(lData)));
           }
         }
 
@@ -2843,26 +3211,29 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
               if (_isCommunityRequired)
                 _buildCommunityLockOverlay()
               else ...[
-                if (_lesson?.isSeekDisabled == true)
+                if (_lesson?.isSeekDisabled == true || widget.isSeekDisabled)
                   Container(
                     margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
                       color: Colors.amber.shade50,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: Colors.amber.shade400),
                     ),
                     child: Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
                         const Icon(Icons.lock_clock, size: 14, color: Color(0xFFD97706)),
                         const SizedBox(width: 6),
-                        Text(
-                          'Bài học thuộc Lộ trình Cộng đồng — Cấm tua audio',
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: const Color(0xFFD97706),
+                        Expanded(
+                          child: Text(
+                            'Bài học thuộc Lộ trình Cộng đồng — Cấm tua audio',
+                            style: GoogleFonts.inter(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: const Color(0xFFD97706),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],

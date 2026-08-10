@@ -365,7 +365,6 @@ class _HomePageWidgetState extends State<HomePageWidget>
               preferredSize: const Size.fromHeight(60),
               child: Semantics(
                 header: true,
-                label: 'Màn hình ${_tabLabels[_currentTabIndex]}',
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   decoration: const BoxDecoration(
@@ -496,10 +495,10 @@ class _HomePageWidgetState extends State<HomePageWidget>
       container: true,
       button: true,
       selected: isSelected,
-      label: 'Tab $tabLabel',
+      label: tabLabel,
       hint: isSelected
-          ? 'Đang ở Tab $tabLabel'
-          : 'Chạm đúp hai lần để chuyển sang màn hình $tabLabel',
+          ? 'Đang chọn'
+          : 'Chạm đúp để chọn',
       onTap: selectTab,
       child: ExcludeSemantics(
         child: InkWell(

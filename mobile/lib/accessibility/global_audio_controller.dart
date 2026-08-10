@@ -14,6 +14,7 @@ abstract class GlobalAudioDelegate {
   void onOpenCreatorChannel();
   void onSetSpeed(double speed);
   void onPlayIndex(int index);
+  void onPlaylistSaved(String playlistId) {}
 
   bool get isFavorite => false;
   bool get isFollowing => false;
@@ -118,5 +119,9 @@ class GlobalAudioController {
     if (_delegate == null) return false;
     _delegate!.onPlayIndex(index);
     return true;
+  }
+
+  void notifyPlaylistSaved(String playlistId) {
+    _delegate?.onPlaylistSaved(playlistId);
   }
 }

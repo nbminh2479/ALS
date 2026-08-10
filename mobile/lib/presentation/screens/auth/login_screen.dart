@@ -118,32 +118,33 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  /// Khối Hero Branding (Logo Tai Nghe + Tiêu đề Audify + Slogan mới)
+  /// Khối Hero Branding (Logo App + Tiêu đề Audify + Slogan mới)
   Widget _buildHeroSection() {
     return Column(
       children: [
-        // Glowing App Badge Icon 108x108dp
+        // Glowing App Badge Logo 108x108dp
         ExcludeSemantics(
           child: Container(
             width: 108,
             height: 108,
             decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: _primaryInk,
+              borderRadius: BorderRadius.circular(24),
               boxShadow: [
                 BoxShadow(
-                  color: _primaryInk.withOpacity(0.45),
+                  color: const Color(0xFF6B21A8).withOpacity(0.25),
                   blurRadius: 28,
-                  spreadRadius: 6,
+                  spreadRadius: 4,
                   offset: const Offset(0, 10),
                 ),
               ],
             ),
-            child: const Center(
-              child: Icon(
-                Icons.headphones_rounded,
-                size: 58,
-                color: _textDark,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: Image.asset(
+                'assets/images/logo.png',
+                width: 108,
+                height: 108,
+                fit: BoxFit.cover,
               ),
             ),
           ),

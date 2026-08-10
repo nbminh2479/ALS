@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'supabase_service.dart';
 
@@ -141,6 +140,42 @@ class CommunityService {
       );
     } catch (e) {
       debugPrint('[CommunityService] Error getting community: $e');
+      return null;
+    }
+  }
+
+  /// Lấy thông tin Cộng đồng theo Community ID
+  Future<CommunityInfo?> getCommunityById(String communityId) async {
+    try {
+      final res = await SupabaseService.client
+          .from('communities')
+          .select('*, community_members(count)')
+          .eq('id', communityId)
+          .maybeSingle();
+
+      if (res == null) return null;
+
+      final memberCount = (res['community_members'] as List?)?.isNotEmpty == true
+          ? (res['community_members'][0]['count'] as int? ?? 0)
+          : 0;
+
+      return CommunityInfo(
+        id: res['id'].toString(),
+        creatorId: res['creator_id'].toString(),
+        name: res['name']?.toString() ?? 'Cộng đồng',
+        description: res['description']?.toString(),
+        logoUrl: res['logo_url']?.toString(),
+        bannerUrl: res['banner_url']?.toString(),
+        totalPoints: res['total_points'] as int? ?? 0,
+        seasonPoints: res['season_points'] as int? ?? 0,
+        tier: res['tier']?.toString() ?? 'Bronze',
+        level: res['level'] as int? ?? 1,
+        memberCount: memberCount,
+        isFrozen: res['is_frozen'] == true,
+        freezeReason: res['freeze_reason']?.toString(),
+      );
+    } catch (e) {
+      debugPrint('[CommunityService] Error getting community by ID: $e');
       return null;
     }
   }
@@ -349,14 +384,25 @@ class CommunityService {
     if (userId == null) return false;
 
     try {
-      final res = await SupabaseService.client
-          .from('listening_history')
-          .select('completed')
-          .eq('user_id', userId)
-          .eq('lesson_id', lessonId)
-          .eq('completed', true)
-          .maybeSingle();
-      return res != null;
+      final missionRes = await SupabaseService.client
+          .from('community_missions')
+          .select('id')
+          .eq('lesson_id', lessonId);
+
+      if ((missionRes as List).isNotEmpty) {
+        final missionIds = (missionRes).map((e) => e['id'].toString()).toList();
+        final comp = await SupabaseService.client
+            .from('community_mission_completions')
+            .select('id')
+            .eq('user_id', userId)
+            .filter('mission_id', 'in', missionIds)
+            .limit(1);
+
+        if ((comp as List).isNotEmpty) {
+          return true;
+        }
+      }
+      return false;
     } catch (e) {
       debugPrint('[CommunityService] Error checking claimed XP: $e');
       return false;
@@ -530,13 +576,15 @@ class CommunityService {
     }
   }
 
-  /// Ghi nhận điểm XP khi hoàn thành bài học Audio
-  /// Công thức: XP = Math.round(durationSeconds * 1.9)
-  /// Giới hạn: Tối đa 15,000 XP / ngày / người dùng / Cộng đồng
-  /// Quy tắc: 1 bài audio chỉ được nhận điểm XP 1 LẦN DUY NHẤT.
+  /// Ghi nhận điểm XP khi hoàn thành bài học Audio qua PostgreSQL RPC Atomic.
+  /// Gọi Stored Procedure `claim_audio_lesson_xp` trên Supabase:
+  /// - Công thức: XP = Math.round(durationSeconds * 1.9)
+  /// - Giới hạn: Tối đa 15,000 XP / ngày / người dùng / Cộng đồng
+  /// - Quy tắc: 1 bài audio chỉ được nhận điểm XP 1 LẦN DUY NHẤT.
+  /// - Đảm bảo Atomic Update, chống Cheat và chống Race Condition tuyệt đối.
   Future<AudioXpRecordResult> recordAudioLessonXp({
     required String lessonId,
-    required String creatorId,
+    String? creatorId,
     required int durationSeconds,
   }) async {
     final userId = SupabaseService.currentUserId;
@@ -550,142 +598,48 @@ class CommunityService {
     }
 
     try {
-      // 1. Kiểm tra xem bài học này người dùng đã hoàn thành và nhận XP từ trước chưa
-      final existingHistory = await SupabaseService.client
-          .from('listening_history')
-          .select('completed')
-          .eq('user_id', userId)
-          .eq('lesson_id', lessonId)
-          .eq('completed', true)
-          .maybeSingle();
-
-      // 2. Lấy thông tin Cộng đồng của Tác giả bài học này
-      final community = await getCommunityByCreator(creatorId);
-      if (community == null) {
-        return AudioXpRecordResult(
-          success: false,
-          xpEarned: 0,
-          todayTotalXp: 0,
-          isDailyLimitReached: false,
-        );
-      }
-
-      // 3. Kiểm tra xem người dùng có phải là Hội viên của Cộng đồng này không
-      final memberStatus = await getMemberStatus(community.id);
-      if (!memberStatus.isMember) {
-        return AudioXpRecordResult(
-          success: false,
-          xpEarned: 0,
-          todayTotalXp: 0,
-          isDailyLimitReached: false,
-          message: 'Gia nhập Cộng đồng ${community.name} để tích điểm XP!',
-          communityName: community.name,
-        );
-      }
-
-      // 4. KIỂM TRA BÀI HỌC CÓ THUỘC LỘ TRÌNH / CỘNG ĐỒNG NÀY KHÔNG
-      // Theo cơ chế: Chỉ cộng EXP khi xem audio thuộc cộng đồng đó (tức là xem audio có trong lộ trình của cộng đồng mới được cộng EXP đóng góp).
-      // Nếu là audio bình thường của chủ kênh (không nằm trong lộ trình/nhiệm vụ cộng đồng) thì tuyệt đối KHÔNG cộng EXP.
-      final isPartOfCommunity = await isLessonPartOfCommunity(
-        lessonId: lessonId,
-        communityId: community.id,
+      final res = await SupabaseService.client.rpc(
+        'claim_audio_lesson_xp',
+        params: {
+          'p_lesson_id': lessonId,
+          'p_duration_seconds': durationSeconds,
+        },
       );
 
-      if (!isPartOfCommunity) {
+      if (res is Map<String, dynamic> || res is Map) {
+        final map = Map<String, dynamic>.from(res as Map);
+        final bool isSuccess = map['success'] == true;
+        final int xpEarned = map['xp_earned'] as int? ?? 0;
+        final int todayTotalXp = map['today_total_xp'] as int? ?? 0;
+        final bool isDailyLimitReached = map['is_daily_limit_reached'] == true;
+        final String? msg = map['message']?.toString();
+        final String? commName = map['community_name']?.toString();
+
         return AudioXpRecordResult(
-          success: false,
-          xpEarned: 0,
-          todayTotalXp: memberStatus.todayXpContributed,
-          isDailyLimitReached: false,
+          success: isSuccess,
+          xpEarned: xpEarned,
+          todayTotalXp: todayTotalXp,
+          isDailyLimitReached: isDailyLimitReached,
+          message: msg,
+          communityName: commName,
         );
       }
 
-      if (existingHistory != null) {
-        return AudioXpRecordResult(
-          success: true,
-          xpEarned: 0,
-          todayTotalXp: memberStatus.todayXpContributed,
-          isDailyLimitReached: false,
-          message: 'ℹ️ Bài học này bạn đã hoàn thành và nhận XP trước đây.',
-          communityName: community.name,
-        );
-      }
-
-      // 3. Tính điểm XP tiêu chuẩn: Math.round(durationSeconds * 1.9)
-      final rawXpEarned = (durationSeconds * 1.9).round();
-      if (rawXpEarned <= 0) {
-        return AudioXpRecordResult(
-          success: false,
-          xpEarned: 0,
-          todayTotalXp: memberStatus.todayXpContributed,
-          isDailyLimitReached: memberStatus.todayXpContributed >= maxDailyXpLimit,
-        );
-      }
-
-      // 4. Kiểm tra giới hạn 15,000 XP / ngày
-      final currentTodayXp = memberStatus.todayXpContributed;
-
-      if (currentTodayXp >= maxDailyXpLimit) {
-        return AudioXpRecordResult(
-          success: true,
-          xpEarned: 0,
-          todayTotalXp: currentTodayXp,
-          isDailyLimitReached: true,
-          message: '⚡ Bạn đã đạt giới hạn tối đa 15,000 XP hôm nay cho ${community.name}!',
-          communityName: community.name,
-        );
-      }
-
-      // Tối đa XP có thể nhận thêm hôm nay
-      final allowedAddXp = math.min(rawXpEarned, maxDailyXpLimit - currentTodayXp);
-      final newTodayXp = currentTodayXp + allowedAddXp;
-      final newTotalMemberXp = memberStatus.pointsContributed + allowedAddXp;
-
-      // 5. Cập nhật vào CSDL bảng community_members
-      final nowIso = DateTime.now().toUtc().toIso8601String();
-      await SupabaseService.client
-          .from('community_members')
-          .update({
-            'points_contributed': newTotalMemberXp,
-            'today_xp_contributed': newTodayXp,
-            'last_xp_reset_at': nowIso,
-          })
-          .eq('community_id', community.id)
-          .eq('user_id', userId);
-
-      // 6. Cập nhật dồn điểm vào Tổng Điểm Thi Đua của Cộng đồng (`communities.total_points` & `season_points`)
-      final newCommTotalPoints = community.totalPoints + allowedAddXp;
-      final newCommSeasonPoints = community.seasonPoints + allowedAddXp;
-
-      await SupabaseService.client
-          .from('communities')
-          .update({
-            'total_points': newCommTotalPoints,
-            'season_points': newCommSeasonPoints,
-            'updated_at': nowIso,
-          })
-          .eq('id', community.id);
-
-      final isLimitReachedNow = newTodayXp >= maxDailyXpLimit;
-      final msg = isLimitReachedNow
-          ? '🎉 +$allowedAddXp XP! Đã đạt giới hạn 15,000 XP hôm nay!'
-          : '🎉 +$allowedAddXp XP đóng góp cho ${community.name}!';
-
-      return AudioXpRecordResult(
-        success: true,
-        xpEarned: allowedAddXp,
-        todayTotalXp: newTodayXp,
-        isDailyLimitReached: isLimitReachedNow,
-        message: msg,
-        communityName: community.name,
-      );
-    } catch (e) {
-      debugPrint('[CommunityService] Record Audio XP error: $e');
       return AudioXpRecordResult(
         success: false,
         xpEarned: 0,
         todayTotalXp: 0,
         isDailyLimitReached: false,
+        message: 'Phản hồi từ máy chủ không hợp lệ.',
+      );
+    } catch (e) {
+      debugPrint('[CommunityService] RPC claim_audio_lesson_xp error: $e');
+      return AudioXpRecordResult(
+        success: false,
+        xpEarned: 0,
+        todayTotalXp: 0,
+        isDailyLimitReached: false,
+        message: 'Lỗi ghi nhận XP: $e',
       );
     }
   }
@@ -694,9 +648,24 @@ class CommunityService {
   Future<List<CommunityRoadmap>> getCommunityRoadmapsWithMissions(String communityId) async {
     try {
       final userId = SupabaseService.currentUserId;
+      final completedMissionIds = <String>{};
       final completedLessonIds = <String>{};
 
       if (userId != null) {
+        // 1. Lấy danh sách chặng đã nhận XP từ community_mission_completions
+        final compRes = await SupabaseService.client
+            .from('community_mission_completions')
+            .select('mission_id')
+            .eq('user_id', userId);
+
+        for (final item in (compRes as List)) {
+          final mId = item['mission_id']?.toString();
+          if (mId != null && mId.isNotEmpty) {
+            completedMissionIds.add(mId);
+          }
+        }
+
+        // 2. Lấy danh sách bài đã nghe xong từ listening_history
         final historyRes = await SupabaseService.client
             .from('listening_history')
             .select('lesson_id')
@@ -727,7 +696,11 @@ class CommunityService {
         final title = r['title']?.toString() ?? 'Lộ trình thi đua';
 
         final rawMissions = List<Map<String, dynamic>>.from(r['community_missions'] as List? ?? []);
-        rawMissions.sort((a, b) => ((a['order_index'] as int? ?? 0).compareTo(b['order_index'] as int? ?? 0)));
+        rawMissions.sort((a, b) {
+          final orderA = (a['step_order'] as int?) ?? (a['order_index'] as int?) ?? 0;
+          final orderB = (b['step_order'] as int?) ?? (b['order_index'] as int?) ?? 0;
+          return orderA.compareTo(orderB);
+        });
 
         // Lộ trình B phụ thuộc Lộ trình A: Chỉ mở khi Lộ trình A hoàn thành 100% các chặng
         bool isRoadmapLocked = false;
@@ -744,27 +717,45 @@ class CommunityService {
 
         for (int mIdx = 0; mIdx < rawMissions.length; mIdx++) {
           final m = rawMissions[mIdx];
+          final missionId = m['id'].toString();
           final lessonMap = m['lessons'] as Map<String, dynamic>?;
           final lessonId = m['lesson_id']?.toString();
 
-          final isMissionCompleted = lessonId != null && completedLessonIds.contains(lessonId);
+          final isMissionCompleted = completedMissionIds.contains(missionId) ||
+              (lessonId != null && completedLessonIds.contains(lessonId));
           final isMissionLocked = isRoadmapLocked || !previousMissionCompleted;
 
           if (!isMissionCompleted) {
             currentRoadmapAllMissionsCompleted = false;
           }
 
+          // Tính toán XP chuẩn xác: Ưu tiên duration_seconds * 1.9 của bài học
+          final durSec = lessonMap?['duration_seconds'] as int?;
+          final int effectiveXp;
+          if (durSec != null && durSec > 0) {
+            if (durSec < 15) {
+              effectiveXp = 0;
+            } else if (durSec < 60) {
+              effectiveXp = 10;
+            } else {
+              effectiveXp = (durSec * 1.9).round();
+            }
+          } else {
+            final rawReward = m['points_reward'] as int? ?? (m['xp_reward'] as int? ?? 0);
+            effectiveXp = rawReward > 0 ? rawReward : 50;
+          }
+
           missionsList.add(CommunityMission(
-            id: m['id'].toString(),
+            id: missionId,
             roadmapId: roadmapId,
             title: m['title']?.toString() ?? 'Chặng nhiệm vụ',
             description: m['description']?.toString(),
             lessonId: lessonId,
-            xpReward: m['xp_reward'] as int? ?? 0,
-            orderIndex: m['order_index'] as int? ?? 0,
+            xpReward: effectiveXp,
+            orderIndex: (m['step_order'] as int?) ?? (m['order_index'] as int?) ?? 0,
             isSeekDisabled: m['is_seek_disabled'] as bool? ?? true,
             lessonTitle: lessonMap?['title']?.toString(),
-            durationSeconds: lessonMap?['duration_seconds'] as int?,
+            durationSeconds: durSec,
             isCompleted: isMissionCompleted,
             isLocked: isMissionLocked,
           ));

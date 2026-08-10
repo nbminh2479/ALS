@@ -97,6 +97,58 @@ export async function POST(request: NextRequest) {
   }
 }
 
+export async function PUT(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { id, title, description, unlock_type, prerequisite_roadmap_id, order_index } = body;
+
+    const supabaseServer = await createClient();
+    const { data: { user } } = await supabaseServer.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json({ error: "Bạn chưa đăng nhập" }, { status: 401 });
+    }
+
+    if (!id) {
+      return NextResponse.json({ error: "Thiếu ID Lộ trình" }, { status: 400 });
+    }
+
+    if (!title || !title.trim()) {
+      return NextResponse.json({ error: "Vui lòng nhập tên Lộ trình" }, { status: 400 });
+    }
+
+    const adminClient = createAdminClient();
+
+    const updatePayload: any = {
+      title: title.trim(),
+      description: description || "",
+      unlock_type: unlock_type === "sequential" ? "sequential" : "parallel",
+      prerequisite_roadmap_id: unlock_type === "sequential" ? prerequisite_roadmap_id || null : null,
+    };
+
+    if (typeof order_index === "number") {
+      updatePayload.order_index = order_index;
+    }
+
+    const { data: roadmap, error } = await adminClient
+      .from("community_roadmaps")
+      .update(updatePayload)
+      .eq("id", id)
+      .select()
+      .single();
+
+    if (error || !roadmap) {
+      console.error("[Update Roadmap Error]:", error);
+      return NextResponse.json({ error: error?.message || "Không thể cập nhật Lộ trình" }, { status: 500 });
+    }
+
+    return NextResponse.json({ success: true, roadmap });
+  } catch (err: any) {
+    console.error("[PUT Community Roadmap Error]:", err);
+    return NextResponse.json({ error: err.message || "Lỗi máy chủ" }, { status: 500 });
+  }
+}
+
 export async function DELETE(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);

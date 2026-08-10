@@ -1,3 +1,6 @@
+import '../core/services/supabase_service.dart';
+import 'system_settings_manager.dart';
+
 /// Class quản lý và thu thập ngữ cảnh ứng dụng (Screen, List Audio, Player State)
 /// để gửi kèm trong request AI Voice Assistant.
 class AppContextCollector {
@@ -136,12 +139,22 @@ class AppContextCollector {
     int? positionSeconds,
     int? durationSeconds,
     double? speed,
+    int? likeCount,
+    int? listenCount,
+    bool? isFavorite,
+    bool? isSavedInPlaylist,
+    String? creatorName,
   }) {
     if (isPlaying != null) _playerState['isPlaying'] = isPlaying;
     if (currentTitle != null) _playerState['currentTitle'] = currentTitle;
     if (positionSeconds != null) _playerState['positionSeconds'] = positionSeconds;
     if (durationSeconds != null) _playerState['durationSeconds'] = durationSeconds;
     if (speed != null) _playerState['speed'] = speed;
+    if (likeCount != null) _playerState['likeCount'] = likeCount;
+    if (listenCount != null) _playerState['listenCount'] = listenCount;
+    if (isFavorite != null) _playerState['isFavorite'] = isFavorite;
+    if (isSavedInPlaylist != null) _playerState['isSavedInPlaylist'] = isSavedInPlaylist;
+    if (creatorName != null) _playerState['creatorName'] = creatorName;
   }
 
   /// Cập nhật thông tin bài trắc nghiệm đang hiển thị
@@ -171,13 +184,28 @@ class AppContextCollector {
 
   void setVisibleTopics(List<Map<String, dynamic>> topics, {String? selectedTopicName}) {
     _visibleTopics = List.from(topics);
-    _selectedTopicName = selectedTopicName;
+    if (selectedTopicName == null || selectedTopicName.isEmpty || selectedTopicName == 'Tất cả') {
+      _selectedTopicName = 'Đề xuất dành cho bạn';
+    } else {
+      _selectedTopicName = selectedTopicName;
+    }
   }
 
   void setActivePlaylist(String? name, List<Map<String, dynamic>> items, {String? id}) {
     _activePlaylistName = name;
     _activePlaylistItems = List.from(items);
     if (id != null) _activePlaylistId = id;
+  }
+
+  List<Map<String, dynamic>> _joinedCommunities = [];
+  List<Map<String, dynamic>> _visibleCommunities = [];
+
+  void setCommunityContext({
+    List<Map<String, dynamic>>? joinedCommunities,
+    List<Map<String, dynamic>>? visibleCommunities,
+  }) {
+    if (joinedCommunities != null) _joinedCommunities = List.from(joinedCommunities);
+    if (visibleCommunities != null) _visibleCommunities = List.from(visibleCommunities);
   }
 
   void setFollowedChannels(List<Map<String, dynamic>> channels) {
@@ -226,13 +254,67 @@ class AppContextCollector {
   String? get searchQuery => _searchQuery;
   List<String> get matchedChannelNames => _matchedChannelNames;
 
+  String? _userProfileName;
+
+  void setUserProfileName(String name) {
+    _userProfileName = name;
+  }
+
   /// Lấy toàn bộ Map ngữ cảnh để gửi lên Server Gemini AI (Rút gọn tối ưu dung lượng)
   Map<String, dynamic> collectPayload() {
+    final now = DateTime.now();
+    final daysOfWeek = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+    final dayOfWeek = daysOfWeek[now.weekday % 7];
+    final hour = now.hour.toString().padLeft(2, '0');
+    final minute = now.minute.toString().padLeft(2, '0');
+    final day = now.day.toString().padLeft(2, '0');
+    final month = now.month.toString().padLeft(2, '0');
+    final year = now.year;
+
     final payload = <String, dynamic>{
       'currentScreen': _currentScreen,
       'visibleAudioTitles': _visibleAudioTitles.take(15).toList(),
       'playerState': _playerState,
+      'deviceTime': {
+        'formatted': '$hour:$minute, $dayOfWeek, ngày $day/$month/$year',
+        'hour': now.hour,
+        'minute': now.minute,
+        'dayOfWeek': dayOfWeek,
+        'day': now.day,
+        'month': now.month,
+        'year': year,
+      },
     };
+
+    if (_visibleAudioItems.isNotEmpty) {
+      int idx = 1;
+      payload['visibleAudioDetails'] = _visibleAudioItems.take(15).map((item) {
+        return {
+          'orderIndex': idx++,
+          'id': item['id']?.toString() ?? '',
+          'title': item['title']?.toString() ?? '',
+          'creatorName': item['creatorName']?.toString() ?? item['creator_name']?.toString() ?? (item['profiles'] is Map ? item['profiles']['full_name']?.toString() : null) ?? 'Tác giả',
+          'listenCount': (item['listenCount'] ?? item['listen_count'] as num?)?.toInt() ?? 0,
+          'likeCount': (item['likeCount'] ?? item['like_count'] as num?)?.toInt() ?? 0,
+          'durationSeconds': (item['durationSeconds'] ?? item['duration_seconds'] as num?)?.toInt() ?? 0,
+        };
+      }).toList();
+    }
+
+    final currentUser = SupabaseService.currentUser;
+    if (currentUser != null || _userProfileName != null) {
+      payload['userProfile'] = {
+        'name': _userProfileName ?? currentUser?.userMetadata?['full_name'] ?? currentUser?.email?.split('@')[0] ?? 'Người dùng Audify',
+        'email': currentUser?.email ?? '',
+      };
+    }
+
+    payload['userSettings'] = {
+      'speechRate': SystemSettingsManager.instance.speechRate,
+      'notificationsEnabled': SystemSettingsManager.instance.isNotificationsEnabled,
+      'appLanguage': 'Tiếng Việt',
+    };
+
     if (_searchQuery != null) {
       payload['searchQuery'] = _searchQuery;
     }
@@ -249,7 +331,9 @@ class AppContextCollector {
       payload['selectedTopicName'] = _selectedTopicName;
     }
     if (_recentHistoryList.isNotEmpty) {
+      int idx = 1;
       payload['recentHistory'] = _recentHistoryList.take(10).map((item) => {
+        'orderIndex': idx++,
         'id': item['id']?.toString() ?? '',
         'title': item['title']?.toString() ?? '',
         'creatorName': item['creatorName']?.toString() ?? '',
@@ -270,7 +354,9 @@ class AppContextCollector {
       }).toList();
     }
     if (_followedChannels.isNotEmpty) {
+      int idx = 1;
       payload['followedChannels'] = _followedChannels.take(10).map((c) => {
+        'orderIndex': idx++,
         'id': c['id']?.toString() ?? '',
         'name': (c['name'] ?? c['full_name'] ?? '').toString(),
       }).toList();
@@ -284,6 +370,33 @@ class AppContextCollector {
     if (_channelName != null) {
       payload['channelName'] = _channelName;
     }
+    if (_joinedCommunities.isNotEmpty) {
+      int idx = 1;
+      payload['joinedCommunities'] = _joinedCommunities.take(10).map((c) => {
+        'orderIndex': idx++,
+        'id': c['id']?.toString() ?? '',
+        'name': c['name']?.toString() ?? '',
+        'tier': c['tier']?.toString() ?? '',
+        'level': c['level'] ?? 1,
+        'pointsContributed': c['pointsContributed'] ?? 0,
+        'todayXpContributed': c['todayXpContributed'] ?? 0,
+        'streakCount': c['streakCount'] ?? 0,
+      }).toList();
+    }
+    if (_visibleCommunities.isNotEmpty) {
+      int idx = 1;
+      payload['visibleCommunities'] = _visibleCommunities.take(15).map((c) => {
+        'orderIndex': idx++,
+        'id': c['id']?.toString() ?? '',
+        'name': c['name']?.toString() ?? '',
+        'tier': c['tier']?.toString() ?? '',
+        'level': c['level'] ?? 1,
+        'memberCount': c['memberCount'] ?? 0,
+        'seasonPoints': c['seasonPoints'] ?? 0,
+        'isJoined': c['isJoined'] == true,
+      }).toList();
+    }
+
     if (_activeQuiz != null) {
       payload['activeQuiz'] = _activeQuiz;
     }

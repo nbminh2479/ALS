@@ -1,0 +1,45 @@
+@startuml
+!theme plain
+skinparam dpi 300
+scale 1.8
+
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 14
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 14
+skinparam ActivityFontSize 14
+skinparam ActivityBorderThickness 2.2
+skinparam ActivityPadding 14
+skinparam ActivityMargin 10
+skinparam ActivityBorderColor #0284C7
+skinparam ActivityBackgroundColor #F0F9FF
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 2.5
+
+title <size:18><b>TẦNG 1: PHÂN TẦNG ỨNG VIÊN (CANDIDATE TIERING)</b></size>\n<size:12><color:#64748B>Thu hẹp không gian tìm kiếm từ toàn bộ kho bài học theo 3 phễu lọc sư phạm</color></size>
+
+start
+
+:<b>1. Đầu vào Yêu cầu (Input Request)</b>
+• Nhận mã chủ đề bài đang nghe (source_topic_id)
+• Danh sách bài học đã nghe gần đây (exclude_ids);
+
+:<b>2. Lọc Cấp 1: Cùng Nhóm Cha (Tier 1 - Same Parent)</b>
+• Lọc các bài học có chung parent_topic_id với bài nguồn
+• <i>Ưu tiên cao nhất: Đảm bảo tính liền mạch sư phạm cùng môn</i>;
+
+:<b>3. Lọc Cấp 2: Chuyển tiếp Tự nhiên (Tier 2 - Transition Prefs)</b>
+• Lọc các bài thuộc nhóm chủ đề chuyển tiếp kế cận
+• <i>Dựa trên ma trận xác suất chuyển đổi giữa các nhóm kiến thức</i>;
+
+:<b>4. Lọc Cấp 3: Kho Chung Dự phòng (Tier 3 - Global Pool)</b>
+• Mở rộng toàn bộ kho chủ đề còn lại trong hệ thống
+• <i>Đảm bảo không bao giờ bị thiếu bài học để gợi ý (Cold Fallback)</i>;
+
+:<b>Đầu ra Tầng 1: Tập Ứng viên Tiềm năng (Candidate Pool)</b>
+• Tập hợp danh sách các topic_id tiềm năng
+• Chuyển sang Tầng 2 để tiến hành chấm điểm AI;
+
+stop
+@enduml

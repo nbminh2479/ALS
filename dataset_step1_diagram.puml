@@ -1,0 +1,41 @@
+@startuml
+!theme plain
+skinparam dpi 300
+scale 1.8
+
+skinparam backgroundColor #FFFFFF
+skinparam roundcorner 14
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam defaultFontSize 14
+skinparam ActivityFontSize 14
+skinparam ActivityBorderThickness 2.2
+skinparam ActivityPadding 14
+skinparam ActivityMargin 10
+skinparam ActivityBorderColor #0284C7
+skinparam ActivityBackgroundColor #F0F9FF
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 2.5
+
+title <size:18><b>BƯỚC 1: KHỞI TẠO TẬP DATASET GIẢ LẬP & 15 ĐẶC TRƯNG</b></size>\n<size:12><color:#64748B>Mô phỏng hành vi thính giác giải quyết bài toán Khởi động lạnh (Cold-Start)</color></size>
+
+start
+
+:<b>1. Cơ sở Giả lập Tri thức & Phân phối Thống kê</b>
+• Dựa trên Cây phân cấp chủ đề môn học (parent_topic_id)
+• Áp dụng phân phối xác suất Beta & Dirichlet mô phỏng hành vi;
+
+:<b>2. Khởi tạo Tập Dữ liệu Thực nghiệm (28,979 Mẫu)</b>
+• File dữ liệu: <b>recommendation_pairs_v2_fixed.csv</b>
+• 28,979 cặp chuyển tiếp bài học: (Topic_nguồn ➔ Topic_ứng viên);
+
+:<b>3. Trích xuất Không gian Ma trận 15 Đặc trưng</b>
+• <b>4 Đặc trưng Cấu trúc:</b> is_same_parent, parent_distance...
+• <b>11 Đặc trưng Hành vi:</b> completion_rate, pause_count, quiz_accuracy...;
+
+:<b>4. Gán Nhãn Mục tiêu Dự báo (Continuous Target)</b>
+• Biến phụ thuộc: <b>rec_rate = Số lượt chuyển tiếp / Tổng lượt nghe</b>
+• Miền giá trị liên tục: <b>y ∈ [0.0, 1.0]</b>;
+
+stop
+@enduml
