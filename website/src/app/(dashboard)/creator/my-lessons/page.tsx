@@ -156,10 +156,15 @@ export default function MyLessonsPage() {
     try {
       const { data: { user } } = await supabase.auth.getUser();
 
+      const isTakenDown = appealLesson.rejection_reason?.includes("BÁO CÁO VI PHẠM") || appealLesson.rejection_reason?.includes("BỊ GỠ");
+      const subject = isTakenDown
+        ? `Khiếu nại (kháng cáo) gỡ bài học vi phạm: ${appealLesson.title}`
+        : `Khiếu nại phê duyệt bài học: ${appealLesson.title}`;
+
       const { error: complaintErr } = await supabase.from("complaints").insert({
         complainant_id: user!.id,
         lesson_id: appealLesson.id,
-        subject: `Khiếu nại phê duyệt bài học: ${appealLesson.title}`,
+        subject,
         description: appealDescription.trim(),
       });
 
@@ -180,9 +185,9 @@ export default function MyLessonsPage() {
         const notifs = reviewers.map((r: any) => ({
           user_id: r.id,
           type: "lesson_appeal_submitted",
-          title: "📢 Đơn khiếu nại phê duyệt bài học mới",
-          body: `Tác giả gửi đơn khiếu nại bài học "${appealLesson.title}": ${appealDescription.trim()}`,
-          data: { lesson_id: appealLesson.id },
+          title: isTakenDown ? "📢 Đơn kháng cáo gỡ bài học vi phạm mới" : "📢 Đơn khiếu nại phê duyệt bài học mới",
+          body: `Tác giả gửi đơn ${isTakenDown ? "kháng cáo gỡ bài học" : "khiếu nại duyệt bài"} "${appealLesson.title}": ${appealDescription.trim()}`,
+          data: { lesson_id: appealLesson.id, is_taken_down: isTakenDown },
         }));
         await supabase.from("notifications").insert(notifs);
       }
@@ -328,28 +333,49 @@ export default function MyLessonsPage() {
                         <p className="font-bold text-gray-900 line-clamp-2 text-sm leading-snug">{l.title}</p>
                         <p className="text-[11px] text-gray-500 truncate mt-1">{formatDateTime(l.created_at).split(" ")[0]} • {l.listen_count || 0} lượt nghe</p>
                         {l.rejection_reason && (
-                          <p className="text-[10px] text-red-600 mt-1 line-clamp-1 font-semibold">Bị từ chối: {l.rejection_reason}</p>
+                          <p className={`text-[10px] mt-1 line-clamp-1 font-semibold ${
+                            l.rejection_reason.includes("ĐANG KHIẾU NẠI") ? "text-amber-600" : "text-red-600"
+                          }`}>
+                            {l.rejection_reason.includes("BÁO CÁO VI PHẠM") ? "⚠️ Bị gỡ: " : l.rejection_reason.includes("ĐANG KHIẾU NẠI") ? "⏳ " : "Bị từ chối: "}
+                            {l.rejection_reason}
+                          </p>
                         )}
                       </div>
                     </div>
                     <div className="flex items-center gap-2 mt-1">
                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                          !l.is_approved 
-                           ? "bg-red-100 text-red-700 border border-red-200" 
+                           ? (l.rejection_reason?.includes("BÁO CÁO VI PHẠM") || l.rejection_reason?.includes("BỊ GỠ"))
+                             ? "bg-red-100 text-red-700 border border-red-200"
+                             : "bg-amber-100 text-amber-700 border border-amber-200"
                            : l.is_hidden 
                            ? "bg-gray-100 text-gray-600" 
                            : "bg-emerald-50 text-emerald-600"
                        }`}>
-                         {!l.is_approved ? "🔒 Bị ẩn (Chưa duyệt)" : l.is_hidden ? "Đã ẩn" : "Công khai"}
+                         {!l.is_approved 
+                           ? (l.rejection_reason?.includes("BÁO CÁO VI PHẠM") || l.rejection_reason?.includes("BỊ GỠ")) 
+                             ? "🔒 Bị gỡ do vi phạm" 
+                             : "🔒 Bị ẩn (Chưa duyệt)" 
+                           : l.is_hidden ? "Đã ẩn" : "Công khai"}
                        </span>
                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                          l.is_approved 
                            ? "bg-blue-50 text-blue-600" 
+                           : l.rejection_reason?.includes("ĐANG KHIẾU NẠI")
+                           ? "bg-purple-50 text-purple-600"
                            : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn"))
                            ? "bg-red-50 text-red-600"
                            : "bg-amber-50 text-amber-600"
                        }`}>
-                         {l.is_approved ? "Đã duyệt" : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) ? "Không được duyệt" : "Đang chờ duyệt"}
+                         {l.is_approved 
+                           ? "Đã duyệt" 
+                           : l.rejection_reason?.includes("ĐANG KHIẾU NẠI")
+                           ? "Đang khiếu nại"
+                           : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
+                           ? "Bị gỡ xuống"
+                           : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) 
+                           ? "Không được duyệt" 
+                           : "Đang chờ duyệt"}
                        </span>
                     </div>
                     <div className="flex items-center gap-4 mt-1 pt-3 border-t border-gray-50">
@@ -369,7 +395,7 @@ export default function MyLessonsPage() {
                           }}
                           className="text-[11px] font-bold text-amber-600 hover:text-amber-700 flex items-center gap-1 uppercase tracking-wide"
                         >
-                          📢 Khiếu Nại
+                          📢 {l.rejection_reason?.includes("ĐANG KHIẾU NẠI") ? "Cập Nhật Khiếu Nại" : "Kháng Cáo"}
                         </button>
                       )}
                       <button onClick={(e) => deleteLesson(l.id, e)} className="text-[11px] font-bold text-gray-400 hover:text-red-600 flex items-center gap-1 uppercase tracking-wide ml-auto">
@@ -460,7 +486,7 @@ export default function MyLessonsPage() {
                                       }}
                                       className="text-[11px] font-bold text-amber-600 hover:text-amber-700 flex items-center gap-1 uppercase tracking-wider"
                                     >
-                                      📢 Khiếu Nại
+                                      📢 {l.rejection_reason?.includes("ĐANG KHIẾU NẠI") ? "Cập Nhật Khiếu Nại" : "Kháng Cáo"}
                                     </button>
                                   )}
                                   <button onClick={(e) => deleteLesson(l.id, e)} 
@@ -471,13 +497,27 @@ export default function MyLessonsPage() {
                               </div>
                             </div>
                             {l.rejection_reason && !l.is_approved && (
-                              <div className="mt-3 text-[11px] text-red-700 bg-red-50/90 p-3 rounded-xl border border-red-200/80 space-y-2">
+                              <div className={`mt-3 text-[11px] p-3 rounded-xl border space-y-2 ${
+                                l.rejection_reason.includes("ĐANG KHIẾU NẠI")
+                                  ? "bg-purple-50/90 text-purple-800 border-purple-200"
+                                  : l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")
+                                  ? "bg-red-50/90 text-red-800 border-red-200"
+                                  : "bg-amber-50/90 text-amber-800 border-amber-200"
+                              }`}>
                                 <p>
-                                  <strong className="font-extrabold text-red-800">Chưa được phê duyệt:</strong> {l.rejection_reason.replace(/^Bài học không đạt tiêu chuẩn nội dung quy định:\s*/, "")}
+                                  <strong className="font-extrabold">
+                                    {l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")
+                                      ? "⚠️ Bài học bị gỡ xuống do vi phạm:"
+                                      : l.rejection_reason.includes("ĐANG KHIẾU NẠI")
+                                      ? "⏳ Đang trong quá trình khiếu nại:"
+                                      : "Chưa được phê duyệt:"}
+                                  </strong> {l.rejection_reason.replace(/^Bài học không đạt tiêu chuẩn nội dung quy định:\s*/, "")}
                                 </p>
-                                <div className="flex items-center justify-between pt-1 border-t border-red-200/60" onClick={(e) => e.stopPropagation()}>
-                                  <span className="text-[10px] text-red-500 italic">
-                                    Nếu bạn cho rằng hệ thống từ chối nhầm, hãy gửi đơn khiếu nại.
+                                <div className="flex items-center justify-between pt-1 border-t border-gray-200/60" onClick={(e) => e.stopPropagation()}>
+                                  <span className="text-[10px] text-gray-600 italic">
+                                    {l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")
+                                      ? "Nếu bạn cho rằng nội dung hợp lệ và bị báo cáo nhầm, hãy gửi đơn kháng cáo."
+                                      : "Nếu bạn cho rằng hệ thống từ chối nhầm, hãy gửi đơn khiếu nại."}
                                   </span>
                                   <button
                                     type="button"
@@ -487,7 +527,7 @@ export default function MyLessonsPage() {
                                     }}
                                     className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold text-[11px] transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
                                   >
-                                    📢 Khiếu Nại Duyệt Bài
+                                    📢 {l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ") ? "Kháng Cáo Gỡ Bài" : "Khiếu Nại Duyệt Bài"}
                                   </button>
                                 </div>
                               </div>
@@ -497,26 +537,50 @@ export default function MyLessonsPage() {
                             <div className="flex flex-col gap-1.5">
                               <span className={`inline-flex w-max items-center px-2 py-0.5 rounded text-[11px] font-bold tracking-wide ${
                                 !l.is_approved 
-                                  ? "bg-red-100 text-red-700 border border-red-200" 
+                                  ? (l.rejection_reason?.includes("BÁO CÁO VI PHẠM") || l.rejection_reason?.includes("BỊ GỠ"))
+                                    ? "bg-red-100 text-red-700 border border-red-200"
+                                    : "bg-amber-100 text-amber-700 border border-amber-200"
                                   : l.is_hidden 
                                   ? "bg-gray-200 text-gray-600" 
                                   : "bg-emerald-100 text-emerald-700"
                               }`}>
-                                {!l.is_approved ? "🔒 Bị ẩn (Chưa duyệt)" : l.is_hidden ? "Đã ẩn" : "Công khai"}
+                                {!l.is_approved 
+                                  ? (l.rejection_reason?.includes("BÁO CÁO VI PHẠM") || l.rejection_reason?.includes("BỊ GỠ"))
+                                    ? "🔒 Bị gỡ do vi phạm" 
+                                    : "🔒 Bị ẩn (Chưa duyệt)" 
+                                  : l.is_hidden ? "Đã ẩn" : "Công khai"}
                               </span>
                               <span className={`inline-flex w-max items-center px-2 py-0.5 rounded text-[11px] font-bold tracking-wide ${
                                 l.is_approved 
                                   ? "bg-blue-100 text-blue-700" 
+                                  : l.rejection_reason?.includes("ĐANG KHIẾU NẠI")
+                                  ? "bg-purple-100 text-purple-700"
+                                  : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
+                                  ? "bg-red-100 text-red-700"
                                   : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn"))
                                   ? "bg-red-100 text-red-700"
                                   : "bg-amber-100 text-amber-700"
                               }`}>
-                                {l.is_approved ? "Đã duyệt" : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) ? "Không được duyệt" : "Đang chờ duyệt"}
+                                {l.is_approved 
+                                  ? "Đã duyệt" 
+                                  : l.rejection_reason?.includes("ĐANG KHIẾU NẠI")
+                                  ? "Đang khiếu nại"
+                                  : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
+                                  ? "Bị gỡ xuống"
+                                  : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) 
+                                  ? "Không được duyệt" 
+                                  : "Đang chờ duyệt"}
                               </span>
                             </div>
                           </td>
                           <td className="p-4 text-sm text-gray-600 whitespace-nowrap align-top pt-5">
-                             {l.is_approved ? "Không có" : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) ? "Vi phạm quy định" : "Cần xem xét"}
+                             {l.is_approved 
+                               ? "Không có" 
+                               : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
+                               ? "Báo cáo vi phạm"
+                               : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) 
+                               ? "Vi phạm quy định" 
+                               : "Cần xem xét"}
                           </td>
                           <td className="p-4 text-sm text-gray-600 whitespace-nowrap align-top pt-5">
                             <div className="flex flex-col">
@@ -545,7 +609,7 @@ export default function MyLessonsPage() {
 
               {/* Pagination Bar */}
               {totalPages > 1 && (
-                <div className="flex items-center justify-between px-6 py-4 border-t border-gray-200/60 bg-white/40 backdrop-blur-md">
+                <div className="flex items-center justify-between p-4 border-t border-gray-200/60 bg-white/40 backdrop-blur-md">
                   <p className="text-xs sm:text-sm font-semibold text-gray-600">
                     Trang {page + 1} / {totalPages} (Tổng {total} bài học)
                   </p>
@@ -572,13 +636,15 @@ export default function MyLessonsPage() {
         </>
       )}
 
-      {/* MODAL KHIẾU NẠI PHÊ DUYỆT BÀI HỌC */}
+      {/* MODAL KHIẾU NẠI / KHÁNG CÁO BÀI HỌC */}
       {appealLesson && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
           <div className="bg-white rounded-3xl p-6 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <h3 className="text-base font-extrabold text-gray-900 flex items-center gap-2">
-                📢 Gửi Đơn Khiếu Nại Phê Duyệt Bài Học
+                📢 {appealLesson.rejection_reason?.includes("BÁO CÁO VI PHẠM") || appealLesson.rejection_reason?.includes("BỊ GỠ")
+                  ? "Gửi Đơn Kháng Cáo Gỡ Bài Học Vi Phạm"
+                  : "Gửi Đơn Khiếu Nại Phê Duyệt Bài Học"}
               </h3>
               <button
                 type="button"
@@ -595,7 +661,7 @@ export default function MyLessonsPage() {
               </p>
               {appealLesson.rejection_reason && (
                 <p className="text-[11px] text-red-600 font-medium line-clamp-2">
-                  Lý do bị từ chối: {appealLesson.rejection_reason}
+                  Lý do bị từ chối / gỡ bài: {appealLesson.rejection_reason}
                 </p>
               )}
             </div>
@@ -603,14 +669,14 @@ export default function MyLessonsPage() {
             <form onSubmit={handleSendAppeal} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-gray-800 mb-1.5">
-                  Nội dung / Lý do khiếu nại <span className="text-red-500">*</span>
+                  Nội dung / Lý do giải trình kháng cáo <span className="text-red-500">*</span>
                 </label>
                 <textarea
                   required
                   rows={4}
                   value={appealDescription}
                   onChange={(e) => setAppealDescription(e.target.value)}
-                  placeholder="Mô tả rõ lý do bạn muốn Ban Quản Trị & Đội ngũ Reviewer xem xét lại bài học (Ví dụ: Nội dung âm thanh tự thu hoàn toàn lành mạnh, giọng đọc chuẩn, từ ngữ dân dã đời thường không xúc phạm ai...)..."
+                  placeholder="Mô tả rõ lý do bạn muốn Ban Quản Trị xem xét lại bài học (Ví dụ: Nội dung hoàn toàn tự sản xuất và có bản quyền, âm thanh chất lượng tốt, không vi phạm các điều khoản cộng đồng, bị người dùng báo cáo spam ác ý...)..."
                   className="w-full p-3 text-xs rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-gray-50/50"
                 />
               </div>
@@ -628,7 +694,7 @@ export default function MyLessonsPage() {
                   disabled={submittingAppeal}
                   className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60"
                 >
-                  {submittingAppeal ? "Đang gửi đơn..." : "🚀 Gửi Đơn Khiếu Nại"}
+                  {submittingAppeal ? "Đang gửi đơn..." : "🚀 Gửi Đơn Kháng Cáo"}
                 </button>
               </div>
             </form>

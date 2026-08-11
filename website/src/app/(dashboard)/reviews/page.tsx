@@ -359,18 +359,35 @@ export default function ReviewsPage() {
           })
           .eq("id", selectedComplaint.id);
 
-        // 2. Phê duyệt bài học bị khiếu nại
+        // 2. Phê duyệt & khôi phục bài học bị khiếu nại
         if (selectedComplaint.lesson_id) {
           await supabase
             .from("lessons")
             .update({
               is_approved: true,
+              is_hidden: false,
               approved_by: user?.id,
               rejection_reason: null,
               purge_status: "none",
               scheduled_purge_at: null,
             })
             .eq("id", selectedComplaint.lesson_id);
+        }
+
+        // 3. Gửi thông báo cho tác giả bài học
+        if (selectedComplaint.complainant_id) {
+          try {
+            await supabase.from("notifications").insert({
+              user_id: selectedComplaint.complainant_id,
+              type: "lesson_approved",
+              title: "🎉 Khiếu nại bài học đã được chấp thuận",
+              body: `Bài học "${selectedComplaint.lessons?.title || "Audio"}" của bạn đã được Ban Quản Trị xem xét lại và khôi phục thành công trên nền tảng. ${complaintResponse.trim() ? `Phản hồi: "${complaintResponse.trim()}"` : ""}`,
+              data: { lesson_id: selectedComplaint.lesson_id, complaint_id: selectedComplaint.id },
+              is_read: false,
+            });
+          } catch (notifErr) {
+            console.error("Error sending appeal resolved notif:", notifErr);
+          }
         }
 
         showToast("success", "🎉 Đã chấp nhận khiếu nại & phê duyệt lại bài học!");
@@ -396,6 +413,22 @@ export default function ReviewsPage() {
               scheduled_purge_at: finalPurgeDate,
             })
             .eq("id", selectedComplaint.lesson_id);
+        }
+
+        // Gửi thông báo từ chối khiếu nại cho tác giả
+        if (selectedComplaint.complainant_id) {
+          try {
+            await supabase.from("notifications").insert({
+              user_id: selectedComplaint.complainant_id,
+              type: "lesson_rejected",
+              title: "❌ Khiếu nại bài học đã bị từ chối",
+              body: `Đơn khiếu nại cho bài học "${selectedComplaint.lessons?.title || "Audio"}" đã bị từ chối. ${complaintResponse.trim() ? `Lý do: "${complaintResponse.trim()}"` : ""}`,
+              data: { lesson_id: selectedComplaint.lesson_id, complaint_id: selectedComplaint.id },
+              is_read: false,
+            });
+          } catch (notifErr) {
+            console.error("Error sending appeal dismissed notif:", notifErr);
+          }
         }
 
         showToast("info", "Đã bác bỏ khiếu nại của tác giả.");

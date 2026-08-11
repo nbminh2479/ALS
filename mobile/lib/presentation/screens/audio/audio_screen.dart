@@ -611,9 +611,8 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
         final nextLesson = _relatedLessons.first;
         _loadLessonById(nextLesson.id, restoreFromSession: false);
       } else {
-        SemanticsService.announce(
-          '🎉 Bạn đã hoàn thành bài học cuối cùng trong Lộ trình Cộng đồng này!',
-          TextDirection.ltr,
+        SystemSettingsManager.instance.speak(
+          'Bạn đã hoàn thành bài học cuối cùng trong Lộ trình Cộng đồng này!',
         );
       }
       return;
@@ -622,8 +621,13 @@ class _AudioScreenWidgetState extends State<AudioScreenWidget>
     if (_historyIndex < _lessonHistory.length - 1) {
       _historyIndex++;
       _loadLessonById(_lessonHistory[_historyIndex], restoreFromSession: true, addToHistory: false);
+      SystemSettingsManager.instance.speak('Đang chuyển sang bài học tiếp theo.');
     } else if (_relatedLessons.isNotEmpty) {
-      _loadLessonById(_relatedLessons.first.id, restoreFromSession: false);
+      final nextLesson = _relatedLessons.first;
+      _openRelatedLesson(nextLesson.id);
+      SystemSettingsManager.instance.speak('Đang phát bài học gợi ý tiếp theo: ${nextLesson.title}.');
+    } else {
+      SystemSettingsManager.instance.speak('Không còn bài học gợi ý liên quan tiếp theo.');
     }
   }
 

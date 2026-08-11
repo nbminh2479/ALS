@@ -51,12 +51,13 @@ export default function ComplaintsPage() {
     if (error) {
       showToast("error", error.message);
     } else {
-      // 2. Nếu chấp nhận khiếu nại (resolved), tự động phê duyệt bài học tương ứng
+      // 2. Nếu chấp nhận khiếu nại (resolved), tự động phê duyệt & khôi phục bài học tương ứng
       if (status === "resolved" && complaintItem.lesson_id) {
         await supabase
           .from("lessons")
           .update({
             is_approved: true,
+            is_hidden: false,
             approved_by: user?.id,
             rejection_reason: null,
             purge_status: "none",
@@ -72,6 +73,24 @@ export default function ComplaintsPage() {
             scheduled_purge_at: finalPurgeDate,
           })
           .eq("id", complaintItem.lesson_id);
+      }
+
+      // 3. Gửi thông báo kết quả khiếu nại cho tác giả
+      if (complaintItem.complainant_id) {
+        try {
+          await supabase.from("notifications").insert({
+            user_id: complaintItem.complainant_id,
+            type: status === "resolved" ? "lesson_approved" : "lesson_rejected",
+            title: status === "resolved" ? "🎉 Khiếu nại bài học đã được chấp thuận" : "❌ Khiếu nại bài học đã bị từ chối",
+            body: status === "resolved"
+              ? `Bài học "${complaintItem.lessons?.title || "Audio"}" của bạn đã được Ban Quản Trị chấp thuận khiếu nại và khôi phục thành công trên hệ thống. ${response ? `Phản hồi: "${response}"` : ""}`
+              : `Đơn khiếu nại cho bài học "${complaintItem.lessons?.title || "Audio"}" đã bị từ chối. ${response ? `Lý do: "${response}"` : ""}`,
+            data: { lesson_id: complaintItem.lesson_id, complaint_id: complaintItem.id },
+            is_read: false,
+          });
+        } catch (notifErr) {
+          console.error("Error sending complaint resolution notification:", notifErr);
+        }
       }
 
       showToast("success", status === "resolved" ? "Đã chấp nhận khiếu nại & duyệt bài học!" : "Đã bác bỏ khiếu nại.");

@@ -162,6 +162,8 @@ class AppContextCollector {
     _activeQuiz = quizData;
   }
 
+  Map<String, dynamic>? get activeQuiz => _activeQuiz;
+
   List<Map<String, dynamic>> _visiblePlaylists = [];
   List<Map<String, dynamic>> _followedChannels = [];
   List<Map<String, dynamic>> _visibleTopics = [];

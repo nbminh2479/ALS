@@ -17,8 +17,7 @@ import '../../config/routes/app_routes.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/voice_command_service.dart';
 import '../../core/utils/app_navigator.dart';
-import '../../data/models/lesson_model.dart';
-import '../screens/audio/audio_screen.dart';
+import '../screens/settings/settings_tab.dart';
 import 'voice_command_overlay.dart';
 
 /// GlobalVoiceWrapper bọc lấy toàn bộ ứng dụng (trong MaterialApp.builder).
@@ -65,7 +64,6 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
             GlobalAudioController.instance.pause();
           }
         }
-        setState(() {});
       },
       onNavigationResult: _handleGlobalVoiceNavigation,
       onError: (msg) {
@@ -78,7 +76,6 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     _checkAndRequestMicPermissionOnFirstLaunch();
 
     AppNavigator.observer.currentRouteName.addListener(_onRouteOrAuthChanged);
-    SystemSettingsManager.instance.addListener(_onSettingsChanged);
     _authSubscription = SupabaseService.client.auth.onAuthStateChange.listen((data) async {
       _onRouteOrAuthChanged();
       if (data.event == AuthChangeEvent.signedOut) {
@@ -92,11 +89,6 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
         }
       }
     });
-  }
-
-  void _onSettingsChanged() {
-    if (!mounted) return;
-    setState(() {});
   }
 
   Future<void> _checkAndRequestMicPermissionOnFirstLaunch() async {
@@ -151,15 +143,10 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
         AppContextCollector.instance.setCurrentScreen(currentRoute);
       }
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      setState(() {});
-    });
   }
 
   @override
   void dispose() {
-    SystemSettingsManager.instance.removeListener(_onSettingsChanged);
     VoiceActionExecutor.instance.unregisterDelegate(this);
     AppNavigator.observer.currentRouteName.removeListener(_onRouteOrAuthChanged);
     _authSubscription?.cancel();
@@ -177,29 +164,6 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
   @override
   void onPlayIndex(int index) {
     debugPrint('[GlobalVoiceWrapper] Playing audio index: $index');
-    final item = AppContextCollector.instance.getLessonItemAtIndex(index);
-    final lessonId = item?['id']?.toString() ?? AppContextCollector.instance.getLessonIdAtIndex(index);
-    if (lessonId != null) {
-      final navState = AppNavigator.navigatorKey.currentState;
-      if (navState != null) {
-        LessonModel? initialLesson;
-        if (item != null) {
-          try {
-            initialLesson = LessonModel.fromJson(item);
-          } catch (_) {}
-        }
-        navState.push(
-          MaterialPageRoute(
-            builder: (_) => AudioScreenWidget(
-              lessonId: lessonId,
-              initialLesson: initialLesson,
-              initialListenCount: (item?['listen_count'] as num?)?.toInt(),
-              initialLikeCount: (item?['like_count'] as num?)?.toInt(),
-            ),
-          ),
-        );
-      }
-    }
   }
 
   @override
@@ -240,13 +204,12 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     return false;
   }
 
-  void _handleGlobalVoiceNavigation(VoiceNavigationResult result) async {
+  void _handleGlobalVoiceNavigation(VoiceNavigationResult result) {
     if (!mounted) return;
 
     if (result.isNotExists) {
-      await SystemSettingsManager.instance.stop();
-      const msg = 'Trang không tồn tại.';
-      await SystemSettingsManager.instance.speakAndWait(msg);
+      SystemSettingsManager.instance.stop();
+      SystemSettingsManager.instance.speak('Trang không tồn tại.');
       return;
     }
 
@@ -254,44 +217,77 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
       final target = result.target;
       final tabIndex = _targetToTabIndex[target];
       final targetName = _getTargetName(target);
-
       final navState = AppNavigator.navigatorKey.currentState;
 
       try {
         final announceText = 'Đã mở trang $targetName.';
 
         if (tabIndex != null) {
-          AppNavigator.homeTabIndexNotifier.value = tabIndex;
-          AppContextCollector.instance.setCurrentScreen(target);
-
-          // Nếu về Trang chủ (tabIndex == 0), xóa từ khóa tìm kiếm và làm mới trang chủ
-          if (tabIndex == 0) {
-            GlobalSearchController.instance.clearSearch();
-          }
-
-          // Pop các màn hình con (AudioScreen...) để trở về HomePage ngay lập tức
+          // 1. Điều hướng về 4 Tab chính trên HomePage
           if (navState != null && navState.canPop()) {
             navState.popUntil((route) => route.settings.name == AppRoutes.home || route.isFirst);
           }
 
-          await SystemSettingsManager.instance.speakAndWait(announceText);
+          AppNavigator.homeTabIndexNotifier.value = tabIndex;
+          AppContextCollector.instance.setCurrentScreen(target);
+
+          // Nếu về Trang chủ (tabIndex == 0), xóa từ khóa tìm kiếm
+          if (tabIndex == 0) {
+            GlobalSearchController.instance.clearSearch();
+          }
+
+          SystemSettingsManager.instance.speak(announceText);
         } else {
-          final routeMap = <String, String>{
-            'profile_tab': AppRoutes.profile,
-            'notification_tab': AppRoutes.notification,
-            'settings_tab': AppRoutes.settings,
-            'search_tab': AppRoutes.search,
-            'playlist_tab': AppRoutes.playlist,
-            'playlist': AppRoutes.playlist,
-            'history_tab': AppRoutes.history,
-            'history': AppRoutes.history,
-          };
-          if (routeMap.containsKey(target) && navState != null) {
-            navState.pushNamed(routeMap[target]!);
-            await SystemSettingsManager.instance.speakAndWait(announceText);
+          // 2. Điều hướng sang Màn hình phụ (Channel, History, Notification, Profile, Playlist)
+          final currentScreen = AppContextCollector.instance.currentScreen;
+          final currentRoute = AppNavigator.observer.currentRouteName.value;
+
+          // Nếu đang ở đúng màn hình đó rồi thì không push đè nữa để tiết kiệm RAM & CPU
+          final isAlreadyOnScreen = currentScreen == target ||
+              (target == 'history_tab' && (currentScreen == 'history_tab' || currentScreen == 'history' || currentRoute == AppRoutes.history)) ||
+              (target == 'channel_tab' && (currentScreen == 'channel_tab' || currentScreen == 'channel')) ||
+              (target == 'notification_tab' && (currentScreen == 'notification_tab' || currentRoute == AppRoutes.notification)) ||
+              (target == 'profile_tab' && (currentScreen == 'profile_tab' || currentRoute == AppRoutes.profile)) ||
+              (target == 'playlist_tab' && (currentScreen == 'playlist_tab' || currentRoute == AppRoutes.playlist));
+
+          if (isAlreadyOnScreen) {
+            SystemSettingsManager.instance.speak('Bạn đang ở màn hình $targetName.');
+            return;
+          }
+
+          // Dọn dẹp các màn hình con cũ trước đó về HomePage để stack luôn nông (Single-Top architecture)
+          if (navState != null && navState.canPop()) {
+            navState.popUntil((route) => route.settings.name == AppRoutes.home || route.isFirst);
+          }
+
+          if (target == 'channel_tab' || target == 'channel' || target == 'followed_channels') {
+            if (navState != null) {
+              navState.push(
+                MaterialPageRoute(
+                  settings: const RouteSettings(name: 'channel_tab'),
+                  builder: (_) => const ChannelScreen(),
+                ),
+              );
+              SystemSettingsManager.instance.speak(announceText);
+            }
           } else {
-            const notFoundMsg = 'Trang không tồn tại.';
-            await SystemSettingsManager.instance.speakAndWait(notFoundMsg);
+            final routeMap = <String, String>{
+              'profile_tab': AppRoutes.profile,
+              'notification_tab': AppRoutes.notification,
+              'settings_tab': AppRoutes.settings,
+              'search_tab': AppRoutes.search,
+              'playlist_tab': AppRoutes.playlist,
+              'playlist': AppRoutes.playlist,
+              'history_tab': AppRoutes.history,
+              'history': AppRoutes.history,
+            };
+            if (routeMap.containsKey(target) && navState != null) {
+              navState.pushNamed(routeMap[target]!);
+              SystemSettingsManager.instance.speak(announceText);
+            } else {
+              const notFoundMsg = 'Trang không tồn tại.';
+              SystemSettingsManager.instance.speak(notFoundMsg);
+            }
           }
         }
       } catch (e) {
@@ -310,8 +306,9 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
       'favorite_tab': 'bài học yêu thích',
       'favorite': 'bài học yêu thích',
       'favorites': 'bài học yêu thích',
-      'channel_tab': 'kênh nội dung',
-      'channel': 'kênh nội dung',
+      'channel_tab': 'kênh nội dung theo dõi',
+      'channel': 'kênh nội dung theo dõi',
+      'followed_channels': 'kênh nội dung theo dõi',
       'history_tab': 'lịch sử nghe',
       'history': 'lịch sử nghe',
       'profile_tab': 'tài khoản cá nhân',
@@ -330,95 +327,109 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     return map[target] ?? target;
   }
 
+  Widget _buildFloatingMicButton() {
+    final isListening = _voiceController.isListening;
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: true,
+      label: isListening
+          ? 'Dừng thu âm giọng nói AI'
+          : 'Nút trợ lý AI bằng giọng nói',
+      onTap: () {
+        HapticFeedback.heavyImpact();
+        _voiceController.toggleRecording();
+      },
+      child: ExcludeSemantics(
+        child: Container(
+          width: 72,
+          height: 72,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: isListening
+                ? const Color(0xFFFF4B4B)
+                : const Color(0xFFFACC15),
+            boxShadow: [
+              BoxShadow(
+                color: (isListening
+                        ? const Color(0xFFFF4B4B)
+                        : const Color(0xFFFACC15))
+                    .withValues(alpha: 0.45),
+                blurRadius: 16,
+                spreadRadius: 3,
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () {
+                HapticFeedback.heavyImpact();
+                _voiceController.toggleRecording();
+              },
+              child: Center(
+                child: Icon(
+                  isListening
+                      ? Icons.mic_off_rounded
+                      : Icons.mic_rounded,
+                  color: isListening ? Colors.white : const Color(0xFF111827),
+                  size: 40,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isLogin = _isLoginScreen();
-    final isVoiceActive = !_voiceController.isIdle;
-    final shouldShowMicButton = !isLogin && (SystemSettingsManager.instance.showFloatingMic || isVoiceActive);
-    final shouldShowOverlay = !isLogin && isVoiceActive;
-
     return VoiceCommandScope(
       controller: _voiceController,
       child: Stack(
         children: [
-          // Content màn hình hiện tại
+          // Content màn hình hiện tại (Isolate hoàn toàn khỏi mọi lần render của VoiceController)
           widget.child,
 
-          // Nút AI Voice Nổi Toàn Cầu (Hiển thị cố định nếu bật setting, HOẶC hiển thị tạm thời khi đè Volume Down 1.5s)
-          if (shouldShowMicButton)
-            Positioned(
-              bottom: 24,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: ListenableBuilder(
-                  listenable: _voiceController,
-                  builder: (context, _) {
-                    final isListening = _voiceController.isListening;
-                    return Semantics(
-                      container: true,
-                      button: true,
-                      enabled: true,
-                      label: isListening
-                          ? 'Dừng thu âm giọng nói AI'
-                          : 'Nút trợ lý AI bằng giọng nói',
-                      onTap: () {
-                        HapticFeedback.heavyImpact();
-                        _voiceController.toggleRecording();
-                      },
-                      child: ExcludeSemantics(
-                        child: Container(
-                          width: 72,
-                          height: 72,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: isListening
-                                ? const Color(0xFFFF4B4B)
-                                : const Color(0xFFFACC15),
-                            boxShadow: [
-                              BoxShadow(
-                                color: (isListening
-                                        ? const Color(0xFFFF4B4B)
-                                        : const Color(0xFFFACC15))
-                                    .withValues(alpha: 0.45),
-                                blurRadius: 16,
-                                spreadRadius: 3,
-                              ),
-                            ],
-                          ),
-                          child: Material(
-                            color: Colors.transparent,
-                            shape: const CircleBorder(),
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () {
-                                HapticFeedback.heavyImpact();
-                                _voiceController.toggleRecording();
-                              },
-                              child: Center(
-                                child: Icon(
-                                  isListening
-                                      ? Icons.mic_off_rounded
-                                      : Icons.mic_rounded,
-                                  color: isListening ? Colors.white : const Color(0xFF111827),
-                                  size: 40,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
+          // Nút AI Voice Nổi và Overlay (Chỉ re-render độc lập phần này)
+          ListenableBuilder(
+            listenable: Listenable.merge([
+              _voiceController,
+              SystemSettingsManager.instance,
+              AppNavigator.observer.currentRouteName,
+            ]),
+            builder: (context, _) {
+              final isLogin = _isLoginScreen();
+              final isVoiceActive = !_voiceController.isIdle;
+              final shouldShowMicButton = !isLogin && (SystemSettingsManager.instance.showFloatingMic || isVoiceActive);
+              final shouldShowOverlay = !isLogin && isVoiceActive;
 
-          // Overlay hiệu ứng khi Voice Controller đang nghe/xử lý
-          if (shouldShowOverlay)
-            Positioned.fill(
-              child: VoiceCommandOverlay(controller: _voiceController),
-            ),
+              if (!shouldShowMicButton && !shouldShowOverlay) {
+                return const SizedBox.shrink();
+              }
+
+              return Stack(
+                children: [
+                  if (shouldShowMicButton)
+                    Positioned(
+                      bottom: 24,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: _buildFloatingMicButton(),
+                      ),
+                    ),
+                  if (shouldShowOverlay)
+                    Positioned.fill(
+                      child: VoiceCommandOverlay(controller: _voiceController),
+                    ),
+                ],
+              );
+            },
+          ),
         ],
       ),
     );
