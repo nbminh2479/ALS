@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useToast } from "@/components/ui/Toast";
-import { ListMusic, Plus, ArrowLeft, Trash2, Edit3, Globe, Lock } from "lucide-react";
+import { ListMusic, Plus, Trash2, Edit3, Globe, Lock, Eye, EyeOff } from "lucide-react";
 import { formatDateTime } from "@/lib/utils/format";
 import PlaylistDetailManager from "./PlaylistDetailManager";
 
@@ -16,6 +16,7 @@ export default function PlaylistsManager() {
   const [selectedPlaylist, setSelectedPlaylist] = useState<any | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newPlaylist, setNewPlaylist] = useState({ name: "", description: "", is_public: true });
+  const [editingPlaylist, setEditingPlaylist] = useState<any | null>(null);
 
   const fetchPlaylists = useCallback(async () => {
     setLoading(true);
@@ -48,8 +49,8 @@ export default function PlaylistsManager() {
     const { data: { user } } = await supabase.auth.getUser();
     const { error } = await supabase.from("playlists").insert({
       owner_id: user!.id,
-      name: newPlaylist.name,
-      description: newPlaylist.description,
+      name: newPlaylist.name.trim(),
+      description: newPlaylist.description.trim() || null,
       is_public: newPlaylist.is_public,
       is_default_favorite: false
     });
@@ -57,9 +58,32 @@ export default function PlaylistsManager() {
     if (error) {
       showToast("error", error.message);
     } else {
-      showToast("success", "Đã tạo danh sách phát");
+      showToast("success", "Đã tạo danh sách phát thành công");
       setShowCreateForm(false);
       setNewPlaylist({ name: "", description: "", is_public: true });
+      fetchPlaylists();
+    }
+  }
+
+  async function handleUpdatePlaylist(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingPlaylist) return;
+    if (!editingPlaylist.name?.trim()) return showToast("error", "Tên danh sách phát không được để trống");
+
+    const { error } = await supabase
+      .from("playlists")
+      .update({
+        name: editingPlaylist.name.trim(),
+        description: editingPlaylist.description?.trim() || null,
+        is_public: editingPlaylist.is_public
+      })
+      .eq("id", editingPlaylist.id);
+
+    if (error) {
+      showToast("error", error.message);
+    } else {
+      showToast("success", "Đã cập nhật danh sách phát thành công");
+      setEditingPlaylist(null);
       fetchPlaylists();
     }
   }
@@ -70,7 +94,7 @@ export default function PlaylistsManager() {
     
     const { error } = await supabase.from("playlists").delete().eq("id", id);
     if (error) showToast("error", error.message);
-    else { showToast("success", "Đã xóa"); fetchPlaylists(); }
+    else { showToast("success", "Đã xóa danh sách phát"); fetchPlaylists(); }
   }
 
   async function toggleVisibility(id: string, isPublic: boolean, e: React.MouseEvent) {
@@ -78,7 +102,7 @@ export default function PlaylistsManager() {
     const { error } = await supabase.from("playlists").update({ is_public: !isPublic }).eq("id", id);
     if (error) showToast("error", error.message);
     else {
-      showToast("success", !isPublic ? "Đã chuyển sang Công khai" : "Đã chuyển sang Riêng tư");
+      showToast("success", !isPublic ? "Đã chuyển sang Công khai" : "Đã chuyển sang Riêng tư (Đã ẩn)");
       fetchPlaylists();
     }
   }
@@ -96,41 +120,105 @@ export default function PlaylistsManager() {
   return (
     <div className="animate-fade-in">
       <div className="flex items-center justify-between mb-6">
-        <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
-          <ListMusic className="w-6 h-6 text-indigo-500" /> Quản lý Danh sách phát
-        </h2>
+        <div>
+          <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
+            <ListMusic className="w-6 h-6 text-indigo-500" /> Quản lý Danh sách phát
+          </h2>
+          <p className="text-sm text-gray-500 mt-1">Tạo, đổi tên, ẩn/hiện và sắp xếp danh sách phát của bạn</p>
+        </div>
         <button 
           onClick={() => setShowCreateForm(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white font-bold rounded-xl text-sm hover:bg-indigo-700 transition-colors shadow-sm"
+          className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white font-bold rounded-xl text-sm hover:bg-indigo-700 transition-colors shadow-sm cursor-pointer"
         >
           <Plus className="w-4 h-4" /> Danh sách phát mới
         </button>
       </div>
 
       {showCreateForm && (
-        <div className="mb-6 bg-white/80 backdrop-blur-md p-6 rounded-2xl border border-gray-200/60 shadow-sm">
+        <div className="mb-6 bg-white/80 backdrop-blur-md p-6 rounded-3xl border border-gray-200/60 shadow-sm animate-fade-in">
           <h3 className="font-bold text-gray-900 mb-4">Tạo Danh sách phát mới</h3>
           <form onSubmit={handleCreatePlaylist} className="space-y-4 max-w-xl">
             <div>
-              <label className="block text-sm font-semibold text-gray-800 mb-1">Tiêu đề</label>
-              <input type="text" required value={newPlaylist.name} onChange={e => setNewPlaylist({...newPlaylist, name: e.target.value})} className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white" placeholder="VD: Luyện nghe tiếng Anh cơ bản..." />
+              <label className="block text-xs font-bold text-gray-800 mb-1">Tiêu đề <span className="text-red-500">*</span></label>
+              <input type="text" required value={newPlaylist.name} onChange={e => setNewPlaylist({...newPlaylist, name: e.target.value})} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" placeholder="VD: Luyện nghe tiếng Anh cơ bản..." />
             </div>
             <div>
-              <label className="block text-sm font-semibold text-gray-800 mb-1">Mô tả (tuỳ chọn)</label>
-              <textarea rows={2} value={newPlaylist.description} onChange={e => setNewPlaylist({...newPlaylist, description: e.target.value})} className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white" />
+              <label className="block text-xs font-bold text-gray-800 mb-1">Mô tả (tuỳ chọn)</label>
+              <textarea rows={2} value={newPlaylist.description} onChange={e => setNewPlaylist({...newPlaylist, description: e.target.value})} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" placeholder="Mô tả nội dung playlist..." />
             </div>
             <div>
-              <label className="block text-sm font-semibold text-gray-800 mb-1">Quyền riêng tư</label>
-              <select value={newPlaylist.is_public ? "public" : "private"} onChange={e => setNewPlaylist({...newPlaylist, is_public: e.target.value === "public"})} className="w-full px-4 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white">
+              <label className="block text-xs font-bold text-gray-800 mb-1">Quyền riêng tư</label>
+              <select value={newPlaylist.is_public ? "public" : "private"} onChange={e => setNewPlaylist({...newPlaylist, is_public: e.target.value === "public"})} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm">
                 <option value="public">Công khai (Mọi người có thể tìm thấy)</option>
                 <option value="private">Riêng tư (Chỉ mình tôi)</option>
               </select>
             </div>
             <div className="flex gap-3 pt-2">
-              <button type="button" onClick={() => setShowCreateForm(false)} className="px-4 py-2 text-gray-600 font-bold hover:bg-gray-100 rounded-xl transition-colors">Hủy</button>
-              <button type="submit" className="px-6 py-2 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors shadow-sm">Tạo</button>
+              <button type="button" onClick={() => setShowCreateForm(false)} className="px-4 py-2 text-gray-600 font-bold hover:bg-gray-100 rounded-xl transition-colors cursor-pointer text-sm">Hủy</button>
+              <button type="submit" className="px-6 py-2 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors shadow-sm cursor-pointer text-sm">Tạo Playlist</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modal Chỉnh sửa Playlist */}
+      {editingPlaylist && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={() => setEditingPlaylist(null)}>
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-xs" />
+          <div className="relative bg-white rounded-3xl p-6 w-full max-w-md shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
+              <Edit3 className="w-5 h-5 text-indigo-600" /> Chỉnh sửa Danh sách phát
+            </h3>
+            <form onSubmit={handleUpdatePlaylist} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-800 mb-1">Tiêu đề <span className="text-red-500">*</span></label>
+                <input 
+                  type="text" 
+                  required 
+                  value={editingPlaylist.name || ""} 
+                  onChange={e => setEditingPlaylist({...editingPlaylist, name: e.target.value})} 
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" 
+                  placeholder="Tên danh sách phát..." 
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-800 mb-1">Mô tả</label>
+                <textarea 
+                  rows={3} 
+                  value={editingPlaylist.description || ""} 
+                  onChange={e => setEditingPlaylist({...editingPlaylist, description: e.target.value})} 
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" 
+                  placeholder="Mô tả danh sách phát..." 
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-800 mb-1">Quyền riêng tư</label>
+                <select 
+                  value={editingPlaylist.is_public ? "public" : "private"} 
+                  onChange={e => setEditingPlaylist({...editingPlaylist, is_public: e.target.value === "public"})} 
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm"
+                >
+                  <option value="public">Công khai (Mọi người có thể tìm thấy)</option>
+                  <option value="private">Riêng tư (Chỉ mình tôi)</option>
+                </select>
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button 
+                  type="button" 
+                  onClick={() => setEditingPlaylist(null)} 
+                  className="flex-1 px-4 py-2.5 text-gray-600 font-bold hover:bg-gray-100 rounded-xl transition-colors cursor-pointer text-sm border border-gray-200"
+                >
+                  Hủy
+                </button>
+                <button 
+                  type="submit" 
+                  className="flex-1 px-4 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors shadow-sm cursor-pointer text-sm"
+                >
+                  Lưu thay đổi
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
@@ -169,7 +257,16 @@ export default function PlaylistsManager() {
                         <p className="font-bold text-gray-900 line-clamp-1">{pl.name}</p>
                         <p className="text-xs text-gray-500 line-clamp-1 mt-0.5">{pl.description || "Không có mô tả"}</p>
                         <div className="flex items-center gap-4 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button onClick={(e) => deletePlaylist(pl.id, e)} className="text-[11px] font-bold text-gray-500 hover:text-red-600 flex items-center gap-1 uppercase tracking-wider">
+                          <button 
+                            onClick={(e) => { e.stopPropagation(); setEditingPlaylist(pl); }} 
+                            className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 uppercase tracking-wider"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" /> Sửa
+                          </button>
+                          <button 
+                            onClick={(e) => deletePlaylist(pl.id, e)} 
+                            className="text-[11px] font-bold text-gray-500 hover:text-red-600 flex items-center gap-1 uppercase tracking-wider"
+                          >
                             <Trash2 className="w-3.5 h-3.5" /> Xóa
                           </button>
                         </div>

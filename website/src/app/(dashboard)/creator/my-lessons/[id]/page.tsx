@@ -425,8 +425,8 @@ export default function AudioDetailUniqueStylePage() {
       const reportedComment = comments.find(c => c.id === reportCommentId);
       const reportedContent = reportedComment?.content || "Nội dung ẩn";
 
-      // 3. Gửi Notification cho Admin
-      const { data: adminUsers } = await supabase.from("profiles").select("id").eq("role", "admin");
+      // 3. Gửi Notification cho Admin & Kiểm duyệt viên
+      const { data: adminUsers } = await supabase.from("profiles").select("id").in("role", ["admin", "content_reviewer"]);
       if (adminUsers) {
         const notificationsToInsert = adminUsers.map((admin: any) => ({
           user_id: admin.id,

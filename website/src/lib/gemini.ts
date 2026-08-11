@@ -270,30 +270,33 @@ Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ 
 
   const userParts: any[] = [];
 
-  // THUẬT TOÁN MULTI-POINT SAMPLING (Head + Middle + Tail):
-  // Để chống kẻ xấu giấu nội dung vi phạm ở giữa/cuối bài audio:
-  // Nếu tệp lớn hơn 2.5MB, hệ thống tự động cắt 3 đoạn đại diện:
-  // - Đoạn 1: Đầu bài (40% mẫu ~1.0 MB) -> Lời chào & giới thiệu
-  // - Đoạn 2: Giữa bài (35% mẫu ~0.87 MB) -> Nội dung chính ở giữa
-  // - Đoạn 3: Cuối bài (25% mẫu ~0.63 MB) -> Lời kết & thông điệp cuối
-  // Ghép cả 3 phân đoạn lại thành 1 file âm thanh sample 2.5MB siêu nhẹ nhưng bao phủ toàn bài!
+  // THUẬT TOÁN MULTI-POINT SAMPLING (Head + Deep Middle + Tail):
+  // Nâng cấp mẫu cắt sâu hơn vào thân bài (Middle) để nắm trọn vẹn thông tin bài học:
+  // - Nếu tệp <= 4.0MB: Giữ nguyên 100% toàn bộ file âm thanh.
+  // - Nếu tệp lớn hơn 4.0MB: Tự động trích xuất mẫu 4.0MB với tỷ lệ tập trung sâu vào nội dung chính:
+  //   + Đoạn 1 (Đầu bài): 25% mẫu (~1.0 MB) -> Lời chào, mở đầu & giới thiệu chủ đề.
+  //   + Đoạn 2 (Giữa bài - Cắt sâu): 55% mẫu (~2.2 MB) -> Toàn bộ nội dung cốt lõi, bài giảng chính.
+  //   + Đoạn 3 (Cuối bài): 20% mẫu (~0.8 MB) -> Lời kết, tóm tắt và thông điệp cuối bài.
   if (audioBuffer && audioBuffer.length > 0) {
-    const MAX_SAMPLE_BYTES = 2.5 * 1024 * 1024; // 2.5 MB
+    const MAX_SAMPLE_BYTES = 4.0 * 1024 * 1024; // Mở rộng mẫu lên 4.0 MB
     let sampleBuffer: Buffer;
 
     if (audioBuffer.length <= MAX_SAMPLE_BYTES) {
       sampleBuffer = audioBuffer;
     } else {
-      const chunkSize1 = Math.floor(MAX_SAMPLE_BYTES * 0.40);
-      const chunkSize2 = Math.floor(MAX_SAMPLE_BYTES * 0.35);
-      const chunkSize3 = Math.floor(MAX_SAMPLE_BYTES * 0.25);
+      const chunkSizeHead = Math.floor(MAX_SAMPLE_BYTES * 0.25); // ~1.0 MB
+      const chunkSizeMid = Math.floor(MAX_SAMPLE_BYTES * 0.55);  // ~2.2 MB (Cắt sâu vào nội dung chính)
+      const chunkSizeTail = Math.floor(MAX_SAMPLE_BYTES * 0.20); // ~0.8 MB
 
-      const headChunk = audioBuffer.subarray(0, chunkSize1);
+      // 1. Đoạn đầu bài
+      const headChunk = audioBuffer.subarray(0, chunkSizeHead);
 
-      const midStart = Math.floor(audioBuffer.length * 0.5);
-      const midChunk = audioBuffer.subarray(midStart, Math.min(audioBuffer.length, midStart + chunkSize2));
+      // 2. Đoạn giữa bài: Bắt đầu từ tâm giữa của bài và trải rộng sâu sang hai phía
+      const midStart = Math.max(chunkSizeHead, Math.floor((audioBuffer.length - chunkSizeMid) / 2));
+      const midChunk = audioBuffer.subarray(midStart, Math.min(audioBuffer.length, midStart + chunkSizeMid));
 
-      const tailStart = Math.max(0, audioBuffer.length - chunkSize3);
+      // 3. Đoạn cuối bài
+      const tailStart = Math.max(0, audioBuffer.length - chunkSizeTail);
       const tailChunk = audioBuffer.subarray(tailStart);
 
       sampleBuffer = Buffer.concat([headChunk, midChunk, tailChunk]);

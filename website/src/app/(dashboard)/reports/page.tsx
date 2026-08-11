@@ -251,16 +251,47 @@ export default function ReportsPage() {
   };
 
   // Update lesson report status
-  const updateLessonReportStatus = async (id: string, status: string) => {
+  const updateLessonReportStatus = async (reportItem: any, status: string) => {
     const { data: { user } } = await supabase.auth.getUser();
     const { error } = await supabase
       .from("reports")
       .update({ status, reviewed_by: user?.id, reviewed_at: new Date().toISOString() })
-      .eq("id", id);
+      .eq("id", reportItem.id);
 
-    if (error) showToast("error", error.message);
-    else {
-      showToast("success", "Đã cập nhật trạng thái");
+    if (error) {
+      showToast("error", error.message);
+    } else {
+      // Nếu giải quyết vi phạm (resolved) -> Gỡ bài học và gửi thông báo cho tác giả
+      if (status === "resolved" && reportItem.lesson_id) {
+        await supabase
+          .from("lessons")
+          .update({
+            is_approved: false,
+            is_hidden: true,
+            rejection_reason: `[BỊ GỠ DO BÁO CÁO VI PHẠM]: Bài học đã bị gỡ theo quyết định của Ban Quản Trị sau khi xem xét báo cáo vi phạm.`,
+          })
+          .eq("id", reportItem.lesson_id);
+
+        const creatorId = reportItem.lessons?.creator_id;
+        const lessonTitle = reportItem.lessons?.title || "Bài học audio";
+
+        if (creatorId) {
+          try {
+            await supabase.from("notifications").insert({
+              user_id: creatorId,
+              type: "lesson_rejected",
+              title: "⚠️ Bài học của bạn đã bị gỡ do vi phạm",
+              body: `Bài học "${lessonTitle}" đã bị gỡ xuống khỏi nền tảng do nhận báo cáo vi phạm từ người dùng. Bạn có thể gửi đơn khiếu nại (kháng cáo) trong Creator Studio để BQT xem xét lại.`,
+              data: { lesson_id: reportItem.lesson_id, is_taken_down: true },
+              is_read: false,
+            });
+          } catch (notifErr) {
+            console.error("Error notifying creator of takedown:", notifErr);
+          }
+        }
+      }
+
+      showToast("success", status === "resolved" ? "Đã xử lý vi phạm & gỡ bài học thành công" : "Đã bác bỏ báo cáo");
       fetchLessonReports();
     }
   };
@@ -590,16 +621,16 @@ export default function ReportsPage() {
                 {r.status === "pending" && (
                   <div className="flex gap-2">
                     <button
-                      onClick={() => updateLessonReportStatus(r.id, "resolved")}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-xs"
+                      onClick={() => updateLessonReportStatus(r, "resolved")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-xs cursor-pointer"
                     >
-                      <CheckCircle className="w-3.5 h-3.5" /> Giải quyết
+                      <CheckCircle className="w-3.5 h-3.5" /> Giải quyết & Gỡ bài
                     </button>
                     <button
-                      onClick={() => updateLessonReportStatus(r.id, "dismissed")}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl bg-gray-600 text-white hover:bg-gray-700 transition-colors shadow-xs"
+                      onClick={() => updateLessonReportStatus(r, "dismissed")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl bg-gray-600 text-white hover:bg-gray-700 transition-colors shadow-xs cursor-pointer"
                     >
-                      <XCircle className="w-3.5 h-3.5" /> Bác bỏ
+                      <XCircle className="w-3.5 h-3.5" /> Bác bỏ báo cáo
                     </button>
                   </div>
                 )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
   Upload,
@@ -119,16 +119,46 @@ export default function UploadLessonPage() {
     }
   };
 
-  const formatSec = (sec?: number | null) => {
+  const formatSec = (sec?: number | null, forceHHMMSS: boolean = false) => {
     if (typeof sec !== "number" || isNaN(sec) || sec <= 0) return "00:00";
     const h = Math.floor(sec / 3600);
     const m = Math.floor((sec % 3600) / 60);
     const s = Math.floor(sec % 60);
 
-    if (h > 0) {
+    if (h > 0 || forceHHMMSS) {
       return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
     }
     return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+  };
+
+  const parseFormattedTime = (str: string): number | null => {
+    if (!str || !str.trim()) return null;
+    const clean = str.trim();
+
+    if (clean.includes(":")) {
+      const parts = clean.split(":").map((p) => p.trim());
+      if (parts.some((p) => isNaN(Number(p)) || p === "")) return null;
+
+      if (parts.length === 2) {
+        const m = parseInt(parts[0], 10);
+        const s = parseInt(parts[1], 10);
+        if (isNaN(m) || isNaN(s) || m < 0 || s < 0) return null;
+        return m * 60 + s;
+      } else if (parts.length === 3) {
+        const h = parseInt(parts[0], 10);
+        const m = parseInt(parts[1], 10);
+        const s = parseInt(parts[2], 10);
+        if (isNaN(h) || isNaN(m) || isNaN(s) || h < 0 || m < 0 || s < 0) return null;
+        return h * 3600 + m * 60 + s;
+      }
+    }
+
+    const num = Number(clean);
+    if (!isNaN(num) && num >= 0) {
+      return Math.floor(num);
+    }
+
+    return null;
   };
 
   // State nhập mốc thời gian tách biệt Giờ - Phút - Giây (tối ưu cho bài đọc > 1 tiếng)
@@ -331,9 +361,25 @@ export default function UploadLessonPage() {
 
   // Cập nhật mốc thời gian hiển thị cho câu hỏi
   const handleTimestampChange = (questionIndex: number, secVal: number | null) => {
+    if (questionIndex < 0 || questionIndex >= quizQuestions.length) return;
+
+    let finalSec = secVal;
+    if (finalSec !== null && finalSec > 0 && audioDurationSec > 0 && finalSec > audioDurationSec) {
+      showToast(
+        "warning",
+        `⚠️ Mốc ${formatSec(finalSec)} vượt quá bài audio (${formatSec(audioDurationSec)}). Đã tự động điều chỉnh về mốc ${formatSec(audioDurationSec)} (cuối bài audio)!`
+      );
+      finalSec = audioDurationSec;
+    }
+
     setQuizQuestions((prev) => {
       const copy = [...prev];
-      copy[questionIndex].timestamp_seconds = secVal !== null && secVal > 0 ? secVal : null;
+      if (copy[questionIndex]) {
+        copy[questionIndex] = {
+          ...copy[questionIndex],
+          timestamp_seconds: finalSec !== null && finalSec > 0 ? finalSec : null,
+        };
+      }
       return copy;
     });
   };
@@ -613,13 +659,15 @@ export default function UploadLessonPage() {
   }
 
   // Lọc câu hỏi theo tìm kiếm & bộ lọc
-  const filteredQuestions = quizQuestions.map((q, idx) => ({ ...q, realIdx: idx })).filter((q) => {
-    const matchesSearch = q.question_text.toLowerCase().includes(searchQuery.toLowerCase());
-    const isAssigned = typeof q.timestamp_seconds === "number" && q.timestamp_seconds > 0;
-    if (filterMode === "assigned") return matchesSearch && isAssigned;
-    if (filterMode === "unassigned") return matchesSearch && !isAssigned;
-    return matchesSearch;
-  });
+  const filteredQuestions = quizQuestions
+    .map((q, idx) => ({ ...q, originalIdx: idx }))
+    .filter((q) => {
+      const matchesSearch = q.question_text.toLowerCase().includes(searchQuery.toLowerCase());
+      const isAssigned = typeof q.timestamp_seconds === "number" && q.timestamp_seconds > 0;
+      if (filterMode === "assigned") return matchesSearch && isAssigned;
+      if (filterMode === "unassigned") return matchesSearch && !isAssigned;
+      return matchesSearch;
+    });
 
   const assignedCount = quizQuestions.filter((q) => typeof q.timestamp_seconds === "number" && q.timestamp_seconds > 0).length;
 
@@ -1113,8 +1161,8 @@ export default function UploadLessonPage() {
                         Không tìm thấy câu hỏi nào phù hợp với bộ lọc.
                       </div>
                     ) : (
-                      filteredQuestions.map((q: any, realIdx: number) => {
-                        const originalIdx = quizQuestions.findIndex((orig) => orig === q);
+                      filteredQuestions.map((q: any) => {
+                        const originalIdx = q.originalIdx;
                         const isExpanded = expandedQuestionIdx === originalIdx;
                         const isAssigned = typeof q.timestamp_seconds === "number" && q.timestamp_seconds > 0;
 
@@ -1140,28 +1188,16 @@ export default function UploadLessonPage() {
                                 </span>
                               </div>
 
-                              {/* Ô Nhập Mốc Thời Gian Trực Tiếp */}
+                              {/* Ô Nhập Mốc Thời Gian Trực Tiếp (Định dạng 00:00:00 Giờ:Phút:Giây & Chọn mốc) */}
                               <div className="flex items-center gap-2 flex-shrink-0">
-                                <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-gray-200 shadow-2xs">
-                                  <Clock className="w-3 h-3 text-indigo-600" />
-                                  <span className="text-[11px] font-bold text-gray-500">Mốc (giây):</span>
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    value={q.timestamp_seconds || ""}
-                                    onChange={(e) =>
-                                      handleTimestampChange(
-                                        originalIdx,
-                                        e.target.value ? Number(e.target.value) : null
-                                      )
-                                    }
-                                    placeholder="0"
-                                    className="w-16 px-1.5 py-0.5 text-xs font-mono font-bold text-indigo-700 bg-indigo-50 rounded-md border border-indigo-100 outline-none text-center"
-                                  />
-                                  <span className="text-[10px] font-mono text-gray-400">
-                                    ({formatSec(q.timestamp_seconds)})
-                                  </span>
-                                </div>
+                                <QuestionTimeInput
+                                  value={q.timestamp_seconds}
+                                  onChange={(secVal) => handleTimestampChange(originalIdx, secVal)}
+                                  audioDurationSec={audioDurationSec}
+                                  createdCheckpoints={createdCheckpoints}
+                                  formatSec={formatSec}
+                                  showToast={showToast}
+                                />
 
                                 <button
                                   type="button"
@@ -1269,3 +1305,205 @@ function getAudioDuration(file: File): Promise<number> {
     audio.src = URL.createObjectURL(file);
   });
 }
+
+/** Component hỗ trợ nhập mốc thời gian dạng 00:00:00 (Giờ:Phút:Giây) chỉ nhập số, không cần bấm dấu : */
+function QuestionTimeInput({
+  value,
+  onChange,
+  audioDurationSec,
+  createdCheckpoints,
+  formatSec,
+  showToast,
+}: {
+  value: number | null | undefined;
+  onChange: (sec: number | null) => void;
+  audioDurationSec: number;
+  createdCheckpoints: number[];
+  formatSec: (sec?: number | null, forceHHMMSS?: boolean) => string;
+  showToast: (type: any, msg: string) => void;
+}) {
+  const getHMS = (secVal: number | null | undefined) => {
+    if (typeof secVal !== "number" || isNaN(secVal) || secVal <= 0) {
+      return { h: "00", m: "00", s: "00" };
+    }
+    const h = Math.floor(secVal / 3600);
+    const m = Math.floor((secVal % 3600) / 60);
+    const s = Math.floor(secVal % 60);
+    return {
+      h: h.toString().padStart(2, "0"),
+      m: m.toString().padStart(2, "0"),
+      s: s.toString().padStart(2, "0"),
+    };
+  };
+
+  const initialHMS = getHMS(value);
+  const [hoursStr, setHoursStr] = useState(initialHMS.h);
+  const [minsStr, setMinsStr] = useState(initialHMS.m);
+  const [secsStr, setSecsStr] = useState(initialHMS.s);
+
+  useEffect(() => {
+    const hms = getHMS(value);
+    setHoursStr(hms.h);
+    setMinsStr(hms.m);
+    setSecsStr(hms.s);
+  }, [value]);
+
+  const hourRef = useRef<HTMLInputElement>(null);
+  const minRef = useRef<HTMLInputElement>(null);
+  const secRef = useRef<HTMLInputElement>(null);
+
+  const commitTime = (hValStr: string, mValStr: string, sValStr: string) => {
+    let h = parseInt(hValStr, 10) || 0;
+    let m = parseInt(mValStr, 10) || 0;
+    let s = parseInt(sValStr, 10) || 0;
+
+    if (m > 59) m = 59;
+    if (s > 59) s = 59;
+    if (h < 0) h = 0;
+
+    let totalSec = h * 3600 + m * 60 + s;
+
+    if (totalSec > 0 && audioDurationSec > 0 && totalSec > audioDurationSec) {
+      showToast(
+        "warning",
+        `⚠️ Mốc thời gian (${formatSec(totalSec, true)}) vượt quá độ dài bài audio (${formatSec(audioDurationSec, true)}). Đã tự động điều chỉnh về mốc ${formatSec(audioDurationSec, true)} (cuối bài audio)!`
+      );
+      totalSec = audioDurationSec;
+    }
+
+    if (totalSec > 0) {
+      const clamped = getHMS(totalSec);
+      setHoursStr(clamped.h);
+      setMinsStr(clamped.m);
+      setSecsStr(clamped.s);
+      onChange(totalSec);
+    } else {
+      setHoursStr("00");
+      setMinsStr("00");
+      setSecsStr("00");
+      onChange(null);
+    }
+  };
+
+  const handleHoursChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const clean = e.target.value.replace(/[^0-9]/g, "").slice(0, 2);
+    setHoursStr(clean);
+    if (clean.length === 2) {
+      minRef.current?.focus();
+      minRef.current?.select();
+    }
+  };
+
+  const handleMinsChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    let clean = e.target.value.replace(/[^0-9]/g, "").slice(0, 2);
+    let num = parseInt(clean, 10) || 0;
+    if (num > 59) clean = "59";
+    setMinsStr(clean);
+    if (clean.length === 2) {
+      secRef.current?.focus();
+      secRef.current?.select();
+    }
+  };
+
+  const handleSecsChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    let clean = e.target.value.replace(/[^0-9]/g, "").slice(0, 2);
+    let num = parseInt(clean, 10) || 0;
+    if (num > 59) clean = "59";
+    setSecsStr(clean);
+  };
+
+  return (
+    <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex items-center gap-1 bg-indigo-50/90 px-2.5 py-1.5 rounded-xl border border-indigo-200 shadow-2xs focus-within:ring-2 focus-within:ring-indigo-500 transition-all">
+        {/* Chỉ giữ biểu tượng đồng hồ (xóa chữ Mốc) */}
+        <Clock className="w-4 h-4 text-indigo-600 flex-shrink-0" />
+
+        {/* Định dạng 00:00:00 - Tăng kích thước chữ số thời gian (text-sm font-extrabold) */}
+        <div className="flex items-center gap-0.5 font-mono text-sm font-extrabold text-indigo-950">
+          <input
+            ref={hourRef}
+            type="text"
+            inputMode="numeric"
+            value={hoursStr}
+            onChange={handleHoursChange}
+            onBlur={() => commitTime(hoursStr, minsStr, secsStr)}
+            onFocus={(e) => e.target.select()}
+            placeholder="00"
+            maxLength={2}
+            className="w-7 text-center bg-white rounded border border-indigo-200 outline-none text-sm font-mono font-extrabold text-indigo-900 focus:border-indigo-600 focus:bg-indigo-100/50 py-0.5"
+            title="Giờ (00-23)"
+          />
+          <span className="font-extrabold text-indigo-500 text-sm mx-0.5">:</span>
+
+          <input
+            ref={minRef}
+            type="text"
+            inputMode="numeric"
+            value={minsStr}
+            onChange={handleMinsChange}
+            onBlur={() => commitTime(hoursStr, minsStr, secsStr)}
+            onFocus={(e) => e.target.select()}
+            onKeyDown={(e) => {
+              if (e.key === "Backspace" && minsStr === "") {
+                hourRef.current?.focus();
+              }
+            }}
+            placeholder="00"
+            maxLength={2}
+            className="w-7 text-center bg-white rounded border border-indigo-200 outline-none text-sm font-mono font-extrabold text-indigo-900 focus:border-indigo-600 focus:bg-indigo-100/50 py-0.5"
+            title="Phút (00-59)"
+          />
+          <span className="font-extrabold text-indigo-500 text-sm mx-0.5">:</span>
+
+          <input
+            ref={secRef}
+            type="text"
+            inputMode="numeric"
+            value={secsStr}
+            onChange={handleSecsChange}
+            onBlur={() => commitTime(hoursStr, minsStr, secsStr)}
+            onFocus={(e) => e.target.select()}
+            onKeyDown={(e) => {
+              if (e.key === "Backspace" && secsStr === "") {
+                minRef.current?.focus();
+              }
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitTime(hoursStr, minsStr, secsStr);
+              }
+            }}
+            placeholder="00"
+            maxLength={2}
+            className="w-7 text-center bg-white rounded border border-indigo-200 outline-none text-sm font-mono font-extrabold text-indigo-900 focus:border-indigo-600 focus:bg-indigo-100/50 py-0.5"
+            title="Giây (00-59)"
+          />
+        </div>
+      </div>
+
+      {createdCheckpoints.length > 0 && (
+        <select
+          value={typeof value === "number" && createdCheckpoints.includes(value) ? value : ""}
+          onChange={(e) => {
+            const val = e.target.value ? Number(e.target.value) : null;
+            if (val !== null) {
+              const hms = getHMS(val);
+              commitTime(hms.h, hms.m, hms.s);
+            } else {
+              commitTime("00", "00", "00");
+            }
+          }}
+          className="px-2.5 py-1.5 text-xs font-bold text-gray-700 bg-white rounded-xl border border-gray-200 outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+        >
+          <option value="">-- Chọn mốc có sẵn --</option>
+          {createdCheckpoints.map((sec) => (
+            <option key={sec} value={sec}>
+              📍 Mốc {formatSec(sec, true)}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+}
+
+
