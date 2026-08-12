@@ -29,6 +29,17 @@ import {
   Compass,
   Route,
   GitBranch,
+  Mail,
+  Phone,
+  MessageSquare,
+  AlertTriangle,
+  FileText,
+  Send,
+  ExternalLink,
+  Copy,
+  Check,
+  HelpCircle,
+  Info,
 } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import { createClient } from "@/lib/supabase/client";
@@ -116,6 +127,79 @@ export default function CreatorCommunityPage() {
   const [isCommunityOnly, setIsCommunityOnly] = useState(true);
   const [isSeekDisabled, setIsSeekDisabled] = useState<boolean>(false);
   const [addingMission, setAddingMission] = useState(false);
+
+  // Appeal & Contact Support Modals State for Frozen Community
+  const [showAppealModal, setShowAppealModal] = useState(false);
+  const [showContactModal, setShowContactModal] = useState(false);
+  const [appealCategory, setAppealCategory] = useState("Cộng đồng bị báo cáo sai sự thật / công kích ác ý");
+  const [appealReason, setAppealReason] = useState("");
+  const [submittingAppeal, setSubmittingAppeal] = useState(false);
+  const [existingAppeal, setExistingAppeal] = useState<any>(null);
+  const [loadingAppeal, setLoadingAppeal] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [copiedHotline, setCopiedHotline] = useState(false);
+
+  const fetchAppealStatus = async (communityId: string) => {
+    try {
+      setLoadingAppeal(true);
+      const res = await fetch(`/api/creator/community/appeal?community_id=${communityId}`);
+      const data = await res.json();
+      if (data.appeal) {
+        setExistingAppeal(data.appeal);
+      } else {
+        setExistingAppeal(null);
+      }
+    } catch (e) {
+      console.error("Lỗi lấy trạng thái khiếu nại:", e);
+    } finally {
+      setLoadingAppeal(false);
+    }
+  };
+
+  const handleSendAppeal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!appealReason.trim()) {
+      showToast("error", "Vui lòng nhập nội dung giải trình chi tiết!");
+      return;
+    }
+    setSubmittingAppeal(true);
+    try {
+      const res = await fetch("/api/creator/community/appeal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          community_id: community.id,
+          reason_category: appealCategory,
+          appeal_reason: appealReason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast("success", data.message || "Đã gửi đơn khiếu nại thành công!");
+        setShowAppealModal(false);
+        setAppealReason("");
+        await fetchAppealStatus(community.id);
+      } else {
+        showToast("error", data.error || "Không thể gửi đơn khiếu nại");
+      }
+    } catch (e: any) {
+      showToast("error", e.message || "Lỗi gửi khiếu nại");
+    } finally {
+      setSubmittingAppeal(false);
+    }
+  };
+
+  const handleCopyText = (text: string, type: "email" | "hotline") => {
+    navigator.clipboard.writeText(text);
+    if (type === "email") {
+      setCopiedEmail(true);
+      setTimeout(() => setCopiedEmail(false), 2000);
+    } else {
+      setCopiedHotline(true);
+      setTimeout(() => setCopiedHotline(false), 2000);
+    }
+    showToast("success", `Đã sao chép ${type === "email" ? "Email" : "Số Hotline"} vào bộ nhớ tạm!`);
+  };
 
   // States & Handlers cho Modal Chỉnh Sửa Lộ Trình
   const [showEditRoadmapModal, setShowEditRoadmapModal] = useState(false);
@@ -221,41 +305,6 @@ export default function CreatorCommunityPage() {
     }
   };
 
-  // States cho Modal Khiếu nại Khóa Cộng đồng
-  const [showAppealModal, setShowAppealModal] = useState(false);
-  const [appealReasonText, setAppealReasonText] = useState("");
-  const [submittingAppeal, setSubmittingAppeal] = useState(false);
-
-  const handleSubmitAppeal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!appealReasonText.trim()) {
-      showToast("error", "Vui lòng nhập lý do khiếu nại");
-      return;
-    }
-    setSubmittingAppeal(true);
-    try {
-      const res = await fetch("/api/creator/community/appeal", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          community_id: community?.id,
-          appeal_reason: appealReasonText.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast("success", data.message);
-        setShowAppealModal(false);
-        setAppealReasonText("");
-      } else {
-        showToast("error", data.error || "Gửi khiếu nại thất bại");
-      }
-    } catch (err: any) {
-      showToast("error", err.message || "Lỗi gửi khiếu nại");
-    } finally {
-      setSubmittingAppeal(false);
-    }
-  };
 
   const [hasQuizDirect, setHasQuizDirect] = useState(false);
   const [quizQuestionsDirect, setQuizQuestionsDirect] = useState<any[]>([]);
@@ -507,6 +556,9 @@ export default function CreatorCommunityPage() {
         setLogoUrl(data.community.logo_url || "");
         setIsRecruiting(data.community.is_recruiting ?? true);
         if (!keepTab) setActiveTab("roadmap");
+        if (data.community.is_frozen) {
+          fetchAppealStatus(data.community.id);
+        }
       } else {
         setActiveTab("settings");
       }
@@ -1031,36 +1083,127 @@ export default function CreatorCommunityPage() {
         </div>
       </div>
 
-      {/* CẢNH BÁO NẾU CỘNG ĐỒNG BỊ KHÓA / VÔ HIỆU HÓA */}
+      {/* MÀN HÌNH KHÓA CỘNG ĐỒNG / CẢNH BÁO VÔ HIỆU HÓA */}
       {community?.is_frozen && (
-        <div className="rounded-3xl bg-rose-500/10 border-2 border-rose-500/30 p-6 text-slate-900 dark:text-slate-100 shadow-lg space-y-4">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="rounded-3xl bg-gradient-to-br from-rose-950/60 via-slate-900 to-slate-950 border-2 border-rose-500/40 p-6 md:p-8 text-white shadow-2xl space-y-6 relative overflow-hidden">
+          <div className="absolute top-0 right-0 w-96 h-96 bg-rose-600/10 rounded-full blur-3xl pointer-events-none"></div>
+
+          {/* Header Thông Báo Khóa */}
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-5 relative z-10">
             <div className="flex items-start gap-4">
-              <div className="p-3 rounded-2xl bg-rose-500/20 text-rose-600 dark:text-rose-400 flex-shrink-0">
-                <ShieldAlert className="w-8 h-8 animate-bounce" />
+              <div className="p-4 rounded-2xl bg-rose-600/20 text-rose-400 border border-rose-500/30 flex-shrink-0 shadow-inner">
+                <Lock className="w-9 h-9 animate-pulse" />
               </div>
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-lg font-black text-rose-600 dark:text-rose-400">
-                    🔒 Cộng Đồng Của Bạn Đang Bị Tạm Vô Hiệu Hóa (Khóa)
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h3 className="text-xl md:text-2xl font-black text-rose-400">
+                    Cộng Đồng Đang Bị Tạm Khóa & Đóng Băng Hoạt Động
                   </h3>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-rose-600 text-white shadow-sm">
-                    ĐÃ KHÓA
+                  <span className="px-3 py-1 rounded-full text-xs font-black bg-rose-600 text-white shadow-md shadow-rose-600/40 animate-pulse">
+                    🔒 ĐÃ VÔ HIỆU HÓA
                   </span>
                 </div>
-                <p className="text-sm font-medium text-slate-700 dark:text-slate-300 leading-relaxed">
-                  Lý do khóa từ Quản trị viên: <strong className="text-rose-600 dark:text-rose-400 italic font-bold">{community.freeze_reason || "Vi phạm quy chế thi đua hoặc theo yêu cầu kiểm duyệt"}</strong>
+                <p className="text-sm font-medium text-slate-300 max-w-2xl leading-relaxed">
+                  Nhóm thi đua này hiện đang bị tạm dừng tính năng điểm danh nhận thưởng, tích lũy XP và đua top do nhận nhiều báo cáo vi phạm hoặc đang được Ban Quản Trị rà soát.
                 </p>
               </div>
             </div>
+          </div>
 
-            <button
-              onClick={() => setShowAppealModal(true)}
-              className="px-5 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow-md shadow-rose-600/30 transition-all flex items-center gap-2 flex-shrink-0 cursor-pointer"
-            >
-              <ShieldAlert className="w-4 h-4" />
-              Gửi Yêu Cầu Xem Xét Khiếu Nại
-            </button>
+          {/* Hộp Lý do Khóa */}
+          <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 space-y-1 relative z-10">
+            <div className="flex items-center gap-2 text-rose-400 text-xs font-bold uppercase tracking-wider">
+              <AlertTriangle className="w-4 h-4" />
+              Lý do tạm khóa ghi nhận:
+            </div>
+            <p className="text-sm font-semibold text-rose-200 italic">
+              &quot;{community.freeze_reason || "Cộng đồng nhận nhiều báo cáo vi phạm từ các thành viên hoặc vi phạm quy chế thi đua."}&quot;
+            </p>
+          </div>
+
+          {/* Trạng thái đơn khiếu nại (nếu có) */}
+          {existingAppeal && (
+            <div className={`p-4 rounded-2xl border relative z-10 flex items-start gap-3.5 ${
+              existingAppeal.status === 'pending'
+                ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                : existingAppeal.status === 'approved'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+            }`}>
+              <Clock className="w-5 h-5 flex-shrink-0 mt-0.5 text-amber-400" />
+              <div className="space-y-1 text-xs md:text-sm">
+                <div className="font-bold flex items-center gap-2">
+                  <span>Trạng thái khiếu nại gần nhất:</span>
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-black ${
+                    existingAppeal.status === 'pending'
+                      ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                      : existingAppeal.status === 'approved'
+                      ? 'bg-emerald-400/20 text-emerald-300 border border-emerald-400/40'
+                      : 'bg-rose-400/20 text-rose-300 border border-rose-400/40'
+                  }`}>
+                    {existingAppeal.status === 'pending' ? '⏳ ĐANG CHỜ BAN QUẢN TRỊ XÉT DUYỆT' : existingAppeal.status === 'approved' ? '✓ ĐÃ DUYỆT' : '✕ ĐÃ TỪ CHỐI'}
+                  </span>
+                </div>
+                <p className="text-slate-300 font-medium">
+                  {existingAppeal.status === 'pending'
+                    ? 'Bạn đã gửi đơn khiếu nại giải trình. Ban Quản Trị đang xử lý và sẽ phản hồi trong thời gian sớm nhất.'
+                    : existingAppeal.admin_response || 'Đơn khiếu nại đã được xử lý.'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* 2 Khối Hành Động Chính: Gửi Khiếu Nại & Liên Hệ Hỗ Trợ */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 relative z-10 pt-2">
+            {/* Card 1: Gửi Khiếu Nại */}
+            <div className="p-5 rounded-2xl bg-slate-900/80 border border-rose-500/30 hover:border-rose-500/60 transition-all space-y-3 flex flex-col justify-between shadow-lg">
+              <div className="space-y-2">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-rose-500/20 text-rose-400">
+                    <FileText className="w-5 h-5" />
+                  </div>
+                  <h4 className="font-extrabold text-base text-white">
+                    Gửi Đơn Khiếu Nại Mở Khóa
+                  </h4>
+                </div>
+                <p className="text-xs text-slate-300 font-medium leading-relaxed">
+                  Gửi bản giải trình các lý do bị hiểu lầm, cam kết tuân thủ quy chế thi đua hoặc xác nhận đã loại bỏ nội dung vi phạm để Ban Quản Trị xem xét mở khóa.
+                </p>
+              </div>
+
+              <button
+                onClick={() => setShowAppealModal(true)}
+                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 text-white font-extrabold text-xs shadow-lg shadow-rose-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+                {existingAppeal?.status === 'pending' ? 'Gửi Bổ Sung Khiếu Nại' : '📝 Gửi Đơn Khiếu Nại Mở Khóa'}
+              </button>
+            </div>
+
+            {/* Card 2: Liên Hệ Ban Quản Trị */}
+            <div className="p-5 rounded-2xl bg-slate-900/80 border border-indigo-500/30 hover:border-indigo-500/60 transition-all space-y-3 flex flex-col justify-between shadow-lg">
+              <div className="space-y-2">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-indigo-500/20 text-indigo-400">
+                    <Phone className="w-5 h-5" />
+                  </div>
+                  <h4 className="font-extrabold text-base text-white">
+                    Liên Hệ Ban Quản Trị & Hỗ Trợ
+                  </h4>
+                </div>
+                <p className="text-xs text-slate-300 font-medium leading-relaxed">
+                  Cần hỗ trợ khẩn cấp hoặc trao đổi trực tiếp với đội ngũ Kiểm duyệt ALS? Liên hệ ngay qua Email chính thức hoặc Hotline hỗ trợ 24/7.
+                </p>
+              </div>
+
+              <button
+                onClick={() => setShowContactModal(true)}
+                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-extrabold text-xs shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <MessageSquare className="w-4 h-4" />
+                📞 Thông Tin Liên Hệ Hỗ Trợ
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -2532,62 +2675,6 @@ export default function CreatorCommunityPage() {
         </div>
       )}
 
-      {/* MODAL GỬI KHIẾU NẠI KHI CỘNG ĐỒNG BỊ KHÓA */}
-      {showAppealModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400 font-extrabold text-lg">
-                <ShieldAlert className="w-6 h-6" />
-                Gửi Yêu Cầu Xem Xét Khiếu Nại
-              </div>
-              <button
-                onClick={() => setShowAppealModal(false)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Trình bày chi tiết lý do hoặc bằng chứng yêu cầu Admin gỡ vô hiệu hóa cho Cộng đồng <strong className="text-slate-900 dark:text-slate-100">{community?.name}</strong>:
-            </p>
-
-            <form onSubmit={handleSubmitAppeal} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">
-                  Nội dung khiếu nại & cam kết khắc phục:
-                </label>
-                <textarea
-                  rows={4}
-                  required
-                  value={appealReasonText}
-                  onChange={(e) => setAppealReasonText(e.target.value)}
-                  placeholder="Nhập nội dung giải trình hoặc đề nghị Admin kiểm tra lại lý do khóa..."
-                  className="w-full p-3.5 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAppealModal(false)}
-                  className="px-5 py-2.5 rounded-xl font-bold text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  Hủy bỏ
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingAppeal}
-                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow-md transition-all flex items-center gap-2"
-                >
-                  {submittingAppeal ? "Đang gửi..." : "Gửi Đơn Khiếu Nại"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* MODAL 3: CHỈNH SỬA LỘ TRÌNH HỌC */}
       {showEditRoadmapModal && editingRoadmap && (
@@ -2814,6 +2901,187 @@ export default function CreatorCommunityPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL KHIẾU NẠI MỞ KHÓA CỘNG ĐỒNG */}
+      {showAppealModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
+          <div className="relative w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 md:p-8 shadow-2xl space-y-6 text-slate-900 dark:text-white">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-2xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                  <FileText className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-black">Đơn Khiếu Nại Mở Khóa</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                    Cộng đồng: <strong>{community?.name}</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowAppealModal(false)}
+                className="p-2 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSendAppeal} className="space-y-4">
+              <div>
+                <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Lý do khiếu nại chính *
+                </label>
+                <select
+                  value={appealCategory}
+                  onChange={(e) => setAppealCategory(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:ring-2 focus:ring-rose-500 outline-none"
+                >
+                  <option value="Cộng đồng bị báo cáo sai sự thật / công kích ác ý">
+                    Cộng đồng bị báo cáo sai sự thật / công kích ác ý
+                  </option>
+                  <option value="Đã rà soát và loại bỏ toàn bộ nội dung / hội viên vi phạm">
+                    Đã rà soát và loại bỏ toàn bộ nội dung / hội viên vi phạm
+                  </option>
+                  <option value="Nội dung sinh hoạt của cộng đồng bị hiểu lầm">
+                    Nội dung sinh hoạt của cộng đồng bị hiểu lầm
+                  </option>
+                  <option value="Cam kết tuân thủ nghiêm ngặt Quy chuẩn Cộng đồng ALS">
+                    Cam kết tuân thủ nghiêm ngặt Quy chuẩn Cộng đồng ALS
+                  </option>
+                  <option value="Lý do khác (Nhập chi tiết)">
+                    Lý do khác (Nhập chi tiết)
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Nội dung giải trình chi tiết & Kế hoạch quản lý *
+                </label>
+                <textarea
+                  rows={4}
+                  value={appealReason}
+                  onChange={(e) => setAppealReason(e.target.value)}
+                  placeholder="Nhập thông tin giải trình, các bằng chứng hoặc cam kết khắc phục để Ban Quản Trị xem xét mở khóa cộng đồng..."
+                  required
+                  maxLength={600}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-medium focus:ring-2 focus:ring-rose-500 outline-none"
+                />
+                <div className="flex justify-end text-[11px] text-slate-400 mt-1">
+                  {appealReason.length}/600 ký tự
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowAppealModal(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                >
+                  Hủy Bỏ
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingAppeal}
+                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer shadow-lg shadow-rose-600/30 disabled:opacity-50"
+                >
+                  <Send className="w-4 h-4" />
+                  {submittingAppeal ? "Đang gửi..." : "Gửi Đơn Khiếu Nại"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL THÔNG TIN LIÊN HỆ BAN QUẢN TRỊ */}
+      {showContactModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
+          <div className="relative w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 md:p-8 shadow-2xl space-y-6 text-slate-900 dark:text-white">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                  <Phone className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-black">Liên Hệ Ban Quản Trị</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                    Hỗ trợ giải quyết tranh chấp & khiếu nại
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowContactModal(false)}
+                className="p-2 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3.5 text-xs">
+              {/* Email */}
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-xl bg-blue-500/10 text-blue-500">
+                    <Mail className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 font-bold">Email Tiếp Nhận Khiếu Nại</p>
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">support@als.edu.vn</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => handleCopyText("support@als.edu.vn", "email")}
+                  className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-700 hover:bg-slate-100 text-[11px] font-bold border border-slate-200 dark:border-slate-600 flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedEmail ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedEmail ? "Đã chép" : "Sao chép"}
+                </button>
+              </div>
+
+              {/* Hotline */}
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-500">
+                    <Phone className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 font-bold">Hotline Hỗ Trợ 24/7</p>
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">1900 6868</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => handleCopyText("1900 6868", "hotline")}
+                  className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-700 hover:bg-slate-100 text-[11px] font-bold border border-slate-200 dark:border-slate-600 flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedHotline ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedHotline ? "Đã chép" : "Sao chép"}
+                </button>
+              </div>
+
+              {/* Thời gian làm việc */}
+              <div className="p-3.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/40 text-indigo-950 dark:text-indigo-200 space-y-1">
+                <div className="flex items-center gap-1.5 font-bold">
+                  <Clock className="w-3.5 h-3.5" />
+                  Thời gian phản hồi khiếu nại:
+                </div>
+                <p className="text-[11px] text-indigo-800 dark:text-indigo-300 font-medium">
+                  Đơn khiếu nại và email sẽ được Ban Quản Trị xử lý trong vòng <strong>12 - 24 giờ làm việc</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-2">
+              <button
+                onClick={() => setShowContactModal(false)}
+                className="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-xs cursor-pointer hover:opacity-90 transition-opacity"
+              >
+                Đã Hiểu & Đóng
+              </button>
+            </div>
           </div>
         </div>
       )}
