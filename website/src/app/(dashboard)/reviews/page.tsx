@@ -374,15 +374,15 @@ export default function ReviewsPage() {
             .eq("id", selectedComplaint.lesson_id);
         }
 
-        // 3. Gửi thông báo cho tác giả bài học
+        // 3. Gửi thông báo cho tác giả bài học (Chỉ xem, không điều hướng)
         if (selectedComplaint.complainant_id) {
           try {
             await supabase.from("notifications").insert({
               user_id: selectedComplaint.complainant_id,
-              type: "lesson_approved",
+              type: "complaint_response",
               title: "🎉 Khiếu nại bài học đã được chấp thuận",
               body: `Bài học "${selectedComplaint.lessons?.title || "Audio"}" của bạn đã được Ban Quản Trị xem xét lại và khôi phục thành công trên nền tảng. ${complaintResponse.trim() ? `Phản hồi: "${complaintResponse.trim()}"` : ""}`,
-              data: { lesson_id: selectedComplaint.lesson_id, complaint_id: selectedComplaint.id },
+              data: { is_report_result: true, non_clickable: true, is_clickable: false, lesson_id: selectedComplaint.lesson_id, complaint_id: selectedComplaint.id },
               is_read: false,
             });
           } catch (notifErr) {
@@ -415,15 +415,15 @@ export default function ReviewsPage() {
             .eq("id", selectedComplaint.lesson_id);
         }
 
-        // Gửi thông báo từ chối khiếu nại cho tác giả
+        // Gửi thông báo từ chối khiếu nại cho tác giả (Chỉ xem, không điều hướng)
         if (selectedComplaint.complainant_id) {
           try {
             await supabase.from("notifications").insert({
               user_id: selectedComplaint.complainant_id,
-              type: "lesson_rejected",
+              type: "complaint_response",
               title: "❌ Khiếu nại bài học đã bị từ chối",
               body: `Đơn khiếu nại cho bài học "${selectedComplaint.lessons?.title || "Audio"}" đã bị từ chối. ${complaintResponse.trim() ? `Lý do: "${complaintResponse.trim()}"` : ""}`,
-              data: { lesson_id: selectedComplaint.lesson_id, complaint_id: selectedComplaint.id },
+              data: { is_report_result: true, non_clickable: true, is_clickable: false, lesson_id: selectedComplaint.lesson_id, complaint_id: selectedComplaint.id },
               is_read: false,
             });
           } catch (notifErr) {

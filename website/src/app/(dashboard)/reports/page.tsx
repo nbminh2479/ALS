@@ -250,7 +250,7 @@ export default function ReportsPage() {
     }
   };
 
-  // Update lesson report status
+  // Update lesson report status & enforce 7-tier community audio violation penalty
   const updateLessonReportStatus = async (reportItem: any, status: string) => {
     const { data: { user } } = await supabase.auth.getUser();
     const { error } = await supabase
@@ -261,32 +261,84 @@ export default function ReportsPage() {
     if (error) {
       showToast("error", error.message);
     } else {
-      // Nếu giải quyết vi phạm (resolved) -> Gỡ bài học và gửi thông báo cho tác giả
-      if (status === "resolved" && reportItem.lesson_id) {
-        await supabase
-          .from("lessons")
-          .update({
-            is_approved: false,
-            is_hidden: true,
-            rejection_reason: `[BỊ GỠ DO BÁO CÁO VI PHẠM]: Bài học đã bị gỡ theo quyết định của Ban Quản Trị sau khi xem xét báo cáo vi phạm.`,
-          })
-          .eq("id", reportItem.lesson_id);
+      const lessonTitle = reportItem.lessons?.title || reportItem.title || "Bài học audio";
+      const creatorId = reportItem.lessons?.creator_id;
+      const reporterId = reportItem.reporter_id;
 
-        const creatorId = reportItem.lessons?.creator_id;
-        const lessonTitle = reportItem.lessons?.title || "Bài học audio";
+      if (status === "resolved") {
+        // 1. Gỡ bài học vi phạm
+        if (reportItem.lesson_id) {
+          await supabase
+            .from("lessons")
+            .update({
+              is_approved: false,
+              is_hidden: true,
+              rejection_reason: `[BỊ GỠ DO BÁO CÁO VI PHẠM]: Bài học đã bị gỡ theo quyết định của Ban Quản Trị sau khi xem xét báo cáo vi phạm.`,
+            })
+            .eq("id", reportItem.lesson_id);
+        }
 
+        // 2. Gửi thông báo kết quả (Chỉ xem, không điều hướng) cho người nộp báo cáo
+        if (reporterId) {
+          try {
+            await supabase.from("notifications").insert({
+              user_id: reporterId,
+              type: "report_result",
+              title: "✅ Báo cáo vi phạm của bạn đã được xử lý",
+              body: `Cảm ơn bạn đã phản hồi. Báo cáo vi phạm đối với bài học "${lessonTitle}" đã được Ban Quản Trị chấp thuận và xử lý gỡ nội dung.`,
+              data: { is_report_result: true, non_clickable: true, is_clickable: false, status: "approved" },
+              is_read: false,
+            });
+          } catch (notifErr) {
+            console.error("Error notifying reporter of approval:", notifErr);
+          }
+        }
+
+        // 3. Gửi thông báo kết quả (Chỉ xem, không điều hướng) cho Tác giả
         if (creatorId) {
           try {
             await supabase.from("notifications").insert({
               user_id: creatorId,
-              type: "lesson_rejected",
+              type: "creator_warning",
               title: "⚠️ Bài học của bạn đã bị gỡ do vi phạm",
-              body: `Bài học "${lessonTitle}" đã bị gỡ xuống khỏi nền tảng do nhận báo cáo vi phạm từ người dùng. Bạn có thể gửi đơn khiếu nại (kháng cáo) trong Creator Studio để BQT xem xét lại.`,
-              data: { lesson_id: reportItem.lesson_id, is_taken_down: true },
+              body: `Bài học "${lessonTitle}" đã bị gỡ khỏi hệ thống do vi phạm quy chuẩn nội dung theo báo cáo người dùng.`,
+              data: { is_report_result: true, non_clickable: true, is_clickable: false, is_taken_down: true },
               is_read: false,
             });
           } catch (notifErr) {
             console.error("Error notifying creator of takedown:", notifErr);
+          }
+        }
+
+        // 4. Kích hoạt Hệ thống 7 Mức Xử phạt Vi phạm Audio trong Lộ trình Cộng đồng
+        if (reportItem.lesson_id) {
+          try {
+            const { data: penaltyRes, error: penaltyErr } = await supabase.rpc("process_community_audio_violation", {
+              p_lesson_id: reportItem.lesson_id,
+              p_admin_id: user?.id,
+              p_reason: `Audio "${lessonTitle}" bị gỡ do vi phạm nội dung`,
+            });
+            if (penaltyRes?.processed) {
+              showToast("info", `⚡ Đã áp dụng xử phạt Mức ${penaltyRes.violation_count}: ${penaltyRes.message}`);
+            }
+          } catch (pErr) {
+            console.error("Penalty RPC error:", pErr);
+          }
+        }
+      } else if (status === "dismissed") {
+        // Gửi thông báo bác bỏ báo cáo (Chỉ xem, không điều hướng) cho người nộp báo cáo
+        if (reporterId) {
+          try {
+            await supabase.from("notifications").insert({
+              user_id: reporterId,
+              type: "report_result",
+              title: "ℹ️ Phản hồi kết quả báo cáo vi phạm",
+              body: `Báo cáo vi phạm của bạn đối với bài học "${lessonTitle}" đã được Ban Quản Trị kiểm tra và không phát hiện vi phạm quy chế.`,
+              data: { is_report_result: true, non_clickable: true, is_clickable: false, status: "dismissed" },
+              is_read: false,
+            });
+          } catch (notifErr) {
+            console.error("Error notifying reporter of dismissal:", notifErr);
           }
         }
       }
