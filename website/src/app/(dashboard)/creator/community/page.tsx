@@ -1745,9 +1745,6 @@ export default function CreatorCommunityPage() {
                       <span className="px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300 font-extrabold text-[11px]">
                         Chặng #{idx + 1}
                       </span>
-                      <span className="font-black text-amber-600 dark:text-amber-400 text-xs">
-                        +{getEffectiveMissionXP(m)} XP
-                      </span>
                     </div>
 
                     <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
@@ -2832,7 +2829,6 @@ export default function CreatorCommunityPage() {
                             <div className="w-1/2 p-4 rounded-2xl bg-slate-900 border border-slate-800 hover:border-purple-500 transition-all shadow-md">
                               <span className="text-[10px] font-extrabold text-purple-400">Chặng #{idx + 1}</span>
                               <h4 className="font-bold text-sm text-white">{m.title}</h4>
-                              <span className="text-[10px] text-amber-400 font-black">+{getEffectiveMissionXP(m)} XP</span>
                             </div>
 
                             <div className="absolute left-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-purple-600 border-4 border-slate-950 flex items-center justify-center text-white text-xs font-black shadow-lg">
@@ -2924,7 +2920,6 @@ export default function CreatorCommunityPage() {
                                         </span>
                                         <span className="font-bold text-slate-200 truncate">{m.title}</span>
                                       </div>
-                                      <span className="text-amber-400 font-black text-[10px] flex-shrink-0 ml-2">+{getEffectiveMissionXP(m)} XP</span>
                                     </div>
                                   ))}
                                 </div>
