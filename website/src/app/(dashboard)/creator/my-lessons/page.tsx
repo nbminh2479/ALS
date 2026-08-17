@@ -15,7 +15,7 @@ import AllCommentsManager from "@/components/creator/AllCommentsManager";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 
 /**
- * Trang bài học của tôi — Creator xem/quản lý bài đã đăng (Giao diện Studio All-in-one)
+ * Trang bài học của tôi — Creator xem/quản lý bài đã đăng
  */
 export default function MyLessonsPage() {
   const supabase = createClient();
@@ -26,7 +26,7 @@ export default function MyLessonsPage() {
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
   const [pageSize, setPageSize] = useState(10);
-  
+
   const [mainTab, setMainTab] = useState<"audio" | "playlists" | "quizzes" | "comments">("audio");
   const [selectedLesson, setSelectedLesson] = useState<any | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
@@ -48,7 +48,7 @@ export default function MyLessonsPage() {
     isOpen: false,
     title: "",
     message: "",
-    onConfirm: () => {},
+    onConfirm: () => { },
   });
 
   const openConfirm = (
@@ -96,11 +96,11 @@ export default function MyLessonsPage() {
 
   const totalPages = Math.ceil(total / pageSize);
 
-  useEffect(() => { 
+  useEffect(() => {
     if (mainTab !== "audio") return;
 
     // Tải dữ liệu ban đầu có hiệu ứng Loading
-    fetchLessons(false); 
+    fetchLessons(false);
 
     // 1. Đăng ký Supabase Realtime tự động lắng nghe thay đổi (Nâng cấp Silent Update không giật trang)
     const channel = supabase
@@ -226,7 +226,7 @@ export default function MyLessonsPage() {
           try {
             localStorage.removeItem(`als_segments_${id}`);
             localStorage.removeItem(`als_notes_${id}`);
-          } catch (err) {}
+          } catch (err) { }
 
           showToast("success", "🎉 Đã xóa bài học!");
           fetchLessons();
@@ -241,9 +241,9 @@ export default function MyLessonsPage() {
 
   if (selectedLesson) {
     return (
-      <LessonDetailManager 
-        lesson={selectedLesson} 
-        onBack={() => setSelectedLesson(null)} 
+      <LessonDetailManager
+        lesson={selectedLesson}
+        onBack={() => setSelectedLesson(null)}
         onUpdate={fetchLessons}
       />
     );
@@ -265,26 +265,26 @@ export default function MyLessonsPage() {
 
       {/* YouTube Studio Style Tabs */}
       <div className="flex items-center gap-4 sm:gap-6 border-b border-gray-200/60 mb-4 sm:mb-6 overflow-x-auto scrollbar-hide">
-        <button 
+        <button
           onClick={() => setMainTab("audio")}
           className={`pb-3 text-sm font-bold whitespace-nowrap transition-colors ${mainTab === "audio" ? "text-indigo-600 border-b-2 border-indigo-600" : "text-gray-500 hover:text-gray-900"}`}
         >Audio</button>
-        <button 
+        <button
           onClick={() => setMainTab("playlists")}
           className={`pb-3 text-sm font-bold whitespace-nowrap transition-colors ${mainTab === "playlists" ? "text-indigo-600 border-b-2 border-indigo-600" : "text-gray-500 hover:text-gray-900"}`}
         >Danh sách phát</button>
-        <button 
+        <button
           onClick={() => setMainTab("quizzes")}
           className={`pb-3 text-sm font-bold whitespace-nowrap transition-colors ${mainTab === "quizzes" ? "text-indigo-600 border-b-2 border-indigo-600" : "text-gray-500 hover:text-gray-900"}`}
         >Bài kiểm tra (Quiz)</button>
-        <button 
+        <button
           onClick={() => setMainTab("comments")}
           className={`pb-3 text-sm font-bold whitespace-nowrap transition-colors ${mainTab === "comments" ? "text-indigo-600 border-b-2 border-indigo-600" : "text-gray-500 hover:text-gray-900"}`}
         >Bình luận</button>
       </div>
 
       {mainTab === "playlists" && <PlaylistsManager />}
-      
+
       {mainTab === "quizzes" && <AllQuizzesManager />}
 
       {mainTab === "comments" && <AllCommentsManager />}
@@ -300,7 +300,7 @@ export default function MyLessonsPage() {
           </div>
 
           <div ref={containerRef}>
-            
+
             {/* Mobile View */}
             <div className="md:hidden flex flex-col gap-3">
               {loading ? (
@@ -333,9 +333,8 @@ export default function MyLessonsPage() {
                         <p className="font-bold text-gray-900 line-clamp-2 text-sm leading-snug">{l.title}</p>
                         <p className="text-[11px] text-gray-500 truncate mt-1">{formatDateTime(l.created_at).split(" ")[0]} • {l.listen_count || 0} lượt nghe</p>
                         {l.rejection_reason && (
-                          <p className={`text-[10px] mt-1 line-clamp-1 font-semibold ${
-                            l.rejection_reason.includes("ĐANG KHIẾU NẠI") ? "text-amber-600" : "text-red-600"
-                          }`}>
+                          <p className={`text-[10px] mt-1 line-clamp-1 font-semibold ${l.rejection_reason.includes("ĐANG KHIẾU NẠI") ? "text-amber-600" : "text-red-600"
+                            }`}>
                             {l.rejection_reason.includes("BÁO CÁO VI PHẠM") ? "⚠️ Bị gỡ: " : l.rejection_reason.includes("ĐANG KHIẾU NẠI") ? "⏳ " : "Bị từ chối: "}
                             {l.rejection_reason}
                           </p>
@@ -343,47 +342,45 @@ export default function MyLessonsPage() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2 mt-1">
-                       <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                         !l.is_approved 
-                           ? (l.rejection_reason?.includes("BÁO CÁO VI PHẠM") || l.rejection_reason?.includes("BỊ GỠ"))
-                             ? "bg-red-100 text-red-700 border border-red-200"
-                             : "bg-amber-100 text-amber-700 border border-amber-200"
-                           : l.is_hidden 
-                           ? "bg-gray-100 text-gray-600" 
-                           : "bg-emerald-50 text-emerald-600"
-                       }`}>
-                         {!l.is_approved 
-                           ? (l.rejection_reason?.includes("BÁO CÁO VI PHẠM") || l.rejection_reason?.includes("BỊ GỠ")) 
-                             ? "🔒 Bị gỡ do vi phạm" 
-                             : "🔒 Bị ẩn (Chưa duyệt)" 
-                           : l.is_hidden ? "Đã ẩn" : "Công khai"}
-                       </span>
-                       <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                         l.is_approved 
-                           ? "bg-blue-50 text-blue-600" 
-                           : l.rejection_reason?.includes("ĐANG KHIẾU NẠI")
-                           ? "bg-purple-50 text-purple-600"
-                           : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn"))
-                           ? "bg-red-50 text-red-600"
-                           : "bg-amber-50 text-amber-600"
-                       }`}>
-                         {l.is_approved 
-                           ? "Đã duyệt" 
-                           : l.rejection_reason?.includes("ĐANG KHIẾU NẠI")
-                           ? "Đang khiếu nại"
-                           : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
-                           ? "Bị gỡ xuống"
-                           : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) 
-                           ? "Không được duyệt" 
-                           : "Đang chờ duyệt"}
-                       </span>
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${!l.is_approved
+                          ? (l.rejection_reason?.includes("BÁO CÁO VI PHẠM") || l.rejection_reason?.includes("BỊ GỠ"))
+                            ? "bg-red-100 text-red-700 border border-red-200"
+                            : "bg-amber-100 text-amber-700 border border-amber-200"
+                          : l.is_hidden
+                            ? "bg-gray-100 text-gray-600"
+                            : "bg-emerald-50 text-emerald-600"
+                        }`}>
+                        {!l.is_approved
+                          ? (l.rejection_reason?.includes("BÁO CÁO VI PHẠM") || l.rejection_reason?.includes("BỊ GỠ"))
+                            ? "🔒 Bị gỡ do vi phạm"
+                            : "🔒 Bị ẩn (Chưa duyệt)"
+                          : l.is_hidden ? "Đã ẩn" : "Công khai"}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${l.is_approved
+                          ? "bg-blue-50 text-blue-600"
+                          : l.rejection_reason?.includes("ĐANG KHIẾU NẠI")
+                            ? "bg-purple-50 text-purple-600"
+                            : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn"))
+                              ? "bg-red-50 text-red-600"
+                              : "bg-amber-50 text-amber-600"
+                        }`}>
+                        {l.is_approved
+                          ? "Đã duyệt"
+                          : l.rejection_reason?.includes("ĐANG KHIẾU NẠI")
+                            ? "Đang khiếu nại"
+                            : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
+                              ? "Bị gỡ xuống"
+                              : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn"))
+                                ? "Không được duyệt"
+                                : "Đang chờ duyệt"}
+                      </span>
                     </div>
                     <div className="flex items-center gap-4 mt-1 pt-3 border-t border-gray-50">
                       <Link href={`/creator/my-lessons/${l.id}`} onClick={(e) => e.stopPropagation()} className="text-[11px] font-bold text-indigo-600 flex items-center gap-1 uppercase tracking-wide">
-                        <PlayCircle className="w-3.5 h-3.5"/> Chi tiết
+                        <PlayCircle className="w-3.5 h-3.5" /> Chi tiết
                       </Link>
                       <button onClick={(e) => toggleHidden(l.id, l.is_hidden, l.is_approved, e)} className="text-[11px] font-bold text-gray-500 hover:text-indigo-600 flex items-center gap-1 uppercase tracking-wide">
-                        {l.is_hidden ? <Eye className="w-3.5 h-3.5"/> : <EyeOff className="w-3.5 h-3.5"/>} {l.is_hidden ? "Hiện" : "Ẩn"}
+                        {l.is_hidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />} {l.is_hidden ? "Hiện" : "Ẩn"}
                       </button>
                       {!l.is_approved && (
                         <button
@@ -413,7 +410,7 @@ export default function MyLessonsPage() {
                 <table className="w-full text-left border-collapse min-w-[1000px]">
                   <thead>
                     <tr className="border-b border-gray-200/60 bg-gray-50/50">
-                      <th className="p-4 w-12"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"/></th>
+                      <th className="p-4 w-12"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500" /></th>
                       <th className="p-4 text-xs font-semibold text-gray-500 uppercase tracking-wider">Audio</th>
                       <th className="p-4 text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Chế độ hiển thị</th>
                       <th className="p-4 text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Hạn chế</th>
@@ -449,32 +446,32 @@ export default function MyLessonsPage() {
                       </tr>
                     ) : (
                       lessons.map((l) => (
-                        <tr key={l.id} 
+                        <tr key={l.id}
                           className="group hover:bg-gray-50/50 transition-colors relative cursor-pointer"
                           onClick={() => setSelectedLesson(l)}
                         >
                           <td className="p-4 align-top pt-5" onClick={(e) => e.stopPropagation()}>
-                            <input type="checkbox" className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"/>
+                            <input type="checkbox" className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500" />
                           </td>
                           <td className="p-4 max-w-[350px]">
                             <div className="flex gap-4">
                               <div className="w-24 h-16 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0 text-indigo-400 relative overflow-hidden">
-                                 <div className="absolute inset-0 opacity-10 bg-indigo-500"></div>
+                                <div className="absolute inset-0 opacity-10 bg-indigo-500"></div>
                                 <Headphones className="w-6 h-6 relative z-10" />
                               </div>
                               <div className="min-w-0 flex flex-col justify-center w-full">
                                 <p className="font-bold text-gray-900 line-clamp-2" title={l.title}>{l.title}</p>
                                 <p className="text-[11px] text-gray-500 truncate mt-0.5">{l.topics?.name || "Chưa phân loại"}</p>
-                                
+
                                 {/* Hover Actions (YouTube Studio Style) */}
                                 <div className="flex items-center gap-4 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                  <Link href={`/creator/my-lessons/${l.id}`} onClick={(e) => e.stopPropagation()} 
+                                  <Link href={`/creator/my-lessons/${l.id}`} onClick={(e) => e.stopPropagation()}
                                     className="text-[11px] font-bold text-indigo-500 hover:text-indigo-700 flex items-center gap-1 uppercase tracking-wider">
-                                    <PlayCircle className="w-3.5 h-3.5"/> Xem Chi Tiết
+                                    <PlayCircle className="w-3.5 h-3.5" /> Xem Chi Tiết
                                   </Link>
-                                  <button onClick={(e) => toggleHidden(l.id, l.is_hidden, l.is_approved, e)} 
+                                  <button onClick={(e) => toggleHidden(l.id, l.is_hidden, l.is_approved, e)}
                                     className="text-[11px] font-bold text-gray-500 hover:text-indigo-600 flex items-center gap-1 uppercase tracking-wider">
-                                    {l.is_hidden ? <Eye className="w-3.5 h-3.5"/> : <EyeOff className="w-3.5 h-3.5"/>} {l.is_hidden ? "Hiện" : "Ẩn"}
+                                    {l.is_hidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />} {l.is_hidden ? "Hiện" : "Ẩn"}
                                   </button>
                                   {!l.is_approved && (
                                     <button
@@ -489,28 +486,27 @@ export default function MyLessonsPage() {
                                       📢 {l.rejection_reason?.includes("ĐANG KHIẾU NẠI") ? "Cập Nhật Khiếu Nại" : "Kháng Cáo"}
                                     </button>
                                   )}
-                                  <button onClick={(e) => deleteLesson(l.id, e)} 
+                                  <button onClick={(e) => deleteLesson(l.id, e)}
                                     className="text-[11px] font-bold text-gray-500 hover:text-red-600 flex items-center gap-1 uppercase tracking-wider">
-                                      <Trash2 className="w-3.5 h-3.5" /> Xóa
-                                    </button>
-                                  </div>
+                                    <Trash2 className="w-3.5 h-3.5" /> Xóa
+                                  </button>
+                                </div>
                               </div>
                             </div>
                             {l.rejection_reason && !l.is_approved && (
-                              <div className={`mt-3 text-[11px] p-3 rounded-xl border space-y-2 ${
-                                l.rejection_reason.includes("ĐANG KHIẾU NẠI")
+                              <div className={`mt-3 text-[11px] p-3 rounded-xl border space-y-2 ${l.rejection_reason.includes("ĐANG KHIẾU NẠI")
                                   ? "bg-purple-50/90 text-purple-800 border-purple-200"
                                   : l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")
-                                  ? "bg-red-50/90 text-red-800 border-red-200"
-                                  : "bg-amber-50/90 text-amber-800 border-amber-200"
-                              }`}>
+                                    ? "bg-red-50/90 text-red-800 border-red-200"
+                                    : "bg-amber-50/90 text-amber-800 border-amber-200"
+                                }`}>
                                 <p>
                                   <strong className="font-extrabold">
                                     {l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")
                                       ? "⚠️ Bài học bị gỡ xuống do vi phạm:"
                                       : l.rejection_reason.includes("ĐANG KHIẾU NẠI")
-                                      ? "⏳ Đang trong quá trình khiếu nại:"
-                                      : "Chưa được phê duyệt:"}
+                                        ? "⏳ Đang trong quá trình khiếu nại:"
+                                        : "Chưa được phê duyệt:"}
                                   </strong> {l.rejection_reason.replace(/^Bài học không đạt tiêu chuẩn nội dung quy định:\s*/, "")}
                                 </p>
                                 <div className="flex items-center justify-between pt-1 border-t border-gray-200/60" onClick={(e) => e.stopPropagation()}>
@@ -535,52 +531,50 @@ export default function MyLessonsPage() {
                           </td>
                           <td className="p-4 whitespace-nowrap align-top pt-5">
                             <div className="flex flex-col gap-1.5">
-                              <span className={`inline-flex w-max items-center px-2 py-0.5 rounded text-[11px] font-bold tracking-wide ${
-                                !l.is_approved 
+                              <span className={`inline-flex w-max items-center px-2 py-0.5 rounded text-[11px] font-bold tracking-wide ${!l.is_approved
                                   ? (l.rejection_reason?.includes("BÁO CÁO VI PHẠM") || l.rejection_reason?.includes("BỊ GỠ"))
                                     ? "bg-red-100 text-red-700 border border-red-200"
                                     : "bg-amber-100 text-amber-700 border border-amber-200"
-                                  : l.is_hidden 
-                                  ? "bg-gray-200 text-gray-600" 
-                                  : "bg-emerald-100 text-emerald-700"
-                              }`}>
-                                {!l.is_approved 
+                                  : l.is_hidden
+                                    ? "bg-gray-200 text-gray-600"
+                                    : "bg-emerald-100 text-emerald-700"
+                                }`}>
+                                {!l.is_approved
                                   ? (l.rejection_reason?.includes("BÁO CÁO VI PHẠM") || l.rejection_reason?.includes("BỊ GỠ"))
-                                    ? "🔒 Bị gỡ do vi phạm" 
-                                    : "🔒 Bị ẩn (Chưa duyệt)" 
+                                    ? "🔒 Bị gỡ do vi phạm"
+                                    : "🔒 Bị ẩn (Chưa duyệt)"
                                   : l.is_hidden ? "Đã ẩn" : "Công khai"}
                               </span>
-                              <span className={`inline-flex w-max items-center px-2 py-0.5 rounded text-[11px] font-bold tracking-wide ${
-                                l.is_approved 
-                                  ? "bg-blue-100 text-blue-700" 
+                              <span className={`inline-flex w-max items-center px-2 py-0.5 rounded text-[11px] font-bold tracking-wide ${l.is_approved
+                                  ? "bg-blue-100 text-blue-700"
                                   : l.rejection_reason?.includes("ĐANG KHIẾU NẠI")
-                                  ? "bg-purple-100 text-purple-700"
-                                  : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
-                                  ? "bg-red-100 text-red-700"
-                                  : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn"))
-                                  ? "bg-red-100 text-red-700"
-                                  : "bg-amber-100 text-amber-700"
-                              }`}>
-                                {l.is_approved 
-                                  ? "Đã duyệt" 
+                                    ? "bg-purple-100 text-purple-700"
+                                    : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
+                                      ? "bg-red-100 text-red-700"
+                                      : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn"))
+                                        ? "bg-red-100 text-red-700"
+                                        : "bg-amber-100 text-amber-700"
+                                }`}>
+                                {l.is_approved
+                                  ? "Đã duyệt"
                                   : l.rejection_reason?.includes("ĐANG KHIẾU NẠI")
-                                  ? "Đang khiếu nại"
-                                  : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
-                                  ? "Bị gỡ xuống"
-                                  : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) 
-                                  ? "Không được duyệt" 
-                                  : "Đang chờ duyệt"}
+                                    ? "Đang khiếu nại"
+                                    : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
+                                      ? "Bị gỡ xuống"
+                                      : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn"))
+                                        ? "Không được duyệt"
+                                        : "Đang chờ duyệt"}
                               </span>
                             </div>
                           </td>
                           <td className="p-4 text-sm text-gray-600 whitespace-nowrap align-top pt-5">
-                             {l.is_approved 
-                               ? "Không có" 
-                               : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
-                               ? "Báo cáo vi phạm"
-                               : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn")) 
-                               ? "Vi phạm quy định" 
-                               : "Cần xem xét"}
+                            {l.is_approved
+                              ? "Không có"
+                              : (l.rejection_reason && (l.rejection_reason.includes("BÁO CÁO VI PHẠM") || l.rejection_reason.includes("BỊ GỠ")))
+                                ? "Báo cáo vi phạm"
+                                : (l.rejection_reason && !l.rejection_reason.includes("Cảnh báo nghi vấn"))
+                                  ? "Vi phạm quy định"
+                                  : "Cần xem xét"}
                           </td>
                           <td className="p-4 text-sm text-gray-600 whitespace-nowrap align-top pt-5">
                             <div className="flex flex-col">
@@ -608,14 +602,14 @@ export default function MyLessonsPage() {
               </div>
             </div>
 
-                        {/* Pagination Bar (Phân trang 10 bài/trang, Responsive cho cả Mobile & Desktop) */}
+            {/* Pagination Bar (Phân trang 10 bài/trang, Responsive cho cả Mobile & Desktop) */}
             {total > 0 && (
               <div className="flex flex-col md:flex-row items-center justify-between gap-4 p-4 rounded-2xl border border-gray-200/80 bg-white/80 backdrop-blur-md shadow-xs mt-4">
                 <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm font-semibold text-gray-600">
                   <span>
                     Hiển thị <strong className="text-indigo-600">{Math.min(page * pageSize + 1, total)} - {Math.min((page + 1) * pageSize, total)}</strong> trên tổng số <strong className="text-gray-900">{total}</strong> bài học
                   </span>
-                  
+
                   <div className="flex items-center gap-1.5 text-xs text-gray-500 pl-2 border-l border-gray-200">
                     <span>Số lượng:</span>
                     <select
@@ -668,11 +662,10 @@ export default function MyLessonsPage() {
                         <button
                           key={p}
                           onClick={() => setPage(p)}
-                          className={`w-8 h-8 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                            isActive
+                          className={`w-8 h-8 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${isActive
                               ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25"
                               : "bg-white hover:bg-gray-50 text-gray-700 border border-gray-200"
-                          }`}
+                            }`}
                         >
                           {p + 1}
                         </button>

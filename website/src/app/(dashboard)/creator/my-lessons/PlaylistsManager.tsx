@@ -12,7 +12,7 @@ export default function PlaylistsManager() {
   const { showToast } = useToast();
   const [playlists, setPlaylists] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  
+
   const [selectedPlaylist, setSelectedPlaylist] = useState<any | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newPlaylist, setNewPlaylist] = useState({ name: "", description: "", is_public: true });
@@ -22,14 +22,14 @@ export default function PlaylistsManager() {
     setLoading(true);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-    
-    // Fetch playlists and item count (approximate via select)
+
+    // Fetch playlists and item count
     const { data, error } = await supabase
       .from("playlists")
       .select("*, playlist_items(count)")
       .eq("owner_id", user.id)
       .order("created_at", { ascending: false });
-      
+
     if (error) {
       showToast("error", error.message);
     } else {
@@ -91,7 +91,7 @@ export default function PlaylistsManager() {
   async function deletePlaylist(id: string, e: React.MouseEvent) {
     e.stopPropagation();
     if (!confirm("Xóa danh sách phát này? Các bài học bên trong sẽ không bị xóa.")) return;
-    
+
     const { error } = await supabase.from("playlists").delete().eq("id", id);
     if (error) showToast("error", error.message);
     else { showToast("success", "Đã xóa danh sách phát"); fetchPlaylists(); }
@@ -109,8 +109,8 @@ export default function PlaylistsManager() {
 
   if (selectedPlaylist) {
     return (
-      <PlaylistDetailManager 
-        playlist={selectedPlaylist} 
+      <PlaylistDetailManager
+        playlist={selectedPlaylist}
         onBack={() => setSelectedPlaylist(null)}
         onUpdate={fetchPlaylists}
       />
@@ -126,7 +126,7 @@ export default function PlaylistsManager() {
           </h2>
           <p className="text-sm text-gray-500 mt-1">Tạo, đổi tên, ẩn/hiện và sắp xếp danh sách phát của bạn</p>
         </div>
-        <button 
+        <button
           onClick={() => setShowCreateForm(true)}
           className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white font-bold rounded-xl text-sm hover:bg-indigo-700 transition-colors shadow-sm cursor-pointer"
         >
@@ -140,15 +140,15 @@ export default function PlaylistsManager() {
           <form onSubmit={handleCreatePlaylist} className="space-y-4 max-w-xl">
             <div>
               <label className="block text-xs font-bold text-gray-800 mb-1">Tiêu đề <span className="text-red-500">*</span></label>
-              <input type="text" required value={newPlaylist.name} onChange={e => setNewPlaylist({...newPlaylist, name: e.target.value})} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" placeholder="VD: Luyện nghe tiếng Anh cơ bản..." />
+              <input type="text" required value={newPlaylist.name} onChange={e => setNewPlaylist({ ...newPlaylist, name: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" placeholder="VD: Luyện nghe tiếng Anh cơ bản..." />
             </div>
             <div>
               <label className="block text-xs font-bold text-gray-800 mb-1">Mô tả (tuỳ chọn)</label>
-              <textarea rows={2} value={newPlaylist.description} onChange={e => setNewPlaylist({...newPlaylist, description: e.target.value})} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" placeholder="Mô tả nội dung playlist..." />
+              <textarea rows={2} value={newPlaylist.description} onChange={e => setNewPlaylist({ ...newPlaylist, description: e.target.value })} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" placeholder="Mô tả nội dung playlist..." />
             </div>
             <div>
               <label className="block text-xs font-bold text-gray-800 mb-1">Quyền riêng tư</label>
-              <select value={newPlaylist.is_public ? "public" : "private"} onChange={e => setNewPlaylist({...newPlaylist, is_public: e.target.value === "public"})} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm">
+              <select value={newPlaylist.is_public ? "public" : "private"} onChange={e => setNewPlaylist({ ...newPlaylist, is_public: e.target.value === "public" })} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm">
                 <option value="public">Công khai (Mọi người có thể tìm thấy)</option>
                 <option value="private">Riêng tư (Chỉ mình tôi)</option>
               </select>
@@ -172,30 +172,30 @@ export default function PlaylistsManager() {
             <form onSubmit={handleUpdatePlaylist} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-gray-800 mb-1">Tiêu đề <span className="text-red-500">*</span></label>
-                <input 
-                  type="text" 
-                  required 
-                  value={editingPlaylist.name || ""} 
-                  onChange={e => setEditingPlaylist({...editingPlaylist, name: e.target.value})} 
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" 
-                  placeholder="Tên danh sách phát..." 
+                <input
+                  type="text"
+                  required
+                  value={editingPlaylist.name || ""}
+                  onChange={e => setEditingPlaylist({ ...editingPlaylist, name: e.target.value })}
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm"
+                  placeholder="Tên danh sách phát..."
                 />
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-800 mb-1">Mô tả</label>
-                <textarea 
-                  rows={3} 
-                  value={editingPlaylist.description || ""} 
-                  onChange={e => setEditingPlaylist({...editingPlaylist, description: e.target.value})} 
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm" 
-                  placeholder="Mô tả danh sách phát..." 
+                <textarea
+                  rows={3}
+                  value={editingPlaylist.description || ""}
+                  onChange={e => setEditingPlaylist({ ...editingPlaylist, description: e.target.value })}
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm"
+                  placeholder="Mô tả danh sách phát..."
                 />
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-800 mb-1">Quyền riêng tư</label>
-                <select 
-                  value={editingPlaylist.is_public ? "public" : "private"} 
-                  onChange={e => setEditingPlaylist({...editingPlaylist, is_public: e.target.value === "public"})} 
+                <select
+                  value={editingPlaylist.is_public ? "public" : "private"}
+                  onChange={e => setEditingPlaylist({ ...editingPlaylist, is_public: e.target.value === "public" })}
                   className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-indigo-500 bg-white text-sm"
                 >
                   <option value="public">Công khai (Mọi người có thể tìm thấy)</option>
@@ -203,15 +203,15 @@ export default function PlaylistsManager() {
                 </select>
               </div>
               <div className="flex gap-3 pt-2">
-                <button 
-                  type="button" 
-                  onClick={() => setEditingPlaylist(null)} 
+                <button
+                  type="button"
+                  onClick={() => setEditingPlaylist(null)}
                   className="flex-1 px-4 py-2.5 text-gray-600 font-bold hover:bg-gray-100 rounded-xl transition-colors cursor-pointer text-sm border border-gray-200"
                 >
                   Hủy
                 </button>
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   className="flex-1 px-4 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors shadow-sm cursor-pointer text-sm"
                 >
                   Lưu thay đổi
@@ -234,7 +234,7 @@ export default function PlaylistsManager() {
           </thead>
           <tbody className="divide-y divide-gray-100/60">
             {loading ? (
-               <tr><td colSpan={4} className="p-8 text-center text-gray-500">Đang tải...</td></tr>
+              <tr><td colSpan={4} className="p-8 text-center text-gray-500">Đang tải...</td></tr>
             ) : playlists.length === 0 ? (
               <tr>
                 <td colSpan={4} className="py-16 text-center">
@@ -244,7 +244,7 @@ export default function PlaylistsManager() {
               </tr>
             ) : (
               playlists.map((pl) => (
-                <tr key={pl.id} 
+                <tr key={pl.id}
                   className="group hover:bg-gray-50/50 transition-colors cursor-pointer"
                   onClick={() => setSelectedPlaylist(pl)}
                 >
@@ -257,14 +257,14 @@ export default function PlaylistsManager() {
                         <p className="font-bold text-gray-900 line-clamp-1">{pl.name}</p>
                         <p className="text-xs text-gray-500 line-clamp-1 mt-0.5">{pl.description || "Không có mô tả"}</p>
                         <div className="flex items-center gap-4 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button 
-                            onClick={(e) => { e.stopPropagation(); setEditingPlaylist(pl); }} 
+                          <button
+                            onClick={(e) => { e.stopPropagation(); setEditingPlaylist(pl); }}
                             className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 uppercase tracking-wider"
                           >
                             <Edit3 className="w-3.5 h-3.5" /> Sửa
                           </button>
-                          <button 
-                            onClick={(e) => deletePlaylist(pl.id, e)} 
+                          <button
+                            onClick={(e) => deletePlaylist(pl.id, e)}
                             className="text-[11px] font-bold text-gray-500 hover:text-red-600 flex items-center gap-1 uppercase tracking-wider"
                           >
                             <Trash2 className="w-3.5 h-3.5" /> Xóa
@@ -274,15 +274,15 @@ export default function PlaylistsManager() {
                     </div>
                   </td>
                   <td className="p-4 whitespace-nowrap align-top pt-6">
-                    <button 
+                    <button
                       onClick={(e) => toggleVisibility(pl.id, pl.is_public, e)}
                       className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2 py-1 rounded hover:bg-gray-100 transition-colors"
                       title="Nhấn để đổi chế độ hiển thị"
                     >
                       {pl.is_public ? (
-                        <><Globe className="w-3.5 h-3.5 text-emerald-600"/> <span className="text-emerald-700">Công khai</span></>
+                        <><Globe className="w-3.5 h-3.5 text-emerald-600" /> <span className="text-emerald-700">Công khai</span></>
                       ) : (
-                        <><Lock className="w-3.5 h-3.5 text-gray-500"/> <span className="text-gray-700">Riêng tư</span></>
+                        <><Lock className="w-3.5 h-3.5 text-gray-500" /> <span className="text-gray-700">Riêng tư</span></>
                       )}
                     </button>
                   </td>

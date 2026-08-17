@@ -2,12 +2,14 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { AlertTriangle, MessageSquare, Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2 } from "lucide-react";
 import { formatDateTime, formatStatus } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
 
 /**
  * Trang quản lý khiếu nại từ creator (Admin only)
+ * Xử lý cả Khiếu nại bài học & Khiếu nại mở khóa Cộng đồng
+ * Tự động gửi thông báo về Notification Dropdown của Chủ kênh khi duyệt hoặc bác bỏ
  */
 export default function ComplaintsPage() {
   const supabase = createClient();
@@ -31,150 +33,184 @@ export default function ComplaintsPage() {
     setLoading(false);
   }, [statusFilter]);
 
-  useEffect(() => { fetchComplaints(); }, [fetchComplaints]);
+  useEffect(() => {
+    fetchComplaints();
+  }, [fetchComplaints]);
 
   async function handleResolve(complaintItem: any, status: string) {
     setProcessing(true);
-    const { data: { user } } = await supabase.auth.getUser();
-    
-    // 1. Cập nhật trạng thái khiếu nại
-    const { error } = await supabase
-      .from("complaints")
-      .update({
-        status,
-        admin_response: response || null,
-        resolved_by: user?.id,
-        resolved_at: new Date().toISOString()
-      })
-      .eq("id", complaintItem.id);
+    try {
+      const res = await fetch("/api/admin/complaints/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          complaint_id: complaintItem.id,
+          status,
+          response: response ? response.trim() : null,
+        }),
+      });
 
-    if (error) {
-      showToast("error", error.message);
-    } else {
-      // 2. Nếu chấp nhận khiếu nại (resolved), tự động phê duyệt & khôi phục bài học tương ứng
-      if (status === "resolved" && complaintItem.lesson_id) {
-        await supabase
-          .from("lessons")
-          .update({
-            is_approved: true,
-            is_hidden: false,
-            approved_by: user?.id,
-            rejection_reason: null,
-            purge_status: "none",
-            scheduled_purge_at: null,
-          })
-          .eq("id", complaintItem.lesson_id);
-      } else if (status === "dismissed" && complaintItem.lesson_id) {
-        const finalPurgeDate = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-        await supabase
-          .from("lessons")
-          .update({
-            purge_status: "pending_grace",
-            scheduled_purge_at: finalPurgeDate,
-          })
-          .eq("id", complaintItem.lesson_id);
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        showToast("success", data.message);
+        setSelected(null);
+        setResponse("");
+        fetchComplaints();
+      } else {
+        showToast("error", data.error || "Không thể xử lý khiếu nại");
       }
-
-      // 3. Gửi thông báo kết quả khiếu nại cho tác giả (Chỉ xem, không điều hướng)
-      if (complaintItem.complainant_id) {
-        try {
-          await supabase.from("notifications").insert({
-            user_id: complaintItem.complainant_id,
-            type: "complaint_response",
-            title: status === "resolved" ? "🎉 Khiếu nại bài học đã được chấp thuận" : "❌ Khiếu nại bài học đã bị từ chối",
-            body: status === "resolved"
-              ? `Bài học "${complaintItem.lessons?.title || "Audio"}" của bạn đã được Ban Quản Trị chấp thuận khiếu nại và khôi phục thành công trên hệ thống. ${response ? `Phản hồi: "${response}"` : ""}`
-              : `Đơn khiếu nại cho bài học "${complaintItem.lessons?.title || "Audio"}" đã bị từ chối. ${response ? `Lý do: "${response}"` : ""}`,
-            data: { is_report_result: true, non_clickable: true, is_clickable: false, complaint_id: complaintItem.id },
-            is_read: false,
-          });
-        } catch (notifErr) {
-          console.error("Error sending complaint resolution notification:", notifErr);
-        }
-      }
-
-      showToast("success", status === "resolved" ? "Đã chấp nhận khiếu nại & duyệt bài học!" : "Đã bác bỏ khiếu nại.");
-      setSelected(null);
-      setResponse("");
-      fetchComplaints();
+    } catch (err: any) {
+      console.error("Lỗi xử lý khiếu nại:", err);
+      showToast("error", err.message || "Lỗi máy chủ khi xử lý khiếu nại");
+    } finally {
+      setProcessing(false);
     }
-    setProcessing(false);
   }
 
   const statusColors: Record<string, string> = {
-    pending: "bg-yellow-100 text-yellow-700", reviewing: "bg-blue-100 text-blue-700",
-    resolved: "bg-green-100 text-green-700", dismissed: "bg-gray-100 text-gray-600",
+    pending: "bg-yellow-100 text-yellow-700",
+    reviewing: "bg-blue-100 text-blue-700",
+    resolved: "bg-green-100 text-green-700",
+    dismissed: "bg-gray-100 text-gray-600",
   };
 
   return (
-    <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">Khiếu nại</h1>
-        <p className="text-sm text-gray-500 mt-1">Khiếu nại từ content creator về bài học bị từ chối</p>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-black text-gray-900">Quản Lý Khiếu Nại</h1>
+        <p className="text-sm text-gray-500 mt-1">
+          Xem xét và giải quyết các đơn khiếu nại duyệt bài học hoặc mở khóa cộng đồng từ Content Creator
+        </p>
       </div>
 
-      <div className="flex gap-2 mb-4 flex-wrap">
+      <div className="flex gap-2 flex-wrap">
         {["pending", "reviewing", "resolved", "dismissed", ""].map((s) => (
-          <button key={s} onClick={() => setStatusFilter(s)}
-            className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-all ${
-              statusFilter === s ? "bg-indigo-100 text-indigo-700" : "bg-white text-gray-500 hover:bg-gray-50"
-            }`} style={{ border: "1px solid var(--border)" }}>
-            {s === "" ? "Tất cả" : formatStatus(s)}
+          <button
+            key={s}
+            onClick={() => setStatusFilter(s)}
+            className={`px-3.5 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
+              statusFilter === s
+                ? "bg-indigo-600 text-white shadow-sm shadow-indigo-500/20"
+                : "bg-white text-gray-600 hover:bg-gray-50 border border-gray-200"
+            }`}
+          >
+            {s === "" ? "Tất cả khiếu nại" : formatStatus(s)}
           </button>
         ))}
       </div>
 
-      <div className="space-y-3">
-        {loading ? Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="p-5 rounded-xl border bg-white" style={{ borderColor: "var(--border)" }}>
-            <div className="skeleton h-5 w-48 mb-2" /><div className="skeleton h-4 w-32" />
-          </div>
-        )) : complaints.length === 0 ? (
-          <div className="text-center py-12">
-            <AlertTriangle className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-            <p className="text-gray-500">Không có khiếu nại nào</p>
-          </div>
-        ) : complaints.map((c) => (
-          <div key={c.id} className="p-5 rounded-xl border bg-white" style={{ borderColor: "var(--border)" }}>
-            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-2">
-              <div>
-                <p className="text-sm font-semibold text-gray-900">{c.subject}</p>
-                <p className="text-xs text-gray-400">
-                  {c.profiles?.full_name || c.profiles?.username} · Bài: {c.lessons?.title || <span className="text-amber-600 font-bold">⚠️ Audio đã bị xóa bởi tác giả</span>} · {formatDateTime(c.created_at)}
-                </p>
-              </div>
-              <span className={`text-xs font-semibold px-2 py-1 rounded-full self-start ${statusColors[c.status]}`}>
-                {formatStatus(c.status)}
-              </span>
+      <div className="space-y-4">
+        {loading ? (
+          Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="p-5 rounded-2xl border border-gray-200 bg-white animate-pulse">
+              <div className="h-5 bg-gray-200 rounded w-48 mb-2" />
+              <div className="h-4 bg-gray-200 rounded w-32" />
             </div>
-            <p className="text-sm text-gray-600 bg-gray-50 p-3 rounded-lg">{c.description}</p>
-            {c.admin_response && (
-              <div className="mt-3 p-3 rounded-lg text-sm" style={{ background: "var(--info-light)" }}>
-                <p className="text-xs font-semibold text-blue-700 mb-1">Phản hồi admin:</p>
-                <p className="text-blue-800">{c.admin_response}</p>
-              </div>
-            )}
-            {(c.status === "pending" || c.status === "reviewing") && (
-              <div className="mt-4">
-                <textarea value={selected?.id === c.id ? response : ""} placeholder="Phản hồi..." rows={2}
-                  onFocus={() => setSelected(c)}
-                  onChange={(e) => { setSelected(c); setResponse(e.target.value); }}
-                  className="w-full px-4 py-2.5 text-sm rounded-xl border bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 mb-2"
-                  style={{ borderColor: "var(--border)" }} />
-                <div className="flex gap-2">
-                  <button disabled={processing} onClick={() => handleResolve(c, "resolved")}
-                    className="px-3.5 py-2 text-xs font-bold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors">
-                    {processing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "🟢 Chấp nhận & Duyệt bài"}
-                  </button>
-                  <button disabled={processing} onClick={() => handleResolve(c, "dismissed")}
-                    className="px-3.5 py-2 text-xs font-bold rounded-xl bg-gray-600 text-white hover:bg-gray-700 disabled:opacity-50 transition-colors">
-                    🔴 Bác bỏ khiếu nại
-                  </button>
-                </div>
-              </div>
-            )}
+          ))
+        ) : complaints.length === 0 ? (
+          <div className="text-center py-16 bg-white rounded-2xl border border-gray-200">
+            <AlertTriangle className="w-12 h-12 text-gray-300 mx-auto mb-3" />
+            <p className="text-sm font-bold text-gray-500">Không có đơn khiếu nại nào</p>
           </div>
-        ))}
+        ) : (
+          complaints.map((c) => {
+            const isCommunityAppeal =
+              c.subject?.toLowerCase().includes("mở khóa cộng đồng") ||
+              c.description?.includes("[ĐƠN KHIẾU NẠI MỞ KHÓA CỘNG ĐỒNG");
+
+            return (
+              <div
+                key={c.id}
+                className="p-5 rounded-2xl border border-gray-200 bg-white shadow-xs space-y-3"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      {isCommunityAppeal ? (
+                        <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-black uppercase tracking-wider">
+                          🏰 Mở Khóa Cộng Đồng
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px] font-black uppercase tracking-wider">
+                          🎧 Bài Học Audio
+                        </span>
+                      )}
+                      <p className="text-sm font-extrabold text-gray-900">{c.subject}</p>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Tác giả: <strong>{c.profiles?.full_name || c.profiles?.username || "Ẩn danh"}</strong>
+                      {!isCommunityAppeal && c.lessons?.title && (
+                        <> · Bài học: <em>"{c.lessons.title}"</em></>
+                      )}
+                      {" "}· {formatDateTime(c.created_at)}
+                    </p>
+                  </div>
+                  <span className={`text-xs font-bold px-3 py-1 rounded-full self-start ${statusColors[c.status] || "bg-gray-100 text-gray-600"}`}>
+                    {formatStatus(c.status)}
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-100 text-xs text-gray-700 whitespace-pre-line leading-relaxed font-medium">
+                  {c.description}
+                </div>
+
+                {c.admin_response && (
+                  <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-100 text-xs">
+                    <p className="font-bold text-blue-900 mb-0.5">Phản hồi của Ban Quản Trị:</p>
+                    <p className="text-blue-800 font-medium">{c.admin_response}</p>
+                  </div>
+                )}
+
+                {(c.status === "pending" || c.status === "reviewing") && (
+                  <div className="pt-2 border-t border-gray-100 space-y-3">
+                    <textarea
+                      value={selected?.id === c.id ? response : ""}
+                      placeholder="Nhập nội dung phản hồi / lý do gửi về cho tác giả..."
+                      rows={2}
+                      onFocus={() => setSelected(c)}
+                      onChange={(e) => {
+                        setSelected(c);
+                        setResponse(e.target.value);
+                      }}
+                      className="w-full px-4 py-2.5 text-xs rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={processing}
+                        onClick={() => handleResolve(c, "resolved")}
+                        className="px-4 py-2 text-xs font-black rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 disabled:opacity-50 transition-all flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {processing && selected?.id === c.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : isCommunityAppeal ? (
+                          "🟢 Chấp nhận mở khóa"
+                        ) : (
+                          "🟢 Chấp nhận"
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={processing}
+                        onClick={() => handleResolve(c, "dismissed")}
+                        className="px-4 py-2 text-xs font-bold rounded-xl bg-red-600 hover:bg-red-500 text-white shadow-sm shadow-red-600/20 disabled:opacity-50 transition-all flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {processing && selected?.id === c.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          "🔴 Bác bỏ khiếu nại"
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
       </div>
     </div>
   );
