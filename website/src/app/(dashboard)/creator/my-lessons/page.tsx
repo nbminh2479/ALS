@@ -25,7 +25,7 @@ export default function MyLessonsPage() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
-  const pageSize = 10;
+  const [pageSize, setPageSize] = useState(10);
   
   const [mainTab, setMainTab] = useState<"audio" | "playlists" | "quizzes" | "comments">("audio");
   const [selectedLesson, setSelectedLesson] = useState<any | null>(null);
@@ -92,7 +92,7 @@ export default function MyLessonsPage() {
     setLessons(visibleLessons);
     setTotal(count || 0);
     if (!isSilent) setLoading(false);
-  }, [search, page]);
+  }, [search, page, pageSize]);
 
   const totalPages = Math.ceil(total / pageSize);
 
@@ -606,32 +606,100 @@ export default function MyLessonsPage() {
                   </tbody>
                 </table>
               </div>
+            </div>
 
-              {/* Pagination Bar */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between p-4 border-t border-gray-200/60 bg-white/40 backdrop-blur-md">
-                  <p className="text-xs sm:text-sm font-semibold text-gray-600">
-                    Trang {page + 1} / {totalPages} (Tổng {total} bài học)
-                  </p>
-                  <div className="flex gap-2">
-                    <button
-                      disabled={page === 0}
-                      onClick={() => setPage(page - 1)}
-                      className="p-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 transition-all shadow-sm"
+                        {/* Pagination Bar (Phân trang 10 bài/trang, Responsive cho cả Mobile & Desktop) */}
+            {total > 0 && (
+              <div className="flex flex-col md:flex-row items-center justify-between gap-4 p-4 rounded-2xl border border-gray-200/80 bg-white/80 backdrop-blur-md shadow-xs mt-4">
+                <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm font-semibold text-gray-600">
+                  <span>
+                    Hiển thị <strong className="text-indigo-600">{Math.min(page * pageSize + 1, total)} - {Math.min((page + 1) * pageSize, total)}</strong> trên tổng số <strong className="text-gray-900">{total}</strong> bài học
+                  </span>
+                  
+                  <div className="flex items-center gap-1.5 text-xs text-gray-500 pl-2 border-l border-gray-200">
+                    <span>Số lượng:</span>
+                    <select
+                      value={pageSize}
+                      onChange={(e) => {
+                        setPageSize(Number(e.target.value));
+                        setPage(0);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-gray-50 border border-gray-200 text-xs font-bold text-gray-700 focus:bg-white focus:outline-none"
                     >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      disabled={page >= totalPages - 1}
-                      onClick={() => setPage(page + 1)}
-                      className="p-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 transition-all shadow-sm"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
+                      <option value={10}>10 bài / trang</option>
+                      <option value={20}>20 bài / trang</option>
+                      <option value={50}>50 bài / trang</option>
+                    </select>
                   </div>
                 </div>
-              )}
-            </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-1 sm:pb-0">
+                  <button
+                    disabled={page === 0}
+                    onClick={() => setPage(0)}
+                    title="Trang đầu"
+                    className="px-2.5 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-600 disabled:opacity-40 transition-all cursor-pointer shadow-2xs"
+                  >
+                    «
+                  </button>
+
+                  <button
+                    disabled={page === 0}
+                    onClick={() => setPage(page - 1)}
+                    className="p-1.5 sm:px-3 sm:py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 disabled:opacity-40 transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span className="hidden sm:inline">Trước</span>
+                  </button>
+
+                  <div className="flex items-center gap-1">
+                    {Array.from({ length: Math.max(1, Math.min(5, totalPages)) }).map((_, idx) => {
+                      let p = idx;
+                      if (totalPages > 5) {
+                        if (page >= 3 && page < totalPages - 2) {
+                          p = page - 2 + idx;
+                        } else if (page >= totalPages - 2) {
+                          p = totalPages - 5 + idx;
+                        }
+                      }
+                      const isActive = p === page;
+
+                      return (
+                        <button
+                          key={p}
+                          onClick={() => setPage(p)}
+                          className={`w-8 h-8 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                            isActive
+                              ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25"
+                              : "bg-white hover:bg-gray-50 text-gray-700 border border-gray-200"
+                          }`}
+                        >
+                          {p + 1}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    disabled={page >= totalPages - 1}
+                    onClick={() => setPage(page + 1)}
+                    className="p-1.5 sm:px-3 sm:py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 disabled:opacity-40 transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
+                  >
+                    <span className="hidden sm:inline">Sau</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    disabled={page >= totalPages - 1}
+                    onClick={() => setPage(totalPages - 1)}
+                    title="Trang cuối"
+                    className="px-2.5 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-600 disabled:opacity-40 transition-all cursor-pointer shadow-2xs"
+                  >
+                    »
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </>
       )}
