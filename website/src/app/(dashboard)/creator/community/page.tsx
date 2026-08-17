@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import {
+  useState, useEffect } from "react";
 import {
   Users,
   Award,
@@ -56,7 +57,7 @@ export default function CreatorCommunityPage() {
   const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | "all">("all");
   const [myLessons, setMyLessons] = useState<any[]>([]);
   const [topics, setTopics] = useState<any[]>([]);
-  const [activeTab, setActiveTab] = useState<"roadmap" | "missions" | "members" | "settings">("roadmap");
+  const [activeTab, setActiveTab] = useState<"roadmap" | "missions" | "members" | "seasons" | "settings">("roadmap");
 
   // Confirm Modal State
   const [confirmModal, setConfirmModal] = useState<{
@@ -94,6 +95,35 @@ export default function CreatorCommunityPage() {
   };
 
   // Community Settings Form State
+    // Creator Seasons State
+  const [creatorSeasons, setCreatorSeasons] = useState<any[]>([]);
+  const [creatorLeaderboard, setCreatorLeaderboard] = useState<any[]>([]);
+  const [activeSeasonInfo, setActiveSeasonInfo] = useState<any>(null);
+  const [loadingSeasons, setLoadingSeasons] = useState(false);
+  const [selectedSeasonForModal, setSelectedSeasonForModal] = useState<any>(null);
+
+    const fetchCreatorSeasons = async () => {
+    setLoadingSeasons(true);
+    try {
+      const res = await fetch("/api/admin/seasons");
+      const data = await res.json();
+      setActiveSeasonInfo(data.activeSeason || null);
+      setCreatorSeasons(data.seasons || []);
+
+      // Lấy chi tiết mùa active hoặc mùa đầu tiên để hiển thị BXH tổng
+      const targetId = data.activeSeason?.id || data.seasons?.[0]?.id;
+      if (targetId) {
+        const detailRes = await fetch(`/api/admin/seasons?season_id=${targetId}`);
+        const detailData = await detailRes.json();
+        setCreatorLeaderboard(detailData.rankings || []);
+      }
+    } catch (e) {
+      console.error("Lỗi tải lịch sử mùa giải:", e);
+    } finally {
+      setLoadingSeasons(false);
+    }
+  };
+
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [bannerUrl, setBannerUrl] = useState("");
@@ -1241,6 +1271,20 @@ export default function CreatorCommunityPage() {
           👥 Hội viên ({members.length})
         </button>
 
+                <button
+          onClick={() => {
+            setActiveTab("seasons");
+            fetchCreatorSeasons();
+          }}
+          className={`px-5 py-2.5 rounded-xl font-extrabold text-sm flex items-center gap-2 transition-all cursor-pointer ${activeTab === "seasons"
+            ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
+            : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+        >
+          <Trophy className="w-4 h-4 text-amber-400" />
+          🏆 Lịch Sử Mùa Giải ({creatorSeasons.length || 4})
+        </button>
+
         <button
           onClick={() => setActiveTab("settings")}
           className={`px-5 py-2.5 rounded-xl font-extrabold text-sm flex items-center gap-2 transition-all cursor-pointer ${activeTab === "settings"
@@ -1252,6 +1296,255 @@ export default function CreatorCommunityPage() {
           ⚙️ Thiết lập Cộng đồng
         </button>
       </div>
+
+      {/* TAB 1: LEARNING ROADMAP */}
+            {/* TAB: SEASONS & LEADERBOARD HISTORY */}
+      {activeTab === "seasons" && (
+        <div className="space-y-8">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2.5">
+                <Trophy className="w-6 h-6 text-amber-500" />
+                Lịch Sử Mùa Giải & Bảng Xếp Hạng Đua Top
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-1">
+                Theo dõi thứ hạng cạnh tranh của Kênh bạn so với các Cộng đồng khác qua từng mùa thi đua
+              </p>
+            </div>
+
+            <button
+              onClick={fetchCreatorSeasons}
+              disabled={loadingSeasons}
+              className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+            >
+              🔄 {loadingSeasons ? "Đang tải..." : "Làm Mới Bảng Điểm"}
+            </button>
+          </div>
+
+          {/* ACTIVE SEASON CARD */}
+          {activeSeasonInfo && (
+            <div className="p-6 rounded-3xl bg-gradient-to-r from-amber-500/10 via-purple-500/10 to-indigo-500/10 border border-amber-300/80 dark:border-amber-500/30 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 shadow-sm">
+              <div className="flex items-center gap-4">
+                <div className="w-16 h-16 rounded-2xl bg-amber-400 text-slate-950 font-black text-3xl flex items-center justify-center shadow-md flex-shrink-0">
+                  🔥
+                </div>
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-xs font-black uppercase tracking-wider border border-emerald-500/20">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    Mùa Giải Đang Diễn Ra Trực Tiếp
+                  </div>
+                  <h3 className="text-2xl font-black text-slate-900 dark:text-white">
+                    {activeSeasonInfo.name}
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 font-medium flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-indigo-500" />
+                    {activeSeasonInfo.end_date ? `Thời hạn kết thúc: ${new Date(activeSeasonInfo.end_date).toLocaleDateString("vi-VN")}` : "Chưa cấu hình thời hạn kết thúc"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+                <div className="flex-1 lg:flex-initial p-4 px-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center shadow-xs">
+                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Điểm Mùa Của Kênh</p>
+                  <p className="text-xl font-black text-amber-600 dark:text-amber-400 mt-0.5">
+                    {(community?.season_points || 0).toLocaleString()} XP
+                  </p>
+                </div>
+
+                <div className="flex-1 lg:flex-initial p-4 px-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center shadow-xs">
+                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Hạng Kênh Của Bạn</p>
+                  <p className="text-base font-black text-indigo-600 dark:text-indigo-400 mt-0.5">
+                    {community?.tier || "Bronze"}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* BẢNG XẾP HẠNG TỔNG CÁC CỘNG ĐỒNG KHÁC */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <Award className="w-5 h-5 text-amber-500" />
+                Bảng Xếp Hạng Đua Top Toàn Bộ Các Cộng Đồng
+              </h3>
+              <span className="text-xs text-slate-500 font-bold">
+                {creatorLeaderboard.length} Cộng đồng tham dự
+              </span>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 text-xs font-bold uppercase tracking-wider">
+                    <th className="p-4 text-center">Hạng</th>
+                    <th className="p-4">Cộng Đồng / Chủ Kênh</th>
+                    <th className="p-4">Hạng Đấu</th>
+                    <th className="p-4 text-center">Hội Viên</th>
+                    <th className="p-4 text-center">Trạng Thái</th>
+                    <th className="p-4 text-right">Tổng XP Mùa</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm font-medium">
+                  {creatorLeaderboard.length > 0 ? (
+                    creatorLeaderboard.map((comm: any, idx: number) => {
+                      const isMyCommunity = comm.id === community?.id;
+                      return (
+                        <tr
+                          key={comm.id}
+                          className={`transition-colors ${
+                            isMyCommunity
+                              ? "bg-purple-50/80 dark:bg-purple-950/40 font-bold border-l-4 border-l-purple-600"
+                              : "hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                          }`}
+                        >
+                          <td className="p-4 text-center font-black">
+                            {idx === 0 ? (
+                              <span className="w-7 h-7 rounded-full bg-amber-400 text-slate-950 font-black inline-flex items-center justify-center text-xs shadow-xs">1</span>
+                            ) : idx === 1 ? (
+                              <span className="w-7 h-7 rounded-full bg-slate-300 text-slate-950 font-black inline-flex items-center justify-center text-xs shadow-xs">2</span>
+                            ) : idx === 2 ? (
+                              <span className="w-7 h-7 rounded-full bg-amber-700 text-white font-black inline-flex items-center justify-center text-xs shadow-xs">3</span>
+                            ) : (
+                              <span className="text-slate-400 font-bold">#{idx + 1}</span>
+                            )}
+                          </td>
+                          <td className="p-4">
+                            <div className="flex items-center gap-3">
+                              <div className="w-10 h-10 rounded-2xl bg-purple-100 dark:bg-purple-950 border border-purple-200 dark:border-purple-800 flex items-center justify-center font-bold text-purple-700 dark:text-purple-300 text-sm flex-shrink-0 overflow-hidden shadow-xs">
+                                {comm.logo_url ? <img src={comm.logo_url} alt="Logo" className="w-full h-full object-cover" /> : "🏰"}
+                              </div>
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <p className="font-extrabold text-slate-900 dark:text-white">{comm.name}</p>
+                                  {isMyCommunity && (
+                                    <span className="px-2 py-0.5 rounded-full bg-purple-600 text-white text-[10px] font-black shadow-xs">
+                                      ⭐ Kênh Của Bạn
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-400 mt-0.5">
+                                  Chủ kênh: {comm.creator?.full_name || comm.creator?.username || "Ẩn danh"}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="p-4">
+                            <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold border border-slate-200 dark:border-slate-700">
+                              {comm.tier || "Bronze"}
+                            </span>
+                          </td>
+                          <td className="p-4 text-center font-bold text-slate-700 dark:text-slate-300">
+                            {comm.member_count || 0}
+                          </td>
+                          <td className="p-4 text-center font-bold">
+                            {comm.is_frozen ? (
+                              <span className="px-2.5 py-1 rounded-full bg-red-100 text-red-700 border border-red-200 text-xs font-black">
+                                🛑 Đình Chỉ
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-black">
+                                🔥 Đang Đua Top
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-4 text-right font-black text-amber-600 dark:text-amber-400 text-base">
+                            {(comm.display_points || comm.season_points || 0).toLocaleString()} XP
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-400 text-xs">
+                        Đang tải bảng xếp hạng các cộng đồng...
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* HISTORICAL SEASONS CARDS */}
+          <div className="space-y-4 pt-4">
+            <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-amber-500" />
+              Lịch Sử Các Mùa Giải Trước
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {creatorSeasons.map((s, idx) => {
+                const isCurActive = s.status === "active";
+                const seasonNumber = s.calculated_season_number || s.season_number || (creatorSeasons.length - idx);
+
+                return (
+                  <div
+                    key={s.id}
+                    className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4 hover:border-purple-300 dark:hover:border-purple-600 transition-all flex flex-col justify-between"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-black">
+                          Mùa {seasonNumber}
+                        </span>
+
+                        {isCurActive ? (
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 text-[11px] font-black border border-emerald-200 dark:border-emerald-800">
+                            🔥 Đang Diễn Ra
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[11px] font-bold">
+                            ✓ Đã Kết Thúc
+                          </span>
+                        )}
+                      </div>
+
+                      <div>
+                        <h4 className="text-lg font-black text-slate-900 dark:text-white">
+                          {s.name}
+                        </h4>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          Bắt đầu: {new Date(s.start_date).toLocaleDateString("vi-VN")}
+                        </p>
+                      </div>
+
+                      <div className="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40">
+                        <p className="text-[10px] font-bold text-amber-800 dark:text-amber-400 uppercase tracking-wider">
+                          👑 Đội Quán Quân Mùa
+                        </p>
+                        <p className="text-sm font-black text-slate-900 dark:text-white mt-0.5">
+                          {s.winner?.name || (isCurActive ? "🔥 Đang thi đua gay cấn" : "Cộng đồng của Ayase")}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-500">
+                        Bảng Vàng Mùa {seasonNumber}
+                      </span>
+                      <button
+                        onClick={async () => {
+                          try {
+                            const res = await fetch(`/api/admin/seasons?season_id=${s.id}`);
+                            const data = await res.json();
+                            setSelectedSeasonForModal(data);
+                          } catch (e) {
+                            showToast("error", "Không thể tải chi tiết mùa");
+                          }
+                        }}
+                        className="px-4 py-2 rounded-xl bg-purple-50 dark:bg-purple-950/40 hover:bg-purple-100 text-purple-700 dark:text-purple-300 font-bold text-xs transition-all cursor-pointer"
+                      >
+                        👁️ Xem Bảng Vàng
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: LEARNING ROADMAP */}
       {activeTab === "roadmap" && (
