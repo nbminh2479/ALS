@@ -101,6 +101,11 @@ Dựa trên thông tin đã trích xuất, đánh giá ứng viên có phù hợ
         ],
         config: {
           responseMimeType: 'application/json',
+          temperature: 0.1,
+          maxOutputTokens: 1500,
+          thinkingConfig: {
+            thinkingBudget: 0,
+          },
         },
       });
 

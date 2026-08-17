@@ -17,6 +17,7 @@ export default function ApplicationsPage() {
   const [reviewNote, setReviewNote] = useState("");
   const [processing, setProcessing] = useState(false);
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
+  const [analyzingProgress, setAnalyzingProgress] = useState(0);
 
   // States for scheduling interview
   const [schedulingApp, setSchedulingApp] = useState<any>(null);
@@ -121,6 +122,17 @@ export default function ApplicationsPage() {
 
   async function handleAnalyzeCV(appId: string) {
     setAnalyzingId(appId);
+    setAnalyzingProgress(10);
+
+    const interval = setInterval(() => {
+      setAnalyzingProgress((prev) => {
+        if (prev < 35) return prev + 6;
+        if (prev < 70) return prev + 4;
+        if (prev < 92) return prev + 2;
+        return prev;
+      });
+    }, 250);
+
     try {
       const res = await fetch("/api/admin/analyze-cv", {
         method: "POST",
@@ -128,17 +140,24 @@ export default function ApplicationsPage() {
         body: JSON.stringify({ appId }),
       });
       const data = await res.json();
+      clearInterval(interval);
+      setAnalyzingProgress(100);
+
       if (res.ok && data.success) {
         showToast("success", `Phân tích hoàn tất! Điểm AI: ${data.ai_score}/100`);
-        // Update the app in local state
         setApps(prev => prev.map(a => a.id === appId ? { ...a, ai_score: data.ai_score, ai_summary: data.ai_summary } : a));
       } else {
         showToast("error", data.error || "Không thể phân tích CV");
       }
     } catch (err) {
+      clearInterval(interval);
       showToast("error", "Lỗi hệ thống khi phân tích CV");
+    } finally {
+      setTimeout(() => {
+        setAnalyzingId(null);
+        setAnalyzingProgress(0);
+      }, 500);
     }
-    setAnalyzingId(null);
   }
 
   const statusColors: Record<string, string> = {
@@ -256,11 +275,37 @@ export default function ApplicationsPage() {
                   } disabled:opacity-50`}
                 >
                   {analyzingId === app.id ? (
-                    <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang phân tích...</>
+                    <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang phân tích ({analyzingProgress}%)...</>
                   ) : (
                     <><Sparkles className="w-3.5 h-3.5" /> {app.ai_score !== null && app.ai_score !== undefined ? "Phân tích lại" : "✨ Phân tích CV bằng AI"}</>
                   )}
                 </button>
+
+                {analyzingId === app.id && (
+                  <div className="w-full mt-3 p-3.5 bg-gradient-to-r from-purple-50 via-indigo-50 to-purple-50 rounded-2xl border border-purple-200/80 shadow-xs animate-fade-in space-y-2">
+                    <div className="flex items-center justify-between text-xs font-bold text-purple-950">
+                      <span className="flex items-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin text-purple-600" />
+                        {analyzingProgress < 30
+                          ? "Đang tải tệp hồ sơ CV..."
+                          : analyzingProgress < 65
+                          ? "Gemini AI đang đọc & trích xuất kỹ năng..."
+                          : analyzingProgress < 95
+                          ? "Đang chấm điểm & phân tích mức độ phù hợp..."
+                          : "Hoàn tất phân tích!"}
+                      </span>
+                      <span className="font-mono text-xs font-extrabold text-purple-700 bg-white/80 px-2 py-0.5 rounded-lg border border-purple-200">
+                        {analyzingProgress}%
+                      </span>
+                    </div>
+                    <div className="w-full bg-purple-200/50 rounded-full h-2.5 overflow-hidden p-0.5 border border-purple-200">
+                      <div
+                        className="bg-gradient-to-r from-purple-600 via-indigo-600 to-purple-500 h-full rounded-full transition-all duration-300 ease-out shadow-xs"
+                        style={{ width: `${analyzingProgress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
