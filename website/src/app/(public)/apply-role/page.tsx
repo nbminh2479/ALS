@@ -22,6 +22,9 @@ export default function ApplyRolePage() {
   const [isOtpSent, setIsOtpSent] = useState(false);
   const [hasGuestSession, setHasGuestSession] = useState(false);
   
+  const [editingApp, setEditingApp] = useState<any>(null);
+  const [usePreviousFiles, setUsePreviousFiles] = useState(false);
+  
   const [user, setUser] = useState<any>(null);
   const [formData, setFormData] = useState({
     fullName: "",
@@ -29,12 +32,38 @@ export default function ApplyRolePage() {
     requestedRole: "",
     reason: "",
     otpCode: "",
-    reuseCvUrl: ""
   });
 
-  const latestCvUrl = existingList.length > 0 && existingList[0].evidence_urls?.length > 0 
-    ? existingList[0].evidence_urls[0] 
-    : null;
+  const reusableEvidenceUrls: string[] = editingApp?.evidence_urls?.length > 0 
+    ? editingApp.evidence_urls 
+    : (existingList.length > 0 && existingList[0].evidence_urls?.length > 0 ? existingList[0].evidence_urls : []);
+
+  const handleSelectAppToEdit = (app: any) => {
+    setEditingApp(app);
+    setFormData({
+      fullName: app.full_name || "",
+      email: app.email || "",
+      requestedRole: app.requested_role || "",
+      reason: app.reason || "",
+      otpCode: "",
+    });
+    setFiles([]);
+    setUsePreviousFiles(Boolean(app.evidence_urls && app.evidence_urls.length > 0));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    showToast("info", `Đang chuyển sang chế độ cập nhật hồ sơ #${app.application_code || app.id.slice(0, 8)}`);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingApp(null);
+    setUsePreviousFiles(false);
+    setFormData(prev => ({
+      ...prev,
+      reason: "",
+      requestedRole: "",
+    }));
+    setFiles([]);
+    showToast("info", "Đã trở về chế độ nộp hồ sơ mới");
+  };
 
   // Hủy phiên email cũ để người dùng ứng tuyển bằng Email khác
   const handleSwitchEmail = async () => {
@@ -45,6 +74,7 @@ export default function ApplyRolePage() {
     }
     setHasGuestSession(false);
     setIsOtpSent(false);
+    setEditingApp(null);
     setExistingList([]);
     setFiles([]);
     setFormData(prev => ({
@@ -80,7 +110,19 @@ export default function ApplyRolePage() {
           .eq("user_id", user.id)
           .order("created_at", { ascending: false });
 
-        if (data) setExistingList(data);
+        let loadedList: any[] = [];
+        if (data) {
+          loadedList = data;
+          setExistingList(data);
+        }
+
+        const editId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("editId") : null;
+        if (editId && loadedList.length > 0) {
+          const target = loadedList.find(a => a.id === editId);
+          if (target && target.status === "pending") {
+            handleSelectAppToEdit(target);
+          }
+        }
       } else {
         // 2. If not authenticated, check for guest session
         try {
@@ -89,11 +131,21 @@ export default function ApplyRolePage() {
           if (res.ok && data.success) {
             setHasGuestSession(true);
             setFormData(prev => ({ ...prev, email: data.email }));
+            let loadedList: any[] = [];
             if (data.applications) {
+              loadedList = data.applications;
               setExistingList(data.applications);
               // Pre-fill name from their latest application if available
               if (data.applications.length > 0 && data.applications[0].full_name) {
                 setFormData(prev => ({ ...prev, fullName: data.applications[0].full_name }));
+              }
+            }
+
+            const editId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("editId") : null;
+            if (editId && loadedList.length > 0) {
+              const target = loadedList.find(a => a.id === editId);
+              if (target && target.status === "pending") {
+                handleSelectAppToEdit(target);
               }
             }
           }
@@ -129,6 +181,7 @@ export default function ApplyRolePage() {
       return;
     }
 
+    setUsePreviousFiles(false);
     setFiles(combinedFiles);
   };
 
@@ -207,8 +260,8 @@ export default function ApplyRolePage() {
       return;
     }
 
-    if (!formData.reuseCvUrl && files.length === 0) {
-      showToast("error", "Vui lòng tải lên CV hoặc chọn dùng lại CV cũ");
+    if (!usePreviousFiles && files.length === 0) {
+      showToast("error", "Vui lòng tải lên CV hoặc chọn giữ lại các file hồ sơ đã nộp");
       return;
     }
 
@@ -221,11 +274,21 @@ export default function ApplyRolePage() {
       fd.append("requestedRole", formData.requestedRole);
       fd.append("reason", formData.reason);
       if (formData.otpCode) fd.append("otpCode", formData.otpCode);
-      if (formData.reuseCvUrl) fd.append("reuseCvUrl", formData.reuseCvUrl);
+      
+      if (usePreviousFiles && reusableEvidenceUrls.length > 0) {
+        reusableEvidenceUrls.forEach(url => {
+          fd.append("reuseCvUrls", url);
+        });
+      }
+      
       if (files.length > 0) {
         files.forEach(file => {
           fd.append("cvFile", file);
         });
+      }
+
+      if (editingApp) {
+        fd.append("appId", editingApp.id);
       }
 
       const res = await fetch("/api/applications/submit", {
@@ -236,7 +299,7 @@ export default function ApplyRolePage() {
       const data = await res.json();
       
       if (res.ok) {
-        showToast("success", "Đã nộp/cập nhật hồ sơ thành công!");
+        showToast("success", editingApp ? "Đã cập nhật hồ sơ thành công!" : "Đã nộp hồ sơ mới thành công!");
         setTimeout(() => window.location.reload(), 1500);
       } else {
         showToast("error", data.error || "Lỗi nộp hồ sơ");
@@ -270,7 +333,9 @@ export default function ApplyRolePage() {
                   rejected: "bg-red-100 text-red-800 border-red-200",
                 };
                 return (
-                  <div key={app.id} className="p-5 rounded-2xl border bg-white shadow-md shadow-gray-200/40 relative overflow-hidden transition-all hover:shadow-lg">
+                  <div key={app.id} className={`p-5 rounded-2xl border bg-white shadow-md shadow-gray-200/40 relative overflow-hidden transition-all hover:shadow-lg ${
+                    editingApp?.id === app.id ? "ring-2 ring-indigo-500 border-indigo-300" : ""
+                  }`}>
                     <div className="flex flex-col sm:flex-row justify-between sm:items-start gap-3 mb-4">
                       <div>
                         <div className="flex items-center gap-2 mb-1">
@@ -311,13 +376,20 @@ export default function ApplyRolePage() {
                     )}
 
                     {app.status === 'pending' && (
-                      <div className="mt-5 flex justify-end border-t border-gray-100 pt-4">
+                      <div className="mt-5 flex items-center justify-end gap-2 border-t border-gray-100 pt-4 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectAppToEdit(app)}
+                          className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 bg-indigo-50 hover:bg-indigo-100 flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all"
+                        >
+                          ✏️ Chỉnh sửa / Bổ sung file
+                        </button>
                         <button 
                           onClick={() => handleCancelApp(app.id)}
                           disabled={cancelingId === app.id}
-                          className="text-sm font-semibold text-red-600 hover:text-red-700 flex items-center gap-2 px-4 py-2 rounded-xl hover:bg-red-50 transition-all active:scale-95"
+                          className="text-xs font-semibold text-red-600 hover:text-red-700 flex items-center gap-1.5 px-3 py-2 rounded-xl hover:bg-red-50 transition-all active:scale-95"
                         >
-                          {cancelingId === app.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                          {cancelingId === app.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                           Hủy đơn
                         </button>
                       </div>
@@ -488,64 +560,95 @@ export default function ApplyRolePage() {
             </div>
           </div>
 
+          {editingApp && (
+            <div className="mb-6 p-4 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-indigo-950 flex items-center gap-1.5">
+                  ✏️ Đang chỉnh sửa hồ sơ #{editingApp.application_code || editingApp.id.slice(0, 8)}
+                </p>
+                <p className="text-xs text-indigo-700 mt-0.5">
+                  Bạn có thể thay đổi thông tin, tải thêm/thay thế file CV rồi bấm Lưu cập nhật.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCancelEdit}
+                className="text-xs font-semibold text-gray-700 hover:text-gray-900 bg-white hover:bg-gray-100 px-3 py-2 rounded-xl border border-gray-200 shadow-xs shrink-0 transition-all"
+              >
+                Hủy (Nộp đơn mới)
+              </button>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-4">
             
-            {!user && (
-              <>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Họ và tên *</label>
-                  <input type="text" name="fullName" required value={formData.fullName} onChange={handleChange}
-                    className="w-full px-4 py-3 text-sm rounded-xl border bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                </div>
-                
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-sm font-medium text-gray-700">Email *</label>
-                    {hasGuestSession && (
-                      <button
-                        type="button"
-                        onClick={handleSwitchEmail}
-                        className="text-xs text-indigo-600 font-bold hover:underline flex items-center gap-1"
-                        title="Xóa phiên email cũ để ứng tuyển bằng email mới"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" /> Dùng Email khác
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    <input type="email" name="email" required value={formData.email} onChange={handleChange} readOnly={isOtpSent || hasGuestSession}
-                      className="w-full px-4 py-3 text-sm rounded-xl border bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-70" />
-                    {!isOtpSent && !hasGuestSession && (
-                      <button type="button" onClick={handleSendOtp} disabled={sendingOtp || !formData.email}
-                        className="px-4 py-2 bg-gray-900 text-white rounded-xl text-sm font-medium whitespace-nowrap disabled:opacity-50 hover:bg-gray-800 transition-colors">
-                        {sendingOtp ? <Loader2 className="w-4 h-4 animate-spin" /> : "Gửi mã"}
-                      </button>
-                    )}
-                  </div>
-                  {!isOtpSent && !hasGuestSession && (
-                    <p className="text-xs text-amber-600 mt-1.5 font-medium flex items-center gap-1.5 animate-pulse">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      Bạn cần nhấn "Gửi mã" để xác thực email này trước khi gửi hồ sơ.
-                    </p>
-                  )}
-                  {hasGuestSession && (
-                    <div className="flex items-center justify-between mt-1.5">
-                      <p className="text-xs text-green-600 font-medium flex items-center gap-1">
-                        <CheckCircle className="w-3.5 h-3.5" />
-                        Email đã được xác thực (Phiên đã lưu)
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {!hasGuestSession && isOtpSent && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1.5">Mã xác nhận (OTP) *</label>
-                    <input type="text" name="otpCode" required value={formData.otpCode} onChange={handleChange} maxLength={6} placeholder="Nhập mã 6 số từ email"
-                      className="w-full px-4 py-3 text-sm rounded-xl border bg-green-50 border-green-200 focus:outline-none focus:ring-2 focus:ring-green-500" />
-                  </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Họ và tên ứng viên *</label>
+              <input 
+                type="text" 
+                name="fullName" 
+                required 
+                placeholder="Nhập đầy đủ họ và tên"
+                value={formData.fullName} 
+                onChange={handleChange}
+                className="w-full px-4 py-3 text-sm rounded-xl border bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500" 
+              />
+            </div>
+            
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-sm font-medium text-gray-700">Email liên hệ *</label>
+                {!user && hasGuestSession && (
+                  <button
+                    type="button"
+                    onClick={handleSwitchEmail}
+                    className="text-xs text-indigo-600 font-bold hover:underline flex items-center gap-1"
+                    title="Xóa phiên email cũ để ứng tuyển bằng email mới"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Dùng Email khác
+                  </button>
                 )}
-              </>
+              </div>
+              <div className="flex gap-2">
+                <input 
+                  type="email" 
+                  name="email" 
+                  required 
+                  placeholder="example@gmail.com"
+                  value={formData.email} 
+                  onChange={handleChange} 
+                  readOnly={Boolean(user || isOtpSent || hasGuestSession)}
+                  className="w-full px-4 py-3 text-sm rounded-xl border bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-70" 
+                />
+                {!user && !isOtpSent && !hasGuestSession && (
+                  <button type="button" onClick={handleSendOtp} disabled={sendingOtp || !formData.email}
+                    className="px-4 py-2 bg-gray-900 text-white rounded-xl text-sm font-medium whitespace-nowrap disabled:opacity-50 hover:bg-gray-800 transition-colors">
+                    {sendingOtp ? <Loader2 className="w-4 h-4 animate-spin" /> : "Gửi mã"}
+                  </button>
+                )}
+              </div>
+              {!user && !isOtpSent && !hasGuestSession && (
+                <p className="text-xs text-amber-600 mt-1.5 font-medium flex items-center gap-1.5 animate-pulse">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  Bạn cần nhấn "Gửi mã" để xác thực email này trước khi gửi hồ sơ.
+                </p>
+              )}
+              {(user || hasGuestSession) && (
+                <div className="flex items-center justify-between mt-1.5">
+                  <p className="text-xs text-green-600 font-medium flex items-center gap-1">
+                    <CheckCircle className="w-3.5 h-3.5" />
+                    {user ? "Tài khoản đã đăng nhập (Email đã xác thực)" : "Email đã được xác thực (Phiên đã lưu)"}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {!user && !hasGuestSession && isOtpSent && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Mã xác nhận (OTP) *</label>
+                <input type="text" name="otpCode" required value={formData.otpCode} onChange={handleChange} maxLength={6} placeholder="Nhập mã 6 số từ email"
+                  className="w-full px-4 py-3 text-sm rounded-xl border bg-green-50 border-green-200 focus:outline-none focus:ring-2 focus:ring-green-500" />
+              </div>
             )}
 
             <div>
@@ -567,22 +670,29 @@ export default function ApplyRolePage() {
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Hồ sơ CV (PDF, Ảnh) *</label>
               
-              {(user || hasGuestSession) && latestCvUrl && (
-                <div className="mb-3 p-3 bg-indigo-50 rounded-lg border border-indigo-100">
-                  <label className="flex items-center gap-2 cursor-pointer text-sm text-indigo-900 font-medium">
-                    <input type="checkbox" className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4" 
-                      checked={!!formData.reuseCvUrl}
+              {(user || hasGuestSession || editingApp) && reusableEvidenceUrls.length > 0 && (
+                <div className="mb-3 p-3.5 bg-indigo-50/90 rounded-2xl border border-indigo-200/80 shadow-xs">
+                  <label className="flex items-start gap-2.5 cursor-pointer text-sm text-indigo-950 font-medium select-none">
+                    <input type="checkbox" className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 mt-0.5" 
+                      checked={usePreviousFiles}
                       onChange={(e) => {
-                        setFormData(prev => ({ ...prev, reuseCvUrl: e.target.checked ? latestCvUrl : "" }));
+                        setUsePreviousFiles(e.target.checked);
                         if (e.target.checked) setFiles([]);
                       }}
                     />
-                    Sử dụng lại CV cũ đã nộp
+                    <div className="flex-1">
+                      <span className="font-semibold text-indigo-950">
+                        Sử dụng lại toàn bộ {reusableEvidenceUrls.length} file tài liệu {editingApp ? "của đơn này" : "đã nộp trước đó"}
+                      </span>
+                      <p className="text-xs text-indigo-700 mt-1 font-normal">
+                        (Bao gồm tất cả các file CV và chứng chỉ đính kèm, không lo bị thiếu file)
+                      </p>
+                    </div>
                   </label>
                 </div>
               )}
 
-              {!formData.reuseCvUrl && (
+              {!usePreviousFiles && (
                 <div className="border-2 border-dashed rounded-xl p-4 text-center cursor-pointer hover:border-indigo-400 transition-colors"
                   style={{ borderColor: files.length > 0 ? "var(--primary)" : "var(--border)", background: files.length > 0 ? "var(--primary-50)" : "var(--border-light)" }}
                   onClick={() => document.getElementById("evidence-input")?.click()}>
@@ -590,12 +700,12 @@ export default function ApplyRolePage() {
                     onChange={handleFileChange} />
                   {files.length > 0 ? (
                     <p className="text-sm font-medium text-indigo-700">
-                      Đã chọn {files.length} file hồ sơ (Tổng cộng {(files.reduce((acc, f) => acc + f.size, 0) / (1024 * 1024)).toFixed(2)} MB)
+                      Đã chọn {files.length} file hồ sơ mới (Tổng cộng {(files.reduce((acc, f) => acc + f.size, 0) / (1024 * 1024)).toFixed(2)} MB)
                     </p>
                   ) : (
                     <>
                       <Upload className="w-8 h-8 text-gray-300 mx-auto mb-1" />
-                      <p className="text-sm text-gray-500">Nhấn để tải lên các file CV (Tối đa 10MB)</p>
+                      <p className="text-sm text-gray-500">Nhấn để tải lên các file CV & chứng chỉ mới (Chọn được nhiều file, tối đa 10MB)</p>
                     </>
                   )}
                 </div>
@@ -603,10 +713,15 @@ export default function ApplyRolePage() {
             </div>
 
             <button type="submit" disabled={submitting || (!user && !hasGuestSession && !isOtpSent)}
-              className="w-full mt-4 flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-white font-semibold text-sm transition-all disabled:opacity-60"
+              className="w-full mt-4 flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-white font-semibold text-sm transition-all disabled:opacity-60 shadow-md shadow-indigo-200/50 hover:shadow-lg active:scale-98"
               style={{ background: (submitting || (!user && !hasGuestSession && !isOtpSent)) ? "#94a3b8" : "linear-gradient(135deg, #6366f1, #4f46e5)" }}>
-              {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Upload className="w-5 h-5" />}
-              {submitting ? "Đang xử lý..." : "Nộp / Cập nhật hồ sơ"}
+              {submitting ? (
+                <><Loader2 className="w-5 h-5 animate-spin" /> Đang xử lý...</>
+              ) : editingApp ? (
+                <>💾 Lưu cập nhật hồ sơ #{editingApp.application_code || editingApp.id.slice(0, 8)}</>
+              ) : (
+                <><Upload className="w-5 h-5" /> ✨ Nộp hồ sơ ứng tuyển mới</>
+              )}
             </button>
           </form>
         </div>

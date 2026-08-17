@@ -49,7 +49,7 @@ const adminNav: NavGroup[] = [
     title: "Quản lý",
     items: [
       { label: "Người dùng", href: "/users", icon: Users },
-      { label: "Hồ sơ ứng tuyển", href: "/users/applications", icon: UserCheck },
+      { label: "Hồ sơ ứng tuyển", href: "/admin/applications", icon: UserCheck },
       { label: "Bài học", href: "/lessons", icon: BookOpen },
       { label: "Chủ đề", href: "/topics", icon: FolderTree },
       { label: "Quản lý Cộng đồng", href: "/admin/communities", icon: Users },
