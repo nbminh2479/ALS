@@ -12,6 +12,30 @@ const MODELS = [
   'gemini-2.0-flash-exp',
 ] as const;
 
+
+/**
+ * Chuẩn hóa và chuyển đổi các mã lỗi phổ biến của Gemini API (429 Quota, 503 Overload, 401/403 API Key)
+ * sang thông điệp tiếng Việt rõ ràng, dễ hiểu cho người quản trị.
+ */
+export function parseGeminiError(error: any): string {
+  const msg = (error?.message || String(error || '')).toLowerCase();
+  const status = error?.status || error?.statusCode;
+
+  if (status === 429 || msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota') || msg.includes('rate limit') || msg.includes('out of credits')) {
+    return 'Tài khoản Gemini API đã vượt quá hạn mức sử dụng hoặc hết tiền/hạn ngạch (Lỗi 429 - Quota Exceeded). Vui lòng kiểm tra lại tài khoản hoặc nạp thêm hạn mức.';
+  }
+
+  if (status === 503 || msg.includes('503') || msg.includes('unavailable') || msg.includes('overloaded') || msg.includes('high traffic') || msg.includes('temporarily unavailable')) {
+    return 'Máy chủ Gemini AI hiện đang quá tải hoặc tạm thời bảo trì (Lỗi 503 - Service Unavailable). Vui lòng thử lại sau vài phút.';
+  }
+
+  if (status === 401 || status === 403 || msg.includes('api_key') || msg.includes('permission_denied') || msg.includes('invalid api key')) {
+    return 'Khóa API Gemini không hợp lệ hoặc đã hết hạn/bị chặn (Lỗi API Key). Vui lòng kiểm tra lại biến môi trường GEMINI_API_KEY.';
+  }
+
+  return `Lỗi phân tích từ Gemini AI: ${error?.message || String(error)}`;
+}
+
 export interface CVAnalysisResult {
   cv_info: string;
   score: number;
@@ -78,6 +102,7 @@ Dựa trên thông tin đã trích xuất, đánh giá ứng viên có phù hợ
     console.warn(`[Gemini] Mime type ${mimeType} might not be supported for inline data.`);
   }
 
+  let lastError: any = null;
   // Try each model in priority order
   for (const model of MODELS) {
     try {
@@ -126,10 +151,17 @@ Dựa trên thông tin đã trích xuất, đánh giá ứng viên có phù hợ
         }
       }
     } catch (error) {
+      lastError = error;
       console.error(`[Gemini] Error with model ${model}:`, error);
       // Try next model
       continue;
     }
+  }
+
+  if (lastError) {
+    const errorMsg = parseGeminiError(lastError);
+    console.error('[Gemini] All models failed:', errorMsg);
+    throw new Error(errorMsg);
   }
 
   console.error('[Gemini] All models failed');
