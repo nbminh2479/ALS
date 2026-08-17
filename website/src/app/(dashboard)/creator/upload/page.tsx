@@ -508,7 +508,8 @@ export default function UploadLessonPage() {
     const description = descInput.trim();
     const allowComments = fd.get("allow_comments") === "on";
     const isHidden = fd.get("is_hidden") === "on";
-    const isCommunityOnly = fd.get("is_community_only") === "on";
+    // is_community_only removed
+    const isCommunityOnly = false;
     const isSeekDisabled = fd.get("is_seek_disabled") === "on";
     const allowSkipQuiz = fd.get("allow_skip_quiz") === "on";
 
@@ -691,7 +692,7 @@ export default function UploadLessonPage() {
         </button>
       </div>
 
-      <form onSubmit={handleSubmit}>
+      <form noValidate onSubmit={handleSubmit}>
         {/* BỐ CỤC 2 CỘT FULL-WIDTH TỐI ƯU KHOẢNG TRỐNG MÀN HÌNH */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
 
@@ -708,7 +709,6 @@ export default function UploadLessonPage() {
                 type="text"
                 value={titleInput}
                 onChange={(e) => setTitleInput(e.target.value)}
-                required
                 placeholder="Nhập tiêu đề bài học..."
                 className="w-full px-3.5 py-2.5 text-xs font-bold rounded-xl border border-gray-200 bg-white/80 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
               />
@@ -790,16 +790,6 @@ export default function UploadLessonPage() {
                 </div>
               </label>
 
-              <label className="flex items-center gap-3 p-3 bg-purple-50/60 rounded-xl border border-purple-100 cursor-pointer hover:bg-purple-100/50 transition-colors">
-                <input type="checkbox" name="is_community_only" className="w-4 h-4 text-purple-600 rounded focus:ring-purple-500 border-gray-300" />
-                <div>
-                  <p className="text-xs font-extrabold text-purple-900 flex items-center gap-1">
-                    🔒 Dành riêng cho Hội viên Cộng đồng
-                  </p>
-                  <p className="text-[11px] text-purple-700">Độc giả phải gia nhập Hội viên Kênh mới được nghe</p>
-                </div>
-              </label>
-
               <label className="flex items-center gap-3 p-3 bg-amber-50/60 rounded-xl border border-amber-100 cursor-pointer hover:bg-amber-100/50 transition-colors">
                 <input type="checkbox" name="is_seek_disabled" className="w-4 h-4 text-amber-600 rounded focus:ring-amber-500 border-gray-300" />
                 <div>
@@ -843,7 +833,6 @@ export default function UploadLessonPage() {
                     <select
                       value={selectedRoadmapId}
                       onChange={(e) => setSelectedRoadmapId(e.target.value)}
-                      required={addToCommunityMission}
                       className="w-full px-3 py-2 text-xs rounded-xl border border-indigo-200 bg-white font-bold text-gray-800 focus:ring-2 focus:ring-indigo-500"
                     >
                       <option value="" disabled>-- Chọn Lộ trình bắt buộc --</option>
