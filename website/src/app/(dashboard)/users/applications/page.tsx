@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { CheckCircle, XCircle, FileText, Eye, Loader2, Calendar, Sparkles } from "lucide-react";
+import { CheckCircle, XCircle, FileText, Eye, Loader2, Calendar, Sparkles, AlertTriangle } from "lucide-react";
 import { formatRoleName, formatDateTime } from "@/lib/utils/format";
 import { useToast } from "@/components/ui/Toast";
 
@@ -18,6 +18,7 @@ export default function ApplicationsPage() {
   const [processing, setProcessing] = useState(false);
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [analyzingProgress, setAnalyzingProgress] = useState(0);
+  const [analyzingError, setAnalyzingError] = useState<{ appId: string; message: string } | null>(null);
 
   // States for scheduling interview
   const [schedulingApp, setSchedulingApp] = useState<any>(null);
@@ -123,6 +124,7 @@ export default function ApplicationsPage() {
   async function handleAnalyzeCV(appId: string) {
     setAnalyzingId(appId);
     setAnalyzingProgress(10);
+    setAnalyzingError(null);
 
     const interval = setInterval(() => {
       setAnalyzingProgress((prev) => {
@@ -146,17 +148,22 @@ export default function ApplicationsPage() {
       if (res.ok && data.success) {
         showToast("success", `Phân tích hoàn tất! Điểm AI: ${data.ai_score}/100`);
         setApps(prev => prev.map(a => a.id === appId ? { ...a, ai_score: data.ai_score, ai_summary: data.ai_summary } : a));
+        setAnalyzingError(null);
       } else {
-        showToast("error", data.error || "Không thể phân tích CV");
+        const errorMsg = data.error || "Không thể phân tích CV";
+        showToast("error", errorMsg);
+        setAnalyzingError({ appId, message: errorMsg });
       }
-    } catch (err) {
+    } catch (err: any) {
       clearInterval(interval);
-      showToast("error", "Lỗi hệ thống khi phân tích CV");
+      const errorMsg = "Lỗi kết nối hệ thống khi gọi phân tích CV: " + (err?.message || "");
+      showToast("error", errorMsg);
+      setAnalyzingError({ appId, message: errorMsg });
     } finally {
       setTimeout(() => {
         setAnalyzingId(null);
         setAnalyzingProgress(0);
-      }, 500);
+      }, 400);
     }
   }
 
@@ -304,6 +311,24 @@ export default function ApplicationsPage() {
                         style={{ width: `${analyzingProgress}%` }}
                       />
                     </div>
+                  </div>
+                )}
+
+                {analyzingError && analyzingError.appId === app.id && (
+                  <div className="w-full mt-3 p-3.5 bg-red-50/90 border border-red-200 rounded-2xl flex items-start gap-3 text-xs text-red-900 animate-fade-in shadow-xs">
+                    <div className="p-1.5 bg-red-100 rounded-lg shrink-0 mt-0.5">
+                      <AlertTriangle className="w-4 h-4 text-red-600" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-bold text-red-950">Thông báo lỗi từ Gemini AI:</p>
+                      <p className="mt-0.5 text-red-800 leading-relaxed break-words">{analyzingError.message}</p>
+                    </div>
+                    <button
+                      onClick={() => handleAnalyzeCV(app.id)}
+                      className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold shrink-0 transition-colors shadow-xs"
+                    >
+                      Thử lại
+                    </button>
                   </div>
                 )}
               </div>

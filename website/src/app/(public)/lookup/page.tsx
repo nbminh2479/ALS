@@ -270,11 +270,11 @@ export default function LookupPage() {
                   {app.status === 'pending' && (
                     <div className="mt-5 flex justify-end gap-2 border-t pt-4">
                       <Link 
-                        href="/apply-role"
+                        href={`/apply-role?editId=${app.id}`}
                         className="text-sm font-medium text-indigo-600 hover:text-indigo-700 flex items-center gap-1.5 px-4 py-2 rounded-lg hover:bg-indigo-50 transition-colors"
                       >
                         <Edit className="w-4 h-4" />
-                        Cập nhật CV mới
+                        Chỉnh sửa / Bổ sung file
                       </Link>
                       <button 
                         onClick={() => handleCancelApp(app.id)}

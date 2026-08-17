@@ -38,7 +38,7 @@ export default function AdminUserChannelPage() {
   const [loadingComments, setLoadingComments] = useState(false);
 
   const fetchData = useCallback(async () => {
-    if (!id) return;
+    if (!id || id === "applications") return;
     setLoading(true);
     
     // Fetch profile

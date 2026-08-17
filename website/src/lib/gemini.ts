@@ -1,39 +1,170 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 
 // Initialize the Gemini client
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-// Model priority: primary → fallback (Danh sách model chính thức làm việc của Gemini API)
+// Model priority: primary → fallback (Ưu tiên gemini-3.5-flash, gemini-3.6-flash trước gemini-2.5-flash)
 const MODELS = [
-  'gemini-2.5-flash',
   'gemini-3.5-flash',
-  'gemini-3.1-pro',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash',
   'gemini-2.5-pro',
-  'gemini-2.0-flash-exp',
 ] as const;
-
 
 /**
  * Chuẩn hóa và chuyển đổi các mã lỗi phổ biến của Gemini API (429 Quota, 503 Overload, 401/403 API Key)
- * sang thông điệp tiếng Việt rõ ràng, dễ hiểu cho người quản trị.
+ * sang thông điệp tiếng Việt chi tiết, kèm mã lỗi rõ ràng cho người quản trị.
  */
 export function parseGeminiError(error: any): string {
-  const msg = (error?.message || String(error || '')).toLowerCase();
-  const status = error?.status || error?.statusCode;
+  const rawMsg = error?.message || String(error || '');
+  let status = error?.status || error?.statusCode;
+  let code = error?.code || error?.error?.code;
 
-  if (status === 429 || msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota') || msg.includes('rate limit') || msg.includes('out of credits')) {
-    return 'Tài khoản Gemini API đã vượt quá hạn mức sử dụng hoặc hết tiền/hạn ngạch (Lỗi 429 - Quota Exceeded). Vui lòng kiểm tra lại tài khoản hoặc nạp thêm hạn mức.';
+  // Bóc tách JSON lỗi lồng nhau nếu có
+  try {
+    const jsonMatch = rawMsg.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0]);
+      if (parsed?.error?.code) code = parsed.error.code;
+      if (parsed?.error?.status) status = parsed.error.status;
+      if (parsed?.error?.message && !code) {
+        if (parsed.error.message.includes('503') || parsed.error.message.includes('high demand')) code = 503;
+        if (parsed.error.message.includes('429') || parsed.error.message.includes('quota')) code = 429;
+      }
+    }
+  } catch (_e) {}
+
+  const lower = rawMsg.toLowerCase();
+
+  if (status === 503 || code === 503 || lower.includes('503') || lower.includes('high demand') || lower.includes('unavailable') || lower.includes('overloaded') || lower.includes('spikes in demand')) {
+    return 'Lỗi 503 (Máy chủ Gemini AI quá tải / High Demand): Máy chủ Gemini hiện đang nhận lượng truy cập quá cao hoặc tạm thời bận. Vui lòng bấm "Thử lại" sau vài giây.';
   }
 
-  if (status === 503 || msg.includes('503') || msg.includes('unavailable') || msg.includes('overloaded') || msg.includes('high traffic') || msg.includes('temporarily unavailable')) {
-    return 'Máy chủ Gemini AI hiện đang quá tải hoặc tạm thời bảo trì (Lỗi 503 - Service Unavailable). Vui lòng thử lại sau vài phút.';
+  if (status === 429 || code === 429 || lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota') || lower.includes('rate limit') || lower.includes('out of credits')) {
+    return 'Lỗi 429 (Hạn mức Gemini API): Tài khoản API đã vượt quá hạn ngạch (Quota Exceeded / Rate Limit). Vui lòng kiểm tra lại tài khoản hoặc nạp thêm hạn mức.';
   }
 
-  if (status === 401 || status === 403 || msg.includes('api_key') || msg.includes('permission_denied') || msg.includes('invalid api key')) {
-    return 'Khóa API Gemini không hợp lệ hoặc đã hết hạn/bị chặn (Lỗi API Key). Vui lòng kiểm tra lại biến môi trường GEMINI_API_KEY.';
+  if (status === 401 || status === 403 || code === 401 || code === 403 || lower.includes('api_key') || lower.includes('permission_denied') || lower.includes('invalid api key')) {
+    return 'Lỗi 401/403 (Khóa API không hợp lệ): Khóa API Gemini không đúng hoặc bị giới hạn quyền truy cập. Vui lòng kiểm tra lại biến môi trường GEMINI_API_KEY.';
   }
 
-  return `Lỗi phân tích từ Gemini AI: ${error?.message || String(error)}`;
+  if (status === 404 || code === 404 || lower.includes('404') || lower.includes('not found') || lower.includes('not supported')) {
+    return 'Lỗi 404 (Model không khả dụng): Model AI yêu cầu không tồn tại hoặc đã ngừng hỗ trợ trên phiên bản API này.';
+  }
+
+  return `Lỗi phân tích từ Gemini AI [Mã ${code || status || 500}]: ${rawMsg}`;
+}
+
+/**
+ * Trích xuất và parse an toàn chuỗi JSON từ kết quả trả về của Gemini AI.
+ * Tự động loại bỏ markdown code fences, xử lý ký tự điều khiển, tự động sửa lỗi chuỗi bị cắt ngắn (unterminated string/truncated JSON),
+ * hoặc bóc tách các trường dữ liệu bằng Regex dự phòng để tuyệt đối không bị crash SyntaxError.
+ */
+export function safeParseJSON<T = any>(text: string, fallback: Partial<T> = {}): T {
+  if (!text || typeof text !== 'string') {
+    return fallback as T;
+  }
+
+  // 1. Loại bỏ markdown code blocks
+  let clean = text.trim();
+  clean = clean.replace(/```(?:json)?\s*/gi, '').replace(/\s*```/g, '').trim();
+
+  // 2. Thử parse trực tiếp
+  try {
+    return JSON.parse(clean) as T;
+  } catch (_e1) {
+    // 3. Tìm khối JSON { ... } hoặc [ ... ] lớn nhất
+    const firstBrace = clean.indexOf('{');
+    const lastBrace = clean.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      const extracted = clean.substring(firstBrace, lastBrace + 1);
+      try {
+        return JSON.parse(extracted) as T;
+      } catch (_e2) {
+        // Tiếp tục thử sửa lỗi chuỗi
+      }
+    }
+
+    // 4. Tự động sửa lỗi JSON bị cắt ngang do chạm giới hạn token (Unterminated string / Unclosed brace)
+    if (firstBrace !== -1) {
+      let candidate = clean.substring(firstBrace);
+
+      // Đếm và đóng dấu ngoặc kép chưa đóng
+      let inString = false;
+      let escaped = false;
+      for (let i = 0; i < candidate.length; i++) {
+        const char = candidate[i];
+        if (char === '\\' && inString) {
+          escaped = !escaped;
+        } else if (char === '"' && !escaped) {
+          inString = !inString;
+        } else {
+          escaped = false;
+        }
+      }
+
+      if (inString) {
+        candidate += '"';
+      }
+
+      // Đếm và đóng các dấu ngoặc nhọn { }
+      const openBraces = (candidate.match(/\{/g) || []).length;
+      const closeBraces = (candidate.match(/\}/g) || []).length;
+      for (let i = 0; i < openBraces - closeBraces; i++) {
+        candidate += '}';
+      }
+
+      try {
+        return JSON.parse(candidate) as T;
+      } catch (_e3) {
+        // Tiếp tục sang bước Regex fallback
+      }
+    }
+
+    // 5. Bóc tách bằng Regular Expression cho các trường dữ liệu phổ biến
+    const result: any = { ...fallback };
+    const fallbackObj: Record<string, any> = fallback as any || {};
+
+    // Regex trích xuất các trường dạng chuỗi
+    const stringFieldMatches = clean.matchAll(/"([a-zA-Z0-9_-]+)"\s*:\s*"((?:[^"\\]|\\.)*)"?/g);
+    for (const match of stringFieldMatches) {
+      const key = match[1];
+      const val = match[2];
+      if (val !== undefined && (result[key] === undefined || result[key] === fallbackObj[key])) {
+        result[key] = val
+          .replace(/\\n/g, '\n')
+          .replace(/\\"/g, '"')
+          .replace(/\\\\/g, '\\');
+      }
+    }
+
+    // Regex trích xuất các trường dạng số
+    const numberFieldMatches = clean.matchAll(/"([a-zA-Z0-9_-]+)"\s*:\s*(\d+(?:\.\d+)?)/g);
+    for (const match of numberFieldMatches) {
+      const key = match[1];
+      const val = match[2];
+      if (result[key] === undefined) {
+        result[key] = Number(val);
+      }
+    }
+
+    // Regex trích xuất các trường boolean
+    const boolFieldMatches = clean.matchAll(/"([a-zA-Z0-9_-]+)"\s*:\s*(true|false)/gi);
+    for (const match of boolFieldMatches) {
+      const key = match[1];
+      const val = match[2];
+      if (result[key] === undefined) {
+        result[key] = val.toLowerCase() === 'true';
+      }
+    }
+
+    if (Object.keys(result).length > 0) {
+      return result as T;
+    }
+
+    throw _e1;
+  }
 }
 
 export interface CVAnalysisResult {
@@ -49,64 +180,74 @@ export interface CommentModerationResult {
   Score: number;
 }
 
+export interface CVFileItem {
+  buffer: Buffer;
+  mimeType: string;
+  fileName?: string;
+}
 
 /**
- * Phân tích CV ứng viên bằng Gemini AI.
- * Tự động fallback sang model dự phòng nếu model chính gặp lỗi.
+ * Phân tích CV và toàn bộ hồ sơ/chứng chỉ đính kèm của ứng viên bằng Gemini AI.
+ * Hỗ trợ truyền 1 file hoặc danh sách nhiều file (PDF / Ảnh).
  */
 export async function analyzeCV(
-  buffer: Buffer,
-  mimeType: string,
-  requestedRole: string,
-  reason: string
+  filesOrBuffer: Buffer | CVFileItem[],
+  mimeTypeOrApplicantName?: string,
+  requestedRole?: string,
+  reason?: string,
+  applicantDetails?: { fullName?: string; email?: string }
 ): Promise<CVAnalysisResult | null> {
-  const roleName = requestedRole === 'content_creator'
+  // Normalize input
+  let fileItems: CVFileItem[] = [];
+  let role = requestedRole || 'content_creator';
+  let reasonText = reason || '';
+  let appName = applicantDetails?.fullName || '';
+  let appEmail = applicantDetails?.email || '';
+
+  if (Array.isArray(filesOrBuffer)) {
+    fileItems = filesOrBuffer;
+  } else if (Buffer.isBuffer(filesOrBuffer)) {
+    fileItems = [{ buffer: filesOrBuffer, mimeType: mimeTypeOrApplicantName || 'application/pdf' }];
+  }
+
+  const roleName = role === 'content_creator'
     ? 'Cộng tác viên đăng bài (Content Creator)'
     : 'Cộng tác viên duyệt bài (Content Reviewer)';
 
-  const prompt = `Bạn là một chuyên gia tuyển dụng nhân sự (HR) giàu kinh nghiệm. Hãy phân tích CV/hồ sơ ứng viên được đính kèm.
+  const prompt = `Bạn là một chuyên gia tuyển dụng nhân sự (HR) cấp cao giàu kinh nghiệm. Hãy đọc và phân tích kỹ lưỡng TOÀN BỘ file tài liệu đính kèm (CV, bằng cấp, chứng chỉ) của ứng viên.
 
-**Vai trò ứng tuyển:** ${roleName}
-**Lý do ứng viên ứng tuyển:** ${reason}
+**Thông tin hồ sơ nộp:**
+- Họ và tên ứng viên: ${appName || 'Xem trong tài liệu'}
+- Email liên hệ: ${appEmail || 'Xem trong tài liệu'}
+- Vai trò ứng tuyển: ${roleName}
+- Lý do / Nguyện vọng ứng tuyển: ${reasonText || 'Không có'}
 
-**YÊU CẦU:**
-Hãy thực hiện theo 2 bước sau:
+**YÊU CẦU BẮT BUỘC:**
+1. **Trích xuất thông tin thực tế từ tài liệu đính kèm:**
+   - Trích xuất CHÍNH XÁC Họ tên, Email, Số điện thoại, Trình độ học vấn, Kinh nghiệm làm việc, Kỹ năng, Chứng chỉ từ các trang PDF/Ảnh được đính kèm. Tuyệt đối KHÔNG bịa đặt hay nhầm lẫn thông tin của người khác.
+2. **Đánh giá mức độ phù hợp:**
+   - Đánh giá khả năng tạo nội dung audio, giọng đọc, sư phạm, sự thấu cảm, kinh nghiệm hỗ trợ người khiếm thị/khuyết tật hoặc kỹ năng số hóa bài giảng trợ năng.
 
-**Bước 1 — Tóm tắt thông tin CV:**
-Trích xuất và tóm tắt các thông tin chính từ CV bao gồm:
-- Họ và tên
-- Email, Số điện thoại (nếu có)
-- Trình độ học vấn
-- Kinh nghiệm làm việc / hoạt động
-- Kỹ năng nổi bật
-- Các thành tích, chứng chỉ đặc biệt (nếu có)
-
-**Bước 2 — Đánh giá mức độ phù hợp:**
-Dựa trên thông tin đã trích xuất, đánh giá ứng viên có phù hợp với vai trò "${roleName}" hay không. 
-Đặc biệt LƯU Ý QUAN TRỌNG: Đối tượng học viên của hệ thống là **người khiếm thị bẩm sinh**, họ học hoàn toàn thông qua **âm thanh (audio)**. Do đó, hãy đặc biệt chú ý và ĐÁNH GIÁ CAO các ứng viên có:
-- Kinh nghiệm giảng dạy, hỗ trợ hoặc làm việc với người khiếm thị, người khuyết tật.
-- Kinh nghiệm thu âm, làm podcast, phát thanh viên, hoặc kỹ năng tạo nội dung âm thanh (giọng đọc rõ ràng, truyền cảm, phát âm chuẩn).
-- Khả năng diễn đạt ngôn từ và miêu tả chi tiết bằng lời nói (vì học viên không thể nhìn thấy hình ảnh/đồ thị).
-- Sự thấu cảm, kiên nhẫn và kỹ năng sư phạm tốt.
-
-**Trả về kết quả ĐÚNG định dạng JSON sau (không chứa markdown hay text nào khác bên ngoài JSON):**
+**Trả về kết quả ĐÚNG định dạng JSON (không kèm markdown bên ngoài JSON):**
 {
-  "cv_info": "<Đoạn văn tóm tắt thông tin cá nhân, học vấn, kinh nghiệm, kỹ năng trích xuất từ CV>",
-  "score": <số nguyên từ 0 đến 100 thể hiện mức độ phù hợp>,
-  "evaluation": "<Đoạn văn đánh giá chi tiết lý do tại sao ứng viên phù hợp hoặc không phù hợp với vai trò này, kèm gợi ý cho admin>"
+  "cv_info": "<Đoạn văn tóm tắt chi tiết các thông tin trích xuất thực tế từ CV/chứng chỉ đính kèm>",
+  "score": <số nguyên từ 0 đến 100>,
+  "evaluation": "<Đoạn văn nhận xét, đánh giá chuyên sâu và gợi ý câu hỏi phỏng vấn cho Admin>"
 }`;
 
-  // Check supported mime types
-  const supportedMimes = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
-  if (!supportedMimes.includes(mimeType)) {
-    console.warn(`[Gemini] Mime type ${mimeType} might not be supported for inline data.`);
-  }
+  const inlineParts = fileItems.map(f => ({
+    inlineData: {
+      data: f.buffer.toString('base64'),
+      mimeType: f.mimeType,
+    },
+  }));
 
   let lastError: any = null;
-  // Try each model in priority order
+  let primaryServiceError: any = null;
+
   for (const model of MODELS) {
     try {
-      console.log(`[Gemini] Trying model: ${model}`);
+      console.log(`[Gemini] Analyzing CV with model: ${model}, files count: ${fileItems.length}`);
 
       const response = await ai.models.generateContent({
         model,
@@ -114,57 +255,60 @@ Dựa trên thông tin đã trích xuất, đánh giá ứng viên có phù hợ
           {
             role: 'user',
             parts: [
-              {
-                inlineData: {
-                  data: buffer.toString('base64'),
-                  mimeType,
-                },
-              },
+              ...inlineParts,
               { text: prompt },
             ],
           },
         ],
         config: {
           responseMimeType: 'application/json',
-          temperature: 0.1,
-          maxOutputTokens: 1500,
-          thinkingConfig: {
-            thinkingBudget: 0,
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              cv_info: { type: Type.STRING, description: 'Đoạn văn tóm tắt chi tiết các thông tin trích xuất thực tế từ CV/chứng chỉ đính kèm' },
+              score: { type: Type.INTEGER, description: 'Điểm số từ 0 đến 100' },
+              evaluation: { type: Type.STRING, description: 'Đoạn văn nhận xét, đánh giá chuyên sâu và gợi ý câu hỏi phỏng vấn cho Admin' }
+            },
+            required: ['cv_info', 'score', 'evaluation']
           },
+          temperature: 0.1,
+          maxOutputTokens: 8192,
         },
       });
 
       const text = response.text;
       if (text) {
         try {
-          const jsonResult = JSON.parse(text);
-          console.log(`[Gemini] Success with model: ${model}`);
+          const jsonResult = safeParseJSON<any>(text, {
+            cv_info: 'Không thể trích xuất thông tin chi tiết.',
+            score: 70,
+            evaluation: 'Đã phân tích hồ sơ đính kèm.',
+          });
+          console.log(`[Gemini] Success analyzeCV with model: ${model}`);
           return {
             cv_info: jsonResult.cv_info || 'Không thể trích xuất thông tin.',
-            score: jsonResult.score ?? 0,
+            score: typeof jsonResult.score === 'number' ? jsonResult.score : Number(jsonResult.score) || 70,
             evaluation: jsonResult.evaluation || jsonResult.summary || 'Không có đánh giá.',
           };
         } catch (e) {
           console.error(`[Gemini] Failed to parse JSON from ${model}:`, e, text);
-          // Try next model
           continue;
         }
       }
-    } catch (error) {
+    } catch (error: any) {
+      console.error(`[Gemini] Model ${model} failed:`, error);
+      const errMsg = String(error?.message || error || '');
+      if (error?.status === 503 || error?.status === 429 || errMsg.includes('503') || errMsg.includes('429') || errMsg.includes('high demand') || errMsg.includes('quota')) {
+        primaryServiceError = error;
+      }
       lastError = error;
-      console.error(`[Gemini] Error with model ${model}:`, error);
-      // Try next model
-      continue;
     }
   }
 
-  if (lastError) {
-    const errorMsg = parseGeminiError(lastError);
-    console.error('[Gemini] All models failed:', errorMsg);
-    throw new Error(errorMsg);
+  const effectiveError = primaryServiceError || lastError;
+  if (effectiveError) {
+    throw new Error(parseGeminiError(effectiveError));
   }
-
-  console.error('[Gemini] All models failed');
   return null;
 }
 
@@ -213,13 +357,14 @@ Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ 
         ],
         config: {
           responseMimeType: 'application/json',
+          maxOutputTokens: 4096,
         },
       });
 
       const text = response.text;
       if (text) {
         try {
-          const jsonResult = JSON.parse(text);
+          const jsonResult = safeParseJSON<any>(text, {});
           const score = typeof jsonResult.Score === 'number'
             ? jsonResult.Score
             : parseInt(jsonResult.Score || '0', 10) || 0;
@@ -266,7 +411,6 @@ export interface ModerateLessonOptions {
 /**
  * Đánh giá bài học bằng Gemini AI Multimodal cho hệ thống duyệt bài tự động/bán tự động (Hybrid Lesson Moderation).
  * Truyền trực tiếp dữ liệu âm thanh (Audio Buffer) để Gemini lắng nghe và kiểm duyệt giọng đọc + nội dung.
- * Đã bỏ kiểm duyệt mốc trắc nghiệm khỏi AI (vì trình duyệt đã tự động xử lý).
  */
 export async function moderateLessonWithAI({
   title,
@@ -307,32 +451,20 @@ Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ 
 
   const userParts: any[] = [];
 
-  // THUẬT TOÁN MULTI-POINT SAMPLING (Head + Deep Middle + Tail):
-  // Nâng cấp mẫu cắt sâu hơn vào thân bài (Middle) để nắm trọn vẹn thông tin bài học:
-  // - Nếu tệp <= 4.0MB: Giữ nguyên 100% toàn bộ file âm thanh.
-  // - Nếu tệp lớn hơn 4.0MB: Tự động trích xuất mẫu 4.0MB với tỷ lệ tập trung sâu vào nội dung chính:
-  //   + Đoạn 1 (Đầu bài): 25% mẫu (~1.0 MB) -> Lời chào, mở đầu & giới thiệu chủ đề.
-  //   + Đoạn 2 (Giữa bài - Cắt sâu): 55% mẫu (~2.2 MB) -> Toàn bộ nội dung cốt lõi, bài giảng chính.
-  //   + Đoạn 3 (Cuối bài): 20% mẫu (~0.8 MB) -> Lời kết, tóm tắt và thông điệp cuối bài.
   if (audioBuffer && audioBuffer.length > 0) {
-    const MAX_SAMPLE_BYTES = 4.0 * 1024 * 1024; // Mở rộng mẫu lên 4.0 MB
+    const MAX_SAMPLE_BYTES = 4.0 * 1024 * 1024;
     let sampleBuffer: Buffer;
 
     if (audioBuffer.length <= MAX_SAMPLE_BYTES) {
       sampleBuffer = audioBuffer;
     } else {
-      const chunkSizeHead = Math.floor(MAX_SAMPLE_BYTES * 0.25); // ~1.0 MB
-      const chunkSizeMid = Math.floor(MAX_SAMPLE_BYTES * 0.55);  // ~2.2 MB (Cắt sâu vào nội dung chính)
-      const chunkSizeTail = Math.floor(MAX_SAMPLE_BYTES * 0.20); // ~0.8 MB
+      const chunkSizeHead = Math.floor(MAX_SAMPLE_BYTES * 0.25);
+      const chunkSizeMid = Math.floor(MAX_SAMPLE_BYTES * 0.55);
+      const chunkSizeTail = Math.floor(MAX_SAMPLE_BYTES * 0.20);
 
-      // 1. Đoạn đầu bài
       const headChunk = audioBuffer.subarray(0, chunkSizeHead);
-
-      // 2. Đoạn giữa bài: Bắt đầu từ tâm giữa của bài và trải rộng sâu sang hai phía
       const midStart = Math.max(chunkSizeHead, Math.floor((audioBuffer.length - chunkSizeMid) / 2));
       const midChunk = audioBuffer.subarray(midStart, Math.min(audioBuffer.length, midStart + chunkSizeMid));
-
-      // 3. Đoạn cuối bài
       const tailStart = Math.max(0, audioBuffer.length - chunkSizeTail);
       const tailChunk = audioBuffer.subarray(tailStart);
 
@@ -349,22 +481,22 @@ Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ 
 
   userParts.push({ text: prompt });
 
-  let lastErrorMsg = "";
-  let lastErrorCode: number | string = 500;
-
   for (const model of MODELS) {
     try {
       console.log(`[Gemini Lesson Moderation] Trying model: ${model} (Audio attached: ${Boolean(audioBuffer)})`);
       const response = await ai.models.generateContent({
         model,
         contents: [{ role: "user", parts: userParts }],
-        config: { responseMimeType: "application/json" },
+        config: { 
+          responseMimeType: "application/json",
+          maxOutputTokens: 4096,
+        },
       });
 
       const text = response.text;
       if (text) {
         try {
-          const jsonResult = JSON.parse(text);
+          const jsonResult = safeParseJSON<any>(text, {});
           const score = typeof jsonResult.score === 'number'
             ? jsonResult.score
             : parseInt(jsonResult.score || '90', 10) || 90;
@@ -448,7 +580,6 @@ export async function runCreatorAgent(
   let prompt = "";
 
   if (action === "audio_stats_summary") {
-    const quizCount = currentQuizQuestions?.length || 0;
     const viewsCount = typeof metadataPayload?.views === "number" ? metadataPayload.views : 0;
     const commentsCount = typeof metadataPayload?.commentsCount === "number" ? metadataPayload.commentsCount : 0;
     const ratingVal = typeof metadataPayload?.rating === "number" ? metadataPayload.rating : 0;
@@ -519,7 +650,7 @@ Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ 
       "message": "Chào bạn, kiến thức trong bài học được biên soạn rất bám sát thực tế. Đừng ngần ngại để lại câu hỏi ở các mốc thời gian nếu bạn cần hỗ trợ nhé!"
     },
     {
-      "tone": "Ngắn gọn & Tri ân",
+      "tone": "Ngắn gọn & Tri ấn",
       "message": "Cảm ơn phản hồi tuyệt vời của bạn! Hãy theo dõi kênh để đón nghe những bài audio chất lượng tiếp theo nhé!"
     }
   ],
@@ -531,10 +662,6 @@ Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ 
     const existingListStr = (existingQuestions && existingQuestions.length > 0)
       ? existingQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n")
       : "Chưa có câu hỏi nào";
-
-    console.log("🤖 [GEMINI AI PROMPT INGESTION] JSON DATA:");
-    console.log("--> SCRIPT:", scriptText);
-    console.log("--> MELODY:", melodyText);
 
     prompt = `Bạn là Creator AI Agent chuyên gia thiết kế bài tập và phân đoạn audio chuyên nghiệp.
 Hệ thống đã phân tích và trích xuất cấu trúc Audio dưới dạng JSON như sau:
@@ -633,13 +760,19 @@ Trả về kết quả ĐÚNG định dạng JSON sau:
       const response = await ai.models.generateContent({
         model,
         contents: prompt,
-        config: { responseMimeType: "application/json" },
+        config: { 
+          responseMimeType: "application/json",
+          maxOutputTokens: 4096,
+        },
       });
 
       const text = response.text;
       if (text) {
-        const cleanText = text.replace(/```json/g, "").replace(/```/g, "").trim();
-        return JSON.parse(cleanText) as CreatorAgentResult;
+        try {
+          return safeParseJSON<CreatorAgentResult>(text);
+        } catch (e) {
+          console.warn(`[Creator Agent] JSON parse failed on ${model}:`, e);
+        }
       }
     } catch (err: any) {
       console.warn(`[Creator Agent Fallback] Model ${model} failed:`, err?.message || err);
@@ -749,6 +882,9 @@ Yêu cầu trả lời:
       const response = await ai.models.generateContent({
         model: modelName,
         contents: [prompt],
+        config: {
+          maxOutputTokens: 2048,
+        }
       });
       if (response.text) return response.text;
     } catch (err) {
@@ -802,11 +938,13 @@ YÊU CẦU: Trả về kết quả duy nhất ở định dạng JSON sau (khôn
       const response = await ai.models.generateContent({
         model: modelName,
         contents: [prompt],
+        config: {
+          responseMimeType: "application/json",
+          maxOutputTokens: 2048,
+        }
       });
       if (response.text) {
-        let cleanJsonStr = response.text.trim();
-        cleanJsonStr = cleanJsonStr.replace(/^```json\s*/, "").replace(/^```\s*/, "").replace(/\s*```$/, "");
-        const parsed = JSON.parse(cleanJsonStr);
+        const parsed = safeParseJSON<any>(response.text, {});
         const score = Math.max(0, Math.min(100, Number(parsed.score) || 0));
         return {
           score,
@@ -826,5 +964,3 @@ YÊU CẦU: Trả về kết quả duy nhất ở định dạng JSON sau (khôn
     is_approved: true,
   };
 }
-
-

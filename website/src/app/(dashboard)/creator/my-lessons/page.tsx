@@ -15,7 +15,7 @@ import AllCommentsManager from "@/components/creator/AllCommentsManager";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 
 /**
- * Trang bài học của tôi — Creator xem/quản lý bài đã đăng
+ * Trang bài học của tôi
  */
 export default function MyLessonsPage() {
   const supabase = createClient();
