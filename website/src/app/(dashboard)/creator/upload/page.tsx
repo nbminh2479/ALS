@@ -650,7 +650,12 @@ export default function UploadLessonPage() {
         }
       }
 
-      showToast("success", "Đã đăng bài thành công! Bài học của bạn đã được lưu và đưa vào Lộ Trình!");
+      showToast(
+        "success",
+        addToCommunityMission
+          ? "Đã đăng bài học audio thành công và gán vào Lộ Trình!"
+          : "Đã đăng bài học audio thành công!"
+      );
       router.push("/creator/my-lessons");
     } catch (err: any) {
       console.error("Upload error details:", err);
@@ -678,10 +683,10 @@ export default function UploadLessonPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 glass p-6 rounded-3xl border border-white/60 shadow-lg">
         <div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-gray-900 flex items-center gap-2.5">
-            <Upload className="w-6 h-6 text-indigo-600" /> Đăng Bài Học Audio Mới & Gán Lộ Trình
+            <Upload className="w-6 h-6 text-indigo-600" /> Đăng Bài Học Audio Mới
           </h1>
           <p className="text-xs text-gray-500 font-medium mt-1">
-            Upload audio, thiết lập chủ đề phân cấp, tạo mốc kiểm tra trắc nghiệm và gán vào Lộ Trình Cộng Đồng
+            Upload audio, thiết lập chủ đề phân cấp, tạo mốc kiểm tra trắc nghiệm và tùy chọn gán vào Lộ Trình Cộng Đồng
           </p>
         </div>
         <button
