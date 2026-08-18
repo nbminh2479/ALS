@@ -623,8 +623,30 @@ export default function UploadLessonPage() {
         } catch (eMission) { }
       }
 
-      // Kích hoạt kiểm duyệt hệ thống chạy ngầm bất đồng bộ Multimodal
+      // 1. Lưu các câu hỏi trắc nghiệm đính kèm VỚI timestamp_seconds ĐÃ CẤU HÌNH trước
+      if (hasQuiz && quizQuestions.length > 0) {
+        console.log(`[Upload Lesson] ❓ Inserting ${quizQuestions.length} quiz questions with timestamps...`);
+        const quizPayload = quizQuestions.map((q, idx) => ({
+          lesson_id: newLesson.id,
+          question_text: q.question_text,
+          options: q.options,
+          correct_option_index: q.correct_option_index,
+          timestamp_seconds: typeof q.timestamp_seconds === "number" && q.timestamp_seconds > 0 ? Math.round(q.timestamp_seconds) : null,
+          order_index: idx + 1,
+        }));
+
+        const { error: quizInsertError } = await supabase.from("quiz_questions").insert(quizPayload);
+        if (quizInsertError) {
+          console.error("[Upload Lesson] ❌ Lỗi lưu bài trắc nghiệm:", quizInsertError);
+          showToast("warning", "Bài học đã được đăng nhưng bài kiểm tra trắc nghiệm bị lỗi lưu trữ.");
+        } else {
+          console.log(`[Upload Lesson] ✅ Successfully saved ${quizQuestions.length} quiz questions!`);
+        }
+      }
+
+      // 2. Kích hoạt kiểm duyệt hệ thống Multimodal AI chạy ngầm không chặn luồng chuyển trang
       const unassignedCount = quizQuestions.filter((q) => !q.timestamp_seconds || q.timestamp_seconds <= 0).length;
+      console.log(`[Upload Lesson] 🛡️ Triggering background AI Moderation API for lesson ${newLesson.id}...`);
 
       fetch("/api/creator/lessons/moderate", {
         method: "POST",
@@ -639,26 +661,8 @@ export default function UploadLessonPage() {
           unassigned_questions_count: unassignedCount,
         }),
       }).catch((aiErr) => {
-        console.warn("Background moderation trigger error:", aiErr);
+        console.warn("[Upload Lesson] Background moderation trigger warning:", aiErr);
       });
-
-      // Lưu các câu hỏi trắc nghiệm đính kèm VỚI timestamp_seconds ĐÃ CẤU HÌNH
-      if (hasQuiz && quizQuestions.length > 0) {
-        const quizPayload = quizQuestions.map((q, idx) => ({
-          lesson_id: newLesson.id,
-          question_text: q.question_text,
-          options: q.options,
-          correct_option_index: q.correct_option_index,
-          timestamp_seconds: typeof q.timestamp_seconds === "number" && q.timestamp_seconds > 0 ? Math.round(q.timestamp_seconds) : null,
-          order_index: idx + 1,
-        }));
-
-        const { error: quizInsertError } = await supabase.from("quiz_questions").insert(quizPayload);
-        if (quizInsertError) {
-          console.error("Lỗi lưu bài trắc nghiệm:", quizInsertError);
-          showToast("warning", "Bài học đã được đăng nhưng bài kiểm tra trắc nghiệm bị lỗi lưu trữ.");
-        }
-      }
 
       showToast(
         "success",

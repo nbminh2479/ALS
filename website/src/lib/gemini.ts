@@ -481,18 +481,32 @@ Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ 
 
   userParts.push({ text: prompt });
 
-  for (const model of MODELS) {
+    for (const model of MODELS) {
     try {
-      console.log(`[Gemini Lesson Moderation] Trying model: ${model} (Audio attached: ${Boolean(audioBuffer)})`);
+      const startTime = Date.now();
+      console.log(`[Gemini Lesson Moderation] 🔍 Calling model ${model}... (Audio buffer: ${audioBuffer ? `${(audioBuffer.length / (1024 * 1024)).toFixed(2)} MB` : "None"})`);
+      
       const response = await ai.models.generateContent({
         model,
         contents: [{ role: "user", parts: userParts }],
         config: { 
           responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              score: { type: Type.INTEGER, description: "Điểm số đánh giá từ 0 đến 100" },
+              status: { type: Type.STRING, description: "APPROVED | FLAGGED | REJECTED" },
+              assess: { type: Type.STRING, description: "An toàn | Nghi ngờ | Vi phạm" },
+              reason: { type: Type.STRING, description: "Giải thích ngắn gọn lý do đánh giá" },
+              accessibility_notes: { type: Type.STRING, description: "Ghi chú trợ năng nếu có" }
+            },
+            required: ["score", "status", "assess", "reason"]
+          },
           maxOutputTokens: 4096,
         },
       });
 
+      const latency = Date.now() - startTime;
       const text = response.text;
       if (text) {
         try {
@@ -508,20 +522,23 @@ Trả về kết quả ĐÚNG định dạng JSON sau (không chứa bất kỳ 
             else status = 'REJECTED';
           }
 
-          return {
+          const result: LessonModerationResult = {
             score,
             status,
             assess: jsonResult.assess || (score >= 75 ? 'An toàn' : score >= 30 ? 'Nghi ngờ' : 'Vi phạm'),
             reason: jsonResult.reason || 'Đã kiểm duyệt qua hệ thống.',
             accessibility_notes: jsonResult.accessibility_notes || '',
           };
+
+          console.log(`[Gemini Lesson Moderation] ✅ Success with ${model} in ${latency}ms:`, JSON.stringify(result));
+          return result;
         } catch (e) {
-          console.error(`[Gemini Lesson Moderation] JSON parse error from ${model}:`, e, text);
+          console.error(`[Gemini Lesson Moderation] ❌ JSON parse error from ${model}:`, e, text);
           continue;
         }
       }
-    } catch (error) {
-      console.error(`[Gemini Lesson Moderation] Error with ${model}:`, error);
+    } catch (error: any) {
+      console.error(`[Gemini Lesson Moderation] ⚠️ Error with ${model}:`, error?.message || error);
       continue;
     }
   }
