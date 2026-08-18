@@ -6,6 +6,7 @@ export interface AutoReplyConfigData {
   autoReplyMode: "preset" | "ai_generated";
   presetReplies: string[];
   delayMinutes: number;
+  allow_skip_quiz?: boolean;
 }
 
 const DEFAULT_CONFIG: AutoReplyConfigData = {
@@ -17,6 +18,7 @@ const DEFAULT_CONFIG: AutoReplyConfigData = {
     "Chào bạn, nếu có bất kỳ thắc mắc nào ở các mốc thời gian, hãy để lại bình luận để kênh hỗ trợ bạn ngay nhé!",
   ],
   delayMinutes: 0,
+  allow_skip_quiz: true,
 };
 
 export async function GET(request: NextRequest) {
@@ -58,16 +60,41 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { lesson_id, creator_id, isAutoReplyEnabled, autoReplyMode, presetReplies, delayMinutes } = body;
+    const {
+      lesson_id,
+      creator_id,
+      isAutoReplyEnabled,
+      autoReplyMode,
+      presetReplies,
+      delayMinutes,
+      allow_skip_quiz,
+    } = body;
 
     const adminClient = createAdminClient();
 
+    let currentConfig: any = {};
+    if (lesson_id) {
+      const { data: currentLesson } = await adminClient
+        .from("lessons")
+        .select("auto_reply_config")
+        .eq("id", lesson_id)
+        .single();
+      if (currentLesson?.auto_reply_config) {
+        currentConfig = currentLesson.auto_reply_config;
+      }
+    }
+
     const updatedConfig: AutoReplyConfigData = {
-      isAutoReplyEnabled: Boolean(isAutoReplyEnabled),
-      autoReplyMode: autoReplyMode === "preset" ? "preset" : "ai_generated",
-      presetReplies: Array.isArray(presetReplies) ? presetReplies : DEFAULT_CONFIG.presetReplies,
-      delayMinutes: typeof delayMinutes === "number" ? Math.max(0, Math.min(60, delayMinutes)) : 0,
+      ...DEFAULT_CONFIG,
+      ...currentConfig,
+      ...(isAutoReplyEnabled !== undefined ? { isAutoReplyEnabled: Boolean(isAutoReplyEnabled) } : {}),
+      ...(autoReplyMode !== undefined ? { autoReplyMode: autoReplyMode === "preset" ? "preset" : "ai_generated" } : {}),
+      ...(presetReplies !== undefined ? { presetReplies: Array.isArray(presetReplies) ? presetReplies : DEFAULT_CONFIG.presetReplies } : {}),
+      ...(delayMinutes !== undefined ? { delayMinutes: typeof delayMinutes === "number" ? Math.max(0, Math.min(60, delayMinutes)) : 0 } : {}),
+      ...(allow_skip_quiz !== undefined ? { allow_skip_quiz: Boolean(allow_skip_quiz) } : {}),
     };
+
+    console.log(`[CONFIG API] 💾 Updating config for Lesson ${lesson_id}:`, JSON.stringify(updatedConfig));
 
     // 1. Lưu cấu hình riêng cho Bài Audio cụ thể (bảng lessons.auto_reply_config)
     if (lesson_id) {
@@ -77,7 +104,9 @@ export async function POST(request: NextRequest) {
         .eq("id", lesson_id);
 
       if (lessonUpdateErr) {
-        console.error("Lỗi lưu auto_reply_config vào bảng lessons:", lessonUpdateErr);
+        console.error("❌ Lỗi lưu auto_reply_config vào bảng lessons:", lessonUpdateErr);
+      } else {
+        console.log(`✅ [CONFIG API] Successfully saved auto_reply_config for lesson ${lesson_id}`);
       }
     }
 
