@@ -471,21 +471,17 @@ export default function InteractiveLearningSuite({
 
     if (lessonId) {
       try {
-        const { data } = await supabase
-          .from("lessons")
-          .select("auto_reply_config")
-          .eq("id", lessonId)
-          .single();
-        const currentConfig = (data?.auto_reply_config as any) || {};
-        await supabase
-          .from("lessons")
-          .update({
-            auto_reply_config: {
-              ...currentConfig,
-              allow_skip_quiz: enabled,
-            },
-          })
-          .eq("id", lessonId);
+        console.log(`[Client] Updating allow_skip_quiz=${enabled} for lesson ${lessonId}...`);
+        const res = await fetch("/api/creator/auto-reply-config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            lesson_id: lessonId,
+            allow_skip_quiz: enabled,
+          }),
+        });
+        const data = await res.json();
+        console.log("[Client] Saved allow_skip_quiz successfully:", data);
       } catch (dbErr) {
         console.error("Lỗi cập nhật allow_skip_quiz:", dbErr);
       }
@@ -494,7 +490,7 @@ export default function InteractiveLearningSuite({
 
   // SMART SEEK & AUTOMATIC POPUP CHECKPOINT EFFECT
   useEffect(() => {
-    if (!currentTime || segments.length === 0 || quizQuestions.length === 0) {
+    if (segments.length === 0 || quizQuestions.length === 0) {
       lastTimeRef.current = currentTime;
       return;
     }
@@ -502,36 +498,44 @@ export default function InteractiveLearningSuite({
     const prevTime = lastTimeRef.current;
     lastTimeRef.current = currentTime;
 
-    // Duyệt danh sách các mốc đã tạo
+    // 1. Tự động mở lại mốc checkpoint nếu người nghe tua ngược lại trước mốc (currentTime < targetSec - 1s)
+    for (const seg of segments) {
+      if (currentTime < seg.startTime - 1) {
+        if (completedCheckpoints.includes(seg.startTime)) {
+          setCompletedCheckpoints((prev) => prev.filter((t) => t !== seg.startTime));
+        }
+      }
+    }
+
+    // Nếu đang mở popup trắc nghiệm thì không can thiệp
+    if (activeSegPractice !== null) {
+      return;
+    }
+
+    // 2. Quét các mốc thời gian để tự động bật trắc nghiệm khi audio nghe tới mốc
     for (const seg of segments) {
       const targetSec = seg.startTime;
       const questionsInSeg = quizQuestions.filter(
-        (q) => typeof q.timestamp_seconds === "number" && q.timestamp_seconds === targetSec
+        (q) => typeof q.timestamp_seconds === "number" && Math.abs(q.timestamp_seconds - targetSec) <= 1
       );
 
       if (questionsInSeg.length === 0) continue;
 
-      // Đã tua qua hoặc nghe đúng mốc targetSec
-      const isReached = (prevTime < targetSec && currentTime >= targetSec) || Math.abs(currentTime - targetSec) < 1;
+      // Đã chạm hoặc tua qua mốc targetSec
+      const isReached =
+        (prevTime < targetSec && currentTime >= targetSec) ||
+        (Math.abs(currentTime - targetSec) <= 0.8 && prevTime < targetSec);
 
       if (isReached) {
         const isAlreadyDone = completedCheckpoints.includes(targetSec);
 
         if (isAlreadyDone) {
-          // Người nghe đã làm xong mốc này trước đó -> Không bật popup phiền nữa!
           break;
         } else {
-          // Nghe/tua đến mốc chưa làm -> Tạm dừng audio & bật Popup Quiz mốc!
+          // Tạm dừng audio & Bật popup trắc nghiệm ngay lập tức!
           if (audioRef.current && !audioRef.current.paused) {
             audioRef.current.pause();
           }
-
-          // Đánh dấu mốc này đã tương tác
-          const updatedCompleted = [...completedCheckpoints, targetSec];
-          setCompletedCheckpoints(updatedCompleted);
-          try {
-            sessionStorage.setItem(`als_completed_checkpoints_${lessonId}`, JSON.stringify(updatedCompleted));
-          } catch (e) { }
 
           setActiveSegPractice({
             segment: seg,
@@ -545,7 +549,7 @@ export default function InteractiveLearningSuite({
         }
       }
     }
-  }, [currentTime, segments, quizQuestions, completedCheckpoints, lessonId, audioRef]);
+  }, [currentTime, segments, quizQuestions, completedCheckpoints, lessonId, audioRef, activeSegPractice]);
 
   useEffect(() => {
     setQuizQuestions(initialQuizQuestions || []);
@@ -720,11 +724,14 @@ export default function InteractiveLearningSuite({
       const questionIdsToDelete = questionsInSeg.map((q) => q.id).filter(isValidUUID);
 
       if (questionIdsToDelete.length > 0) {
-        const { error } = await supabase
-          .from("quiz_questions")
-          .delete()
-          .in("id", questionIdsToDelete);
-        if (error) console.warn("Lỗi xóa câu hỏi trong Supabase:", error);
+        await fetch("/api/creator/quizzes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "delete",
+            ids: questionIdsToDelete,
+          }),
+        });
       }
 
       // 2. Cập nhật local state quizQuestions (xóa bỏ hoàn toàn các câu hỏi thuộc mốc này)
@@ -856,48 +863,39 @@ export default function InteractiveLearningSuite({
 
         const targetSec = seg.startTime;
 
-        const payload = parsedQuestions.map((q, i) => {
-          return {
-            id: `temp_${Date.now()}_${i}`,
+        const payload = parsedQuestions.map((q, i) => ({
+          question_text: q.question_text,
+          options: q.options,
+          correct_option_index: q.correct_option_index,
+          timestamp_seconds: targetSec,
+          order_index: quizQuestions.length + i + 1,
+        }));
+
+        const res = await fetch("/api/creator/quizzes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "batch_insert",
             lesson_id: lessonId,
-            question_text: q.question_text,
-            options: q.options,
-            correct_option_index: q.correct_option_index,
-            timestamp_seconds: targetSec,
-            order_index: quizQuestions.length + i + 1,
-          };
+            questions: payload,
+            target_seconds: targetSec,
+          }),
         });
 
-        let { data, error } = await supabase
-          .from("quiz_questions")
-          .insert(payload.map(({ id, ...rest }) => rest))
-          .select();
-
-        if (error && (error.message.includes("timestamp_seconds") || error.code === "PGRST204")) {
-          console.warn("Cột timestamp_seconds chưa có trong CSDL Supabase, thực hiện fallback tự động...");
-          const cleanPayload = payload.map(({ id, timestamp_seconds, ...rest }) => rest);
-          const res = await supabase.from("quiz_questions").insert(cleanPayload).select();
-          data = res.data;
-          error = res.error;
+        const resJson = await res.json();
+        if (!res.ok || resJson.error) {
+          throw new Error(resJson.error || "Lỗi lưu câu hỏi vào CSDL");
         }
 
-        if (error) {
-          console.error("Lỗi Supabase insert quiz_questions:", error);
-          showToast("warning", "Lỗi CSDL Supabase: " + error.message);
-        }
-
-        const finalQuestionsToDisplay = (data && data.length > 0)
-          ? data.map((d: any, idx: number) => ({
-            ...d,
-            timestamp_seconds: payload[idx]?.timestamp_seconds ?? d.timestamp_seconds,
-          }))
-          : payload;
+        const finalQuestionsToDisplay = (resJson.data && resJson.data.length > 0)
+          ? resJson.data
+          : payload.map((p, idx) => ({ ...p, id: `temp_${Date.now()}_${idx}` }));
 
         setQuizQuestions((prev) => [...prev, ...finalQuestionsToDisplay]);
 
         showToast(
           "success",
-          `🎉 Đã nạp thành công ${finalQuestionsToDisplay.length} câu hỏi vào mốc (${formatSec(seg.startTime)} - ${formatSec(seg.endTime)})!`
+          `🎉 Đã nạp thành công ${finalQuestionsToDisplay.length} câu hỏi vào mốc (${formatSec(seg.startTime)})!`
         );
       } catch (err: any) {
         showToast("error", "Lỗi nạp tệp Excel: " + (err.message || ""));
@@ -947,16 +945,19 @@ export default function InteractiveLearningSuite({
       if (editingQuestion) {
         // CẬP NHẬT CÂU HỎI ĐÃ CÓ
         if (isValidUUID(editingQuestion.id)) {
-          const { error } = await supabase
-            .from("quiz_questions")
-            .update({
+          const res = await fetch("/api/creator/quizzes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "update",
+              id: editingQuestion.id,
               question_text: newQuestionText.trim(),
               options: [newAns1.trim(), newAns2.trim(), newAns3.trim() || "Không có", newAns4.trim() || "Không có"],
               correct_option_index: newCorrectIdx,
-            })
-            .eq("id", editingQuestion.id);
-
-          if (error) throw error;
+            }),
+          });
+          const resJson = await res.json();
+          if (!res.ok || resJson.error) throw new Error(resJson.error || "Lỗi cập nhật câu hỏi");
         }
 
         setQuizQuestions((prev) =>
@@ -979,38 +980,32 @@ export default function InteractiveLearningSuite({
           ? activeTargetSegment.startTime
           : Math.floor(currentTime);
 
-        let { data, error } = await supabase
-          .from("quiz_questions")
-          .insert({
+        const res = await fetch("/api/creator/quizzes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "create",
             lesson_id: lessonId,
             question_text: newQuestionText.trim(),
             options: [newAns1.trim(), newAns2.trim(), newAns3.trim() || "Không có", newAns4.trim() || "Không có"],
             correct_option_index: newCorrectIdx,
             timestamp_seconds: targetSec,
             order_index: quizQuestions.length + 1,
-          })
-          .select()
-          .single();
+          }),
+        });
 
-        if (error && (error.message.includes("timestamp_seconds") || error.code === "PGRST204")) {
-          const res = await supabase
-            .from("quiz_questions")
-            .insert({
-              lesson_id: lessonId,
-              question_text: newQuestionText.trim(),
-              options: [newAns1.trim(), newAns2.trim(), newAns3.trim() || "Không có", newAns4.trim() || "Không có"],
-              correct_option_index: newCorrectIdx,
-              order_index: quizQuestions.length + 1,
-            })
-            .select()
-            .single();
-          data = res.data;
-          error = res.error;
-        }
+        const resJson = await res.json();
+        if (!res.ok || resJson.error) throw new Error(resJson.error || "Lỗi tạo câu hỏi");
 
-        if (error) throw error;
+        const newQ = resJson.data || {
+          id: `temp_${Date.now()}`,
+          question_text: newQuestionText.trim(),
+          options: [newAns1.trim(), newAns2.trim(), newAns3.trim() || "Không có", newAns4.trim() || "Không có"],
+          correct_option_index: newCorrectIdx,
+          timestamp_seconds: targetSec,
+          order_index: quizQuestions.length + 1,
+        };
 
-        const newQ = { ...(data || {}), id: data?.id || `temp_${Date.now()}`, timestamp_seconds: targetSec };
         setQuizQuestions((prev) => [...prev, newQ]);
         showToast("success", `🎉 Đã lưu câu hỏi mới vào CSDL tại mốc ${formatSec(targetSec)}!`);
       }
@@ -1031,16 +1026,17 @@ export default function InteractiveLearningSuite({
 
     try {
       if (isValidUUID(questionId)) {
-        const { error } = await supabase
-          .from("quiz_questions")
-          .update({ timestamp_seconds: targetSec })
-          .eq("id", questionId);
-
-        if (error && error.message.includes("timestamp_seconds")) {
-          console.warn("Cột timestamp_seconds chưa có trong Supabase.");
-        } else if (error) {
-          throw error;
-        }
+        const res = await fetch("/api/creator/quizzes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "assign_timestamp",
+            id: questionId,
+            timestamp_seconds: targetSec,
+          }),
+        });
+        const resJson = await res.json();
+        if (!res.ok || resJson.error) throw new Error(resJson.error || "Lỗi gán mốc");
       }
 
       setQuizQuestions((prev) =>
@@ -1063,8 +1059,16 @@ export default function InteractiveLearningSuite({
 
     try {
       if (isValidUUID(questionToDelete.id)) {
-        const { error } = await supabase.from("quiz_questions").delete().eq("id", questionToDelete.id);
-        if (error) throw error;
+        const res = await fetch("/api/creator/quizzes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "delete",
+            id: questionToDelete.id,
+          }),
+        });
+        const resJson = await res.json();
+        if (!res.ok || resJson.error) throw new Error(resJson.error || "Lỗi xóa câu hỏi");
       }
 
       setQuizQuestions((prev) => prev.filter((q) => q.id !== questionToDelete.id));
@@ -1082,16 +1086,20 @@ export default function InteractiveLearningSuite({
     const questionsInSeg = quizQuestions.filter(
       (q) =>
         typeof q.timestamp_seconds === "number" &&
-        q.timestamp_seconds >= seg.startTime &&
-        q.timestamp_seconds <= seg.endTime
+        Math.abs(q.timestamp_seconds - seg.startTime) <= 2
     );
 
     if (questionsInSeg.length === 0) {
-      showToast("warning", "Phân đoạn này chưa có câu hỏi nào!");
+      showToast("warning", "Mốc thời gian này chưa có câu hỏi nào!");
       return;
     }
 
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+    }
+
     onSeek(seg.startTime);
+    setCompletedCheckpoints((prev) => prev.filter((t) => t !== seg.startTime));
     setActiveSegPractice({
       segment: seg,
       questions: questionsInSeg,
@@ -2010,6 +2018,14 @@ export default function InteractiveLearningSuite({
                       <button
                         type="button"
                         onClick={() => {
+                          if (activeSegPractice) {
+                            const targetSec = activeSegPractice.segment.startTime;
+                            const updatedCompleted = Array.from(new Set([...completedCheckpoints, targetSec]));
+                            setCompletedCheckpoints(updatedCompleted);
+                            try {
+                              sessionStorage.setItem(`als_completed_checkpoints_${lessonId}`, JSON.stringify(updatedCompleted));
+                            } catch (e) { }
+                          }
                           setActiveSegPractice(null);
                           if (audioRef.current && audioRef.current.paused) {
                             audioRef.current.play();
@@ -2038,7 +2054,7 @@ export default function InteractiveLearningSuite({
                               : null
                           )
                         }
-                        className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md disabled:opacity-50"
+                        className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md disabled:opacity-50 cursor-pointer"
                       >
                         Xác nhận Đáp án
                       </button>
@@ -2049,17 +2065,25 @@ export default function InteractiveLearningSuite({
                           if (activeSegPractice.currentIndex < activeSegPractice.questions.length - 1) {
                             handleNextSegQuestion();
                           } else {
+                            if (activeSegPractice) {
+                              const targetSec = activeSegPractice.segment.startTime;
+                              const updatedCompleted = Array.from(new Set([...completedCheckpoints, targetSec]));
+                              setCompletedCheckpoints(updatedCompleted);
+                              try {
+                                sessionStorage.setItem(`als_completed_checkpoints_${lessonId}`, JSON.stringify(updatedCompleted));
+                              } catch (e) { }
+                            }
                             setActiveSegPractice(null);
                             if (audioRef.current && audioRef.current.paused) {
                               audioRef.current.play();
                             }
                             showToast(
                               "success",
-                              `🎉 Bạn đã hoàn thành câu hỏi mốc mốc thời gian này!`
+                              `🎉 Bạn đã hoàn thành câu hỏi mốc thời gian này!`
                             );
                           }
                         }}
-                        className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md flex items-center justify-center gap-2"
+                        className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
                       >
                         {activeSegPractice.currentIndex < activeSegPractice.questions.length - 1 ? (
                           <>
@@ -2067,7 +2091,7 @@ export default function InteractiveLearningSuite({
                           </>
                         ) : (
                           <>
-                            🎉 Hoàn thành tất cả ({activeSegPractice.score + (activeSegPractice.selectedOption === q.correct_option_index ? 1 : 0)} / {activeSegPractice.questions.length})
+                            🎉 Hoàn thành ({activeSegPractice.score + (activeSegPractice.selectedOption === q.correct_option_index ? 1 : 0)} / {activeSegPractice.questions.length})
                           </>
                         )}
                       </button>
