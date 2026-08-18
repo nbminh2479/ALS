@@ -71,6 +71,7 @@ interface InteractiveLearningSuiteProps {
   audioRef: React.RefObject<HTMLAudioElement | null>;
   onSeek: (seconds: number) => void;
   quizQuestions: QuizQuestion[];
+  initialAllowSkipQuiz?: boolean;
 }
 
 export default function InteractiveLearningSuite({
@@ -82,6 +83,7 @@ export default function InteractiveLearningSuite({
   audioRef,
   onSeek,
   quizQuestions: initialQuizQuestions,
+  initialAllowSkipQuiz,
 }: InteractiveLearningSuiteProps) {
   const supabase = createClient();
   const { showToast } = useToast();
@@ -345,7 +347,7 @@ export default function InteractiveLearningSuite({
   const [singleCheckpointSec, setSingleCheckpointSec] = useState<number>(30);
 
   // Cấu hình Bỏ qua câu hỏi (Allow Skip Quiz) & Mốc đã hoàn thành (Completed Checkpoints)
-  const [allowSkipQuiz, setAllowSkipQuiz] = useState<boolean>(false);
+  const [allowSkipQuiz, setAllowSkipQuiz] = useState<boolean>(initialAllowSkipQuiz ?? true);
   const [completedCheckpoints, setCompletedCheckpoints] = useState<number[]>([]);
   const [skipCountdown, setSkipCountdown] = useState<number>(30);
   const lastTimeRef = useRef<number>(0);
@@ -374,8 +376,26 @@ export default function InteractiveLearningSuite({
         const cached = localStorage.getItem(`als_skip_quiz_config_${lessonId}`);
         if (cached !== null) {
           setAllowSkipQuiz(JSON.parse(cached));
+        } else if (typeof initialAllowSkipQuiz === "boolean") {
+          setAllowSkipQuiz(initialAllowSkipQuiz);
+          try {
+            localStorage.setItem(`als_skip_quiz_config_${lessonId}`, JSON.stringify(initialAllowSkipQuiz));
+          } catch (e) {}
+        } else {
+          const { data } = await supabase
+            .from("lessons")
+            .select("auto_reply_config")
+            .eq("id", lessonId)
+            .single();
+          if (data?.auto_reply_config && typeof (data.auto_reply_config as any).allow_skip_quiz === "boolean") {
+            const dbVal = (data.auto_reply_config as any).allow_skip_quiz;
+            setAllowSkipQuiz(dbVal);
+            try {
+              localStorage.setItem(`als_skip_quiz_config_${lessonId}`, JSON.stringify(dbVal));
+            } catch (e) {}
+          }
         }
-      } catch (e) {}
+      } catch (e) { }
     };
     fetchLessonSettings();
 
@@ -388,7 +408,7 @@ export default function InteractiveLearningSuite({
     } catch (e) {
       console.error(e);
     }
-  }, [lessonId]);
+  }, [lessonId, initialAllowSkipQuiz]);
 
   const handleToggleAutoplayOnOpen = (enabled: boolean) => {
     setIsAutoplayOnOpen(enabled);
@@ -437,17 +457,39 @@ export default function InteractiveLearningSuite({
     return () => clearInterval(interval);
   }, [activeSegPractice, allowSkipQuiz, audioRef, showToast]);
 
-  const handleToggleAllowSkipQuiz = (enabled: boolean) => {
+  const handleToggleAllowSkipQuiz = async (enabled: boolean) => {
     setAllowSkipQuiz(enabled);
     try {
       localStorage.setItem(`als_skip_quiz_config_${lessonId}`, JSON.stringify(enabled));
       showToast(
         "info",
         enabled
-          ? "🟢 Đã cho phép tự động bỏ qua sau 30s khi tới mốc (Tối ưu người khiếm thị)."
-          : "⚪ Đã cài đặt BẮT BUỘC học viên trả lời câu hỏi khi tới mốc."
+          ? "🟢 Đã BẬT: Cho phép người nghe bỏ qua câu hỏi."
+          : "⚪ Đã TẮT: Bắt buộc người nghe phải trả lời câu hỏi khi tới mốc."
       );
     } catch (e) { }
+
+    if (lessonId) {
+      try {
+        const { data } = await supabase
+          .from("lessons")
+          .select("auto_reply_config")
+          .eq("id", lessonId)
+          .single();
+        const currentConfig = (data?.auto_reply_config as any) || {};
+        await supabase
+          .from("lessons")
+          .update({
+            auto_reply_config: {
+              ...currentConfig,
+              allow_skip_quiz: enabled,
+            },
+          })
+          .eq("id", lessonId);
+      } catch (dbErr) {
+        console.error("Lỗi cập nhật allow_skip_quiz:", dbErr);
+      }
+    }
   };
 
   // SMART SEEK & AUTOMATIC POPUP CHECKPOINT EFFECT
@@ -1536,12 +1578,12 @@ export default function InteractiveLearningSuite({
             {/* THANH GẠT CHO PHÉP BỎ QUA CÂU HỎI & TỰ ĐỘNG BỎ QUA SAU 3S DÀNH CHO NGƯỜI KHIẾM THỊ */}
             <div className="flex items-center justify-between p-3.5 bg-white/10 rounded-2xl border border-white/10">
               <div>
-                <p className="text-xs font-extrabold text-white">Nút "Bỏ qua câu hỏi" & Tự động bỏ qua sau 30s</p>
-                <p className="text-[11px] text-amber-200">Tối ưu đặc biệt cho độc giả Khiếm thị (Tự động ngắt & phát tiếp sau 30s nếu không bấm)</p>
+                <p className="text-xs font-extrabold text-white">Nút "Bỏ qua câu hỏi"</p>
+                <p className="text-[11px] text-amber-200">Cho phép người nghe bỏ qua câu hỏi</p>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-amber-300">
-                  {allowSkipQuiz ? "🟢 Tự Động 30s" : "⚪ Bắt Buộc Trả Lời"}
+                  {allowSkipQuiz ? "🟢 Bật" : "⚪ Tắt"}
                 </span>
                 <button
                   type="button"
@@ -1884,7 +1926,13 @@ export default function InteractiveLearningSuite({
       {activeSegPractice && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/70 backdrop-blur-xs animate-fade-in"
-          onClick={() => setActiveSegPractice(null)}
+          onClick={() => {
+            if (allowSkipQuiz) {
+              setActiveSegPractice(null);
+            } else {
+              showToast("warning", "⚠️ Bài học này bắt buộc bạn phải trả lời câu hỏi mới có thể tiếp tục nghe!");
+            }
+          }}
         >
           <div
             className="bg-white rounded-3xl shadow-2xl p-6 sm:p-8 w-full max-w-xl animate-scale-in space-y-6 border border-indigo-100 relative"
@@ -1899,13 +1947,20 @@ export default function InteractiveLearningSuite({
                   Câu hỏi {activeSegPractice.currentIndex + 1} / {activeSegPractice.questions.length}
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveSegPractice(null)}
-                className="text-gray-400 hover:text-gray-600 p-1"
-              >
-                <XCircle className="w-6 h-6" />
-              </button>
+              {allowSkipQuiz ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveSegPractice(null)}
+                  className="text-gray-400 hover:text-gray-600 p-1 cursor-pointer transition-colors"
+                  title="Bỏ qua câu hỏi"
+                >
+                  <XCircle className="w-6 h-6" />
+                </button>
+              ) : (
+                <span className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-xl shadow-2xs">
+                  🔒 Bắt buộc trả lời
+                </span>
+              )}
             </div>
 
             {/* Thẻ câu hỏi hiện tại */}
@@ -1962,9 +2017,9 @@ export default function InteractiveLearningSuite({
                           showToast("info", "⏩ Đã bỏ qua câu hỏi mốc thời gian này!");
                         }}
                         className="px-4 py-3 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 rounded-2xl text-xs font-extrabold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer"
-                        title="Tự động phát tiếp sau 3s dành riêng hỗ trợ học viên khiếm thị"
+                        title="Bỏ qua câu hỏi mốc này"
                       >
-                        <span className="animate-pulse">⚡</span> ⏩ Tự động bỏ qua ({skipCountdown}s)
+                        <span className="animate-pulse">⚡</span> ⏩ Bỏ qua ({skipCountdown}s)
                       </button>
                     )}
 

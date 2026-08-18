@@ -57,6 +57,7 @@ export default function UploadLessonPage() {
 
   // States cho bài kiểm tra trắc nghiệm & mốc thời gian
   const [hasQuiz, setHasQuiz] = useState(false);
+  const [allowSkipQuiz, setAllowSkipQuiz] = useState(true);
   const [quizQuestions, setQuizQuestions] = useState<QuizQuestionInput[]>([]);
   const [expandedQuestionIdx, setExpandedQuestionIdx] = useState<number | null>(0);
   const [filterMode, setFilterMode] = useState<"all" | "assigned" | "unassigned">("all");
@@ -511,7 +512,6 @@ export default function UploadLessonPage() {
     // is_community_only removed
     const isCommunityOnly = false;
     const isSeekDisabled = fd.get("is_seek_disabled") === "on";
-    const allowSkipQuiz = fd.get("allow_skip_quiz") === "on";
 
     if (!title) {
       showToast("warning", "Vui lòng nhập tiêu đề bài học");
@@ -601,7 +601,7 @@ export default function UploadLessonPage() {
         return;
       }
 
-      if (newLesson?.id && hasQuiz) {
+      if (newLesson?.id) {
         try {
           localStorage.setItem(`als_skip_quiz_config_${newLesson.id}`, JSON.stringify(allowSkipQuiz));
         } catch (e) { }
@@ -899,7 +899,13 @@ export default function UploadLessonPage() {
                 <div className="space-y-4 animate-fade-in">
                   {/* TÙY CHỌN TỰ ĐỘNG CHUYỂN MỐC / BỎ QUA TRẮC NGHIỆM (TỐI ƯU KHIẾM THỊ) */}
                   <label className="flex items-center gap-3 p-3.5 bg-emerald-50/70 rounded-2xl border border-emerald-200/80 cursor-pointer hover:bg-emerald-100/60 transition-colors shadow-2xs">
-                    <input type="checkbox" name="allow_skip_quiz" defaultChecked className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 border-gray-300" />
+                    <input
+                      type="checkbox"
+                      name="allow_skip_quiz"
+                      checked={allowSkipQuiz}
+                      onChange={(e) => setAllowSkipQuiz(e.target.checked)}
+                      className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 border-gray-300 cursor-pointer"
+                    />
                     <div>
                       <p className="text-xs font-extrabold text-emerald-950 flex items-center gap-1">
                         Cho phép bỏ qua trắc nghiệm

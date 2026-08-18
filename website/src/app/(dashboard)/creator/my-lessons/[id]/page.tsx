@@ -735,6 +735,11 @@ export default function AudioDetailUniqueStylePage() {
               audioRef={audioRef}
               onSeek={handleSeek}
               quizQuestions={quizQuestions}
+              initialAllowSkipQuiz={
+                typeof lesson?.auto_reply_config?.allow_skip_quiz === "boolean"
+                  ? lesson.auto_reply_config.allow_skip_quiz
+                  : true
+              }
             />
           )}
 
