@@ -904,7 +904,7 @@ export default function UploadLessonPage() {
                       <p className="text-xs font-extrabold text-emerald-950 flex items-center gap-1">
                         Cho phép bỏ qua trắc nghiệm
                       </p>
-                      <p className="text-[11px] text-emerald-700">Nếu bỏ chọn: Bắt buộc học viên phải chọn đáp án đúng mới cho phát tiếp</p>
+                      <p className="text-[11px] text-emerald-700">Nếu bỏ chọn: Bắt buộc học viên phải chọn đáp án mới cho phát tiếp</p>
                     </div>
                   </label>
 
