@@ -597,6 +597,12 @@ export default function UploadLessonPage() {
         return;
       }
 
+      if (newLesson?.id && hasQuiz) {
+        try {
+          localStorage.setItem(`als_skip_quiz_config_${newLesson.id}`, JSON.stringify(allowSkipQuiz));
+        } catch (e) {}
+      }
+
       // Tự động giao bài học vừa tạo làm Chặng Lộ trình cho Cộng đồng nếu được chọn
       if (addToCommunityMission && newLesson?.id) {
         try {
@@ -805,16 +811,6 @@ export default function UploadLessonPage() {
                 </div>
               </label>
 
-              <label className="flex items-center gap-3 p-3 bg-emerald-50/60 rounded-xl border border-emerald-100 cursor-pointer hover:bg-emerald-100/50 transition-colors">
-                <input type="checkbox" name="allow_skip_quiz" defaultChecked className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 border-gray-300" />
-                <div>
-                  <p className="text-xs font-extrabold text-emerald-900 flex items-center gap-1">
-                    ⚡ Tự động chuyển mốc / Bỏ qua trắc nghiệm sau 30s (Tối ưu người khiếm thị)
-                  </p>
-                  <p className="text-[11px] text-emerald-700">Nếu bỏ chọn: Bắt buộc học viên phải chọn đáp án đúng mới cho phát tiếp</p>
-                </div>
-              </label>
-
               {/* TỰ ĐỘNG GÁN VÀO LỘ TRÌNH CỘNG ĐỒNG */}
               <div className="p-3 bg-indigo-50/60 rounded-xl border border-indigo-100 space-y-2">
                 <label className="flex items-center gap-3 cursor-pointer">
@@ -893,6 +889,17 @@ export default function UploadLessonPage() {
 
               {hasQuiz && (
                 <div className="space-y-4 animate-fade-in">
+                  {/* TÙY CHỌN TỰ ĐỘNG CHUYỂN MỐC / BỎ QUA TRẮC NGHIỆM (TỐI ƯU KHIẾM THỊ) */}
+                  <label className="flex items-center gap-3 p-3.5 bg-emerald-50/70 rounded-2xl border border-emerald-200/80 cursor-pointer hover:bg-emerald-100/60 transition-colors shadow-2xs">
+                    <input type="checkbox" name="allow_skip_quiz" defaultChecked className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 border-gray-300" />
+                    <div>
+                      <p className="text-xs font-extrabold text-emerald-950 flex items-center gap-1">
+                        ⚡ Tự động chuyển mốc / Bỏ qua trắc nghiệm sau 30s (Tối ưu người khiếm thị)
+                      </p>
+                      <p className="text-[11px] text-emerald-700">Nếu bỏ chọn: Bắt buộc học viên phải chọn đáp án đúng mới cho phát tiếp</p>
+                    </div>
+                  </label>
+
                   {/* KHUNG TẠO MỐC THỜI GIAN & GÁN CỤM CÂU HỎI VÀO MỐC */}
                   <div className="p-5 rounded-2xl bg-gradient-to-br from-indigo-900 via-indigo-800 to-slate-900 text-white space-y-4 shadow-md">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/10 pb-3">
