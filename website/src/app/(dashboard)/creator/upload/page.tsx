@@ -587,6 +587,10 @@ export default function UploadLessonPage() {
           is_hidden: isHidden,
           is_community_only: isCommunityOnly,
           is_seek_disabled: isSeekDisabled,
+          auto_reply_config: {
+            allow_skip_quiz: allowSkipQuiz,
+            isAutoReplyEnabled: false,
+          },
         })
         .select("id")
         .single();
