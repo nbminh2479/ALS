@@ -757,13 +757,61 @@ Trả về kết quả ĐÚNG định dạng JSON sau:
 
   for (const model of MODELS) {
     try {
+      const configObj: any = { 
+        responseMimeType: "application/json",
+        maxOutputTokens: 4096,
+      };
+
+      if (action === "seo_enhancer") {
+        configObj.responseSchema = {
+          type: Type.OBJECT,
+          properties: {
+            action: { type: Type.STRING },
+            viral_titles: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING }
+            },
+            optimized_description: { type: Type.STRING },
+            hashtags: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING }
+            },
+            creator_tips: { type: Type.STRING }
+          },
+          required: ['action', 'viral_titles', 'optimized_description', 'hashtags']
+        };
+      } else if (action === "audio_stats_summary") {
+        configObj.responseSchema = {
+          type: Type.OBJECT,
+          properties: {
+            action: { type: Type.STRING },
+            metadata_summary: {
+              type: Type.OBJECT,
+              properties: {
+                total_views: { type: Type.STRING },
+                total_comments: { type: Type.STRING },
+                avg_rating: { type: Type.STRING },
+                highlight_comments: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING }
+                }
+              },
+              required: ['total_views', 'total_comments', 'avg_rating', 'highlight_comments']
+            },
+            actionable_insights: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING }
+            },
+            creator_tips: { type: Type.STRING }
+          },
+          required: ['action', 'metadata_summary', 'actionable_insights']
+        };
+      }
+
       const response = await ai.models.generateContent({
         model,
         contents: prompt,
-        config: { 
-          responseMimeType: "application/json",
-          maxOutputTokens: 4096,
-        },
+        config: configObj,
       });
 
       const text = response.text;

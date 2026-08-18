@@ -148,8 +148,9 @@ export default function InteractiveLearningSuite({
   };
 
   // --- 3. STATE AI CREATOR AGENT & TRẢ LỜI BÌNH LUẬN TỰ ĐỘNG ---
-  const [creatorAgentResult, setCreatorAgentResult] = useState<any>(null);
-  const [isAgentRunning, setIsAgentRunning] = useState(false);
+  const [audioStatsResult, setAudioStatsResult] = useState<any>(null);
+  const [seoEnhancerResult, setSeoEnhancerResult] = useState<any>(null);
+  const [runningAgentAction, setRunningAgentAction] = useState<string | null>(null);
 
   // Cấu hình Chế độ Trả Lời Bình Luận Tự Động (Bật/Tắt, Delay & Mẫu câu sẵn)
   const [isAutoReplyEnabled, setIsAutoReplyEnabled] = useState(false);
@@ -300,8 +301,7 @@ export default function InteractiveLearningSuite({
   const [activeCreatorSubTab, setActiveCreatorSubTab] = useState<"auto_reply_config" | "audio_stats_summary" | "seo_enhancer">("auto_reply_config");
 
   const handleRunCreatorAgent = async (agentAction: "audio_stats_summary" | "analyze_audience_quiz" | "seo_enhancer") => {
-    setIsAgentRunning(true);
-    setCreatorAgentResult(null);
+    setRunningAgentAction(agentAction);
 
     try {
       const res = await fetch("/api/lessons/ai-tutor", {
@@ -323,14 +323,18 @@ export default function InteractiveLearningSuite({
 
       if (data.agentResult) {
         const result = data.agentResult;
-        setCreatorAgentResult(result);
+        if (agentAction === "audio_stats_summary") {
+          setAudioStatsResult(result);
+        } else if (agentAction === "seo_enhancer") {
+          setSeoEnhancerResult(result);
+        }
 
-        showToast("success", "🎉 AI hỗ trợ đã xuất báo cáo JSON thành công!");
+        showToast("success", "🎉 AI hỗ trợ đã xuất dữ liệu thành công!");
       }
     } catch (err: any) {
       showToast("error", err.message || "Lỗi xử lý yêu cầu với AI Creator Agent");
     } finally {
-      setIsAgentRunning(false);
+      setRunningAgentAction(null);
     }
   };
 
@@ -1118,7 +1122,6 @@ export default function InteractiveLearningSuite({
               <h3 className="text-sm font-extrabold text-gray-900 mt-1 flex items-center gap-1.5">
                 <Bot className="w-4 h-4 text-amber-600" /> AI hỗ trợ thống kê và tối ưu kênh
               </h3>
-
             </div>
           </div>
 
@@ -1145,7 +1148,7 @@ export default function InteractiveLearningSuite({
             <button
               onClick={() => {
                 setActiveCreatorSubTab("audio_stats_summary");
-                if (!creatorAgentResult || creatorAgentResult.action !== "audio_stats_summary") {
+                if (!audioStatsResult && runningAgentAction !== "audio_stats_summary") {
                   handleRunCreatorAgent("audio_stats_summary");
                 }
               }}
@@ -1168,7 +1171,7 @@ export default function InteractiveLearningSuite({
             <button
               onClick={() => {
                 setActiveCreatorSubTab("seo_enhancer");
-                if (!creatorAgentResult || creatorAgentResult.action !== "seo_enhancer") {
+                if (!seoEnhancerResult && runningAgentAction !== "seo_enhancer") {
                   handleRunCreatorAgent("seo_enhancer");
                 }
               }}
@@ -1305,117 +1308,170 @@ export default function InteractiveLearningSuite({
             </div>
           )}
 
-          {/* Loading Indicator */}
-          {isAgentRunning && activeCreatorSubTab !== "auto_reply_config" && (
-            <div className="p-8 text-center bg-gray-50 rounded-3xl border border-dashed border-gray-200 space-y-2">
-              <Loader2 className="w-8 h-8 text-amber-500 animate-spin mx-auto" />
-              <p className="text-xs font-bold text-gray-700">AI hỗ trợ đang xử lý...</p>
-              <p className="text-[11px] text-gray-400">Đang tổng hợp dữ liệu Metadata audio</p>
-            </div>
-          )}
-
           {/* 2. GIAO DIỆN SUB-TAB 2: THỐNG KÊ METADATA AUDIO & BÌNH LUẬN NỔI BẬT */}
-          {activeCreatorSubTab === "audio_stats_summary" && creatorAgentResult?.metadata_summary && (
-            <div className="p-4 rounded-2xl bg-white border border-emerald-100 shadow-sm space-y-4 animate-fade-in">
-              <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
-                <h4 className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-emerald-600" /> Báo Cáo Thống Kê Metadata Audio Hiện Tại
-                </h4>
-                <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg">
-                  Chỉ số thực tế bài đọc
-                </span>
-              </div>
-
-              {/* 3 Thẻ Chỉ số Metadata cốt lõi (Lượt nghe, Bình luận, Đánh giá) */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-100 space-y-1">
-                  <p className="text-[10px] font-extrabold text-indigo-600 uppercase tracking-wider">🎧 Lượt Nghe / Xem</p>
-                  <p className="text-lg font-black text-indigo-950">{creatorAgentResult.metadata_summary.total_views}</p>
-                  <p className="text-[10px] text-indigo-600/80 font-medium">Tổng lượt học viên đã nghe</p>
+          {activeCreatorSubTab === "audio_stats_summary" && (
+            <div>
+              {runningAgentAction === "audio_stats_summary" ? (
+                <div className="p-8 text-center bg-gray-50 rounded-3xl border border-dashed border-gray-200 space-y-2">
+                  <Loader2 className="w-8 h-8 text-emerald-500 animate-spin mx-auto" />
+                  <p className="text-xs font-bold text-gray-700">AI hỗ trợ đang phân tích thống kê...</p>
+                  <p className="text-[11px] text-gray-400">Đang tổng hợp số liệu Metadata (lượt nghe, bình luận, đánh giá thực tế)</p>
                 </div>
-
-                <div className="p-3.5 rounded-2xl bg-purple-50/70 border border-purple-100 space-y-1">
-                  <p className="text-[10px] font-extrabold text-purple-600 uppercase tracking-wider">💬 Tổng Bình Luận</p>
-                  <p className="text-lg font-black text-purple-950">{creatorAgentResult.metadata_summary.total_comments}</p>
-                  <p className="text-[10px] text-purple-600/80 font-medium">Mật độ tương tác cao</p>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-100 space-y-1">
-                  <p className="text-[10px] font-extrabold text-amber-700 uppercase tracking-wider">⭐ Đánh Giá Trung Bình</p>
-                  <p className="text-lg font-black text-amber-950">{creatorAgentResult.metadata_summary.avg_rating}</p>
-                  <p className="text-[10px] text-amber-700/80 font-medium">Độc giả hài lòng xuất sắc</p>
-                </div>
-              </div>
-
-              {/* Danh sách Bình Luận Nổi Bật Tiêu Biểu */}
-              {creatorAgentResult.metadata_summary.highlight_comments && (
-                <div className="space-y-2 pt-1">
-                  <p className="text-[11px] font-extrabold text-gray-800 flex items-center gap-1.5">
-                    💬 Bình Luận Nổi Bật Tiêu Biểu Từ Học Viên:
-                  </p>
-                  <div className="space-y-2">
-                    {creatorAgentResult.metadata_summary.highlight_comments.map((comment: string, idx: number) => (
-                      <div key={idx} className="p-3 bg-gray-50 rounded-xl text-xs flex items-start gap-2 border border-gray-100">
-                        <span className="text-[11px] text-amber-500 font-extrabold mt-0.5">💬</span>
-                        <p className="text-xs text-gray-800 font-medium italic">"{comment}"</p>
-                      </div>
-                    ))}
+              ) : audioStatsResult?.metadata_summary ? (
+                <div className="p-4 rounded-2xl bg-white border border-emerald-100 shadow-sm space-y-4 animate-fade-in">
+                  <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+                    <h4 className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-emerald-600" /> Báo Cáo Thống Kê Metadata Audio Hiện Tại
+                    </h4>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleRunCreatorAgent("audio_stats_summary")}
+                        className="text-[10px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg border border-emerald-200 flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" /> Cập nhật
+                      </button>
+                      <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg">
+                        Chỉ số thực tế bài đọc
+                      </span>
+                    </div>
                   </div>
-                </div>
-              )}
 
-              {/* 3 Gợi ý Chiến Lược Phát Triển Kênh Từ AI */}
-              {creatorAgentResult.actionable_insights && (
-                <div className="pt-2 space-y-2 border-t border-gray-100">
-                  <p className="text-[11px] font-extrabold text-emerald-900 flex items-center gap-1.5">
-                    💡 Gợi Ý AI Định Hướng Phát Triển Kênh:
-                  </p>
-                  <div className="space-y-1.5">
-                    {creatorAgentResult.actionable_insights.map((insight: string, iIdx: number) => (
-                      <div key={iIdx} className="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-100 text-xs flex items-start gap-2">
-                        <span className="text-emerald-600 font-bold text-xs mt-0.5">✓</span>
-                        <span className="text-emerald-950 font-medium leading-relaxed">{insight}</span>
-                      </div>
-                    ))}
+                  {/* 3 Thẻ Chỉ số Metadata cốt lõi (Lượt nghe, Bình luận, Đánh giá) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-100 space-y-1">
+                      <p className="text-[10px] font-extrabold text-indigo-600 uppercase tracking-wider">🎧 Lượt Nghe / Xem</p>
+                      <p className="text-lg font-black text-indigo-950">{audioStatsResult.metadata_summary.total_views}</p>
+                      <p className="text-[10px] text-indigo-600/80 font-medium">Tổng lượt học viên đã nghe</p>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-purple-50/70 border border-purple-100 space-y-1">
+                      <p className="text-[10px] font-extrabold text-purple-600 uppercase tracking-wider">💬 Tổng Bình Luận</p>
+                      <p className="text-lg font-black text-purple-950">{audioStatsResult.metadata_summary.total_comments}</p>
+                      <p className="text-[10px] text-purple-600/80 font-medium">Mật độ tương tác cao</p>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-100 space-y-1">
+                      <p className="text-[10px] font-extrabold text-amber-700 uppercase tracking-wider">⭐ Đánh Giá Trung Bình</p>
+                      <p className="text-lg font-black text-amber-950">{audioStatsResult.metadata_summary.avg_rating}</p>
+                      <p className="text-[10px] text-amber-700/80 font-medium">Độc giả hài lòng xuất sắc</p>
+                    </div>
                   </div>
+
+                  {/* Danh sách Bình Luận Nổi Bật Tiêu Biểu */}
+                  {audioStatsResult.metadata_summary.highlight_comments && (
+                    <div className="space-y-2 pt-1">
+                      <p className="text-[11px] font-extrabold text-gray-800 flex items-center gap-1.5">
+                        💬 Bình Luận Nổi Bật Tiêu Biểu Từ Học Viên:
+                      </p>
+                      <div className="space-y-2">
+                        {audioStatsResult.metadata_summary.highlight_comments.map((comment: string, idx: number) => (
+                          <div key={idx} className="p-3 bg-gray-50 rounded-xl text-xs flex items-start gap-2 border border-gray-100">
+                            <span className="text-[11px] text-amber-500 font-extrabold mt-0.5">💬</span>
+                            <p className="text-xs text-gray-800 font-medium italic">"{comment}"</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3 Gợi ý Chiến Lược Phát Triển Kênh Từ AI */}
+                  {audioStatsResult.actionable_insights && (
+                    <div className="pt-2 space-y-2 border-t border-gray-100">
+                      <p className="text-[11px] font-extrabold text-emerald-900 flex items-center gap-1.5">
+                        💡 Gợi Ý AI Định Hướng Phát Triển Kênh:
+                      </p>
+                      <div className="space-y-1.5">
+                        {audioStatsResult.actionable_insights.map((insight: string, iIdx: number) => (
+                          <div key={iIdx} className="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-100 text-xs flex items-start gap-2">
+                            <span className="text-emerald-600 font-bold text-xs mt-0.5">✓</span>
+                            <span className="text-emerald-950 font-medium leading-relaxed">{insight}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-6 text-center bg-gray-50 rounded-2xl border border-dashed border-gray-200 space-y-3">
+                  <Sparkles className="w-8 h-8 text-emerald-600 mx-auto opacity-70" />
+                  <p className="text-xs font-bold text-gray-700">Chưa tải dữ liệu thống kê Metadata</p>
+                  <button
+                    type="button"
+                    onClick={() => handleRunCreatorAgent("audio_stats_summary")}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold transition-all cursor-pointer shadow-sm"
+                  >
+                    📊 Bắt đầu Phân Tích Thống Kê
+                  </button>
                 </div>
               )}
             </div>
           )}
 
           {/* 3. GIAO DIỆN SUB-TAB 3: TỐI ƯU SEO & TIÊU ĐỀ VIRAL */}
-          {activeCreatorSubTab === "seo_enhancer" && creatorAgentResult?.viral_titles && (
-            <div className="p-4 rounded-2xl bg-white border border-purple-100 shadow-sm space-y-4 animate-fade-in">
-              <h4 className="text-xs font-extrabold text-purple-950 flex items-center gap-1.5 border-b border-purple-100 pb-2">
-                <Award className="w-4 h-4 text-purple-600" /> Tiêu Đề & Mô Tả Gợi Ý Từ AI Agent
-              </h4>
-
-              <div className="space-y-2">
-                <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                  Click vào tiêu đề để tự động sao chép:
-                </p>
-                {creatorAgentResult.viral_titles.map((title: string, tIdx: number) => (
-                  <div
-                    key={tIdx}
-                    onClick={() => {
-                      navigator.clipboard.writeText(title);
-                      showToast("success", "Đã sao chép tiêu đề!");
-                    }}
-                    className="p-3 bg-purple-50/60 hover:bg-purple-100/60 rounded-xl border border-purple-100 text-xs font-bold text-purple-950 cursor-pointer transition-all flex items-center justify-between"
-                  >
-                    <span>{tIdx + 1}. {title}</span>
-                    <span className="text-[10px] text-purple-600 bg-white px-2 py-0.5 rounded shadow-xs">Sao chép</span>
+          {activeCreatorSubTab === "seo_enhancer" && (
+            <div>
+              {runningAgentAction === "seo_enhancer" ? (
+                <div className="p-8 text-center bg-gray-50 rounded-3xl border border-dashed border-gray-200 space-y-2">
+                  <Loader2 className="w-8 h-8 text-purple-500 animate-spin mx-auto" />
+                  <p className="text-xs font-bold text-gray-700">AI Agent đang tối ưu SEO & Tiêu đề...</p>
+                  <p className="text-[11px] text-gray-400">Đang gợi ý 3 tiêu đề Viral thu hút và bộ hashtag thịnh hành</p>
+                </div>
+              ) : seoEnhancerResult?.viral_titles ? (
+                <div className="p-4 rounded-2xl bg-white border border-purple-100 shadow-sm space-y-4 animate-fade-in">
+                  <div className="flex items-center justify-between border-b border-purple-100 pb-2">
+                    <h4 className="text-xs font-extrabold text-purple-950 flex items-center gap-1.5">
+                      <Award className="w-4 h-4 text-purple-600" /> Tiêu Đề & Mô Tả Gợi Ý Từ AI Agent
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => handleRunCreatorAgent("seo_enhancer")}
+                      className="text-[10px] font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 px-2.5 py-1 rounded-lg border border-purple-200 flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" /> Gợi ý mới
+                    </button>
                   </div>
-                ))}
-              </div>
 
-              {creatorAgentResult.hashtags && (
-                <div className="flex flex-wrap gap-1.5 pt-2">
-                  {creatorAgentResult.hashtags.map((tag: string, hIdx: number) => (
-                    <span key={hIdx} className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg">
-                      {tag}
-                    </span>
-                  ))}
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                      Click vào tiêu đề để tự động sao chép:
+                    </p>
+                    {seoEnhancerResult.viral_titles.map((title: string, tIdx: number) => (
+                      <div
+                        key={tIdx}
+                        onClick={() => {
+                          navigator.clipboard.writeText(title);
+                          showToast("success", "Đã sao chép tiêu đề!");
+                        }}
+                        className="p-3 bg-purple-50/60 hover:bg-purple-100/60 rounded-xl border border-purple-100 text-xs font-bold text-purple-950 cursor-pointer transition-all flex items-center justify-between"
+                      >
+                        <span>{tIdx + 1}. {title}</span>
+                        <span className="text-[10px] text-purple-600 bg-white px-2 py-0.5 rounded shadow-xs">Sao chép</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {seoEnhancerResult.hashtags && (
+                    <div className="flex flex-wrap gap-1.5 pt-2">
+                      {seoEnhancerResult.hashtags.map((tag: string, hIdx: number) => (
+                        <span key={hIdx} className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg">
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-6 text-center bg-gray-50 rounded-2xl border border-dashed border-gray-200 space-y-3">
+                  <Award className="w-8 h-8 text-purple-600 mx-auto opacity-70" />
+                  <p className="text-xs font-bold text-gray-700">Chưa có gợi ý tối ưu SEO & Tiêu đề</p>
+                  <button
+                    type="button"
+                    onClick={() => handleRunCreatorAgent("seo_enhancer")}
+                    className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-extrabold transition-all cursor-pointer shadow-sm"
+                  >
+                    🏷️ Tạo Gợi Ý Tiêu Đề & Hashtag SEO
+                  </button>
                 </div>
               )}
             </div>
