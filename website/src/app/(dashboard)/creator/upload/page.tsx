@@ -902,7 +902,7 @@ export default function UploadLessonPage() {
                     <input type="checkbox" name="allow_skip_quiz" defaultChecked className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 border-gray-300" />
                     <div>
                       <p className="text-xs font-extrabold text-emerald-950 flex items-center gap-1">
-                        ⚡ Tự động chuyển mốc / Bỏ qua trắc nghiệm sau 30s (Tối ưu người khiếm thị)
+                        Cho phép bỏ qua trắc nghiệm
                       </p>
                       <p className="text-[11px] text-emerald-700">Nếu bỏ chọn: Bắt buộc học viên phải chọn đáp án đúng mới cho phát tiếp</p>
                     </div>
