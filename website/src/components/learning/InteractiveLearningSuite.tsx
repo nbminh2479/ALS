@@ -346,21 +346,8 @@ export default function InteractiveLearningSuite({
   const totalAudioSec = duration > 0 ? Math.floor(duration) : 180;
   const [singleCheckpointSec, setSingleCheckpointSec] = useState<number>(30);
 
-  // Cấu hình Bỏ qua câu hỏi (Allow Skip Quiz) & Mốc đã hoàn thành (Completed Checkpoints)
+  // Cấu hình Bỏ qua câu hỏi (Allow Skip Quiz)
   const [allowSkipQuiz, setAllowSkipQuiz] = useState<boolean>(initialAllowSkipQuiz ?? true);
-  const [completedCheckpoints, setCompletedCheckpoints] = useState<number[]>([]);
-  const [skipCountdown, setSkipCountdown] = useState<number>(30);
-  const lastTimeRef = useRef<number>(0);
-
-  // State Trải nghiệm Quiz Nối Tiếp Trong Phân Đoạn
-  const [activeSegPractice, setActiveSegPractice] = useState<{
-    segment: AudioSegmentSlot;
-    questions: QuizQuestion[];
-    currentIndex: number;
-    selectedOption: number | null;
-    isSubmitted: boolean;
-    score: number;
-  } | null>(null);
 
   // Danh sách các mốc thời gian hiển thị câu hỏi trắc nghiệm đã tạo
   const [segments, setSegments] = useState<AudioSegmentSlot[]>([]);
@@ -400,9 +387,6 @@ export default function InteractiveLearningSuite({
     fetchLessonSettings();
 
     try {
-      const savedCompleted = sessionStorage.getItem(`als_completed_checkpoints_${lessonId}`);
-      if (savedCompleted) setCompletedCheckpoints(JSON.parse(savedCompleted));
-
       const savedAutoplay = localStorage.getItem(`als_autoplay_on_open`);
       if (savedAutoplay !== null) setIsAutoplayOnOpen(JSON.parse(savedAutoplay));
     } catch (e) {
@@ -422,40 +406,6 @@ export default function InteractiveLearningSuite({
       );
     } catch (e) { }
   };
-
-  // ĐẾM NGƯỢC 30S TỰ ĐỘNG BỎ QUA - ĐẶC BIỆT TỐI ƯU HỖ TRỢ HỌC VIÊN KHIẾM THỊ
-  useEffect(() => {
-    if (!activeSegPractice || !allowSkipQuiz) {
-      setSkipCountdown(30);
-      return;
-    }
-
-    // Nếu học viên đã chọn đáp án hoặc đã gửi -> Dừng đếm ngược tự động
-    if (activeSegPractice.selectedOption !== null || activeSegPractice.isSubmitted) {
-      return;
-    }
-
-    setSkipCountdown(30);
-    const interval = setInterval(() => {
-      setSkipCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          // Tự động bỏ qua sau 30s & phát tiếp audio!
-          setActiveSegPractice(null);
-          if (audioRef.current && audioRef.current.paused) {
-            audioRef.current.play();
-          }
-          setTimeout(() => {
-            showToast("info", "⚡ Tự động bỏ qua câu hỏi sau 30s (Tối ưu cho người khiếm thị)");
-          }, 0);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [activeSegPractice, allowSkipQuiz, audioRef, showToast]);
 
   const handleToggleAllowSkipQuiz = async (enabled: boolean) => {
     setAllowSkipQuiz(enabled);
@@ -487,69 +437,6 @@ export default function InteractiveLearningSuite({
       }
     }
   };
-
-  // SMART SEEK & AUTOMATIC POPUP CHECKPOINT EFFECT
-  useEffect(() => {
-    if (segments.length === 0 || quizQuestions.length === 0) {
-      lastTimeRef.current = currentTime;
-      return;
-    }
-
-    const prevTime = lastTimeRef.current;
-    lastTimeRef.current = currentTime;
-
-    // 1. Tự động mở lại mốc checkpoint nếu người nghe tua ngược lại trước mốc (currentTime < targetSec - 1s)
-    for (const seg of segments) {
-      if (currentTime < seg.startTime - 1) {
-        if (completedCheckpoints.includes(seg.startTime)) {
-          setCompletedCheckpoints((prev) => prev.filter((t) => t !== seg.startTime));
-        }
-      }
-    }
-
-    // Nếu đang mở popup trắc nghiệm thì không can thiệp
-    if (activeSegPractice !== null) {
-      return;
-    }
-
-    // 2. Quét các mốc thời gian để tự động bật trắc nghiệm khi audio nghe tới mốc
-    for (const seg of segments) {
-      const targetSec = seg.startTime;
-      const questionsInSeg = quizQuestions.filter(
-        (q) => typeof q.timestamp_seconds === "number" && Math.abs(q.timestamp_seconds - targetSec) <= 1
-      );
-
-      if (questionsInSeg.length === 0) continue;
-
-      // Đã chạm hoặc tua qua mốc targetSec
-      const isReached =
-        (prevTime < targetSec && currentTime >= targetSec) ||
-        (Math.abs(currentTime - targetSec) <= 0.8 && prevTime < targetSec);
-
-      if (isReached) {
-        const isAlreadyDone = completedCheckpoints.includes(targetSec);
-
-        if (isAlreadyDone) {
-          break;
-        } else {
-          // Tạm dừng audio & Bật popup trắc nghiệm ngay lập tức!
-          if (audioRef.current && !audioRef.current.paused) {
-            audioRef.current.pause();
-          }
-
-          setActiveSegPractice({
-            segment: seg,
-            questions: questionsInSeg,
-            currentIndex: 0,
-            selectedOption: null,
-            isSubmitted: false,
-            score: 0,
-          });
-          break;
-        }
-      }
-    }
-  }, [currentTime, segments, quizQuestions, completedCheckpoints, lessonId, audioRef, activeSegPractice]);
 
   useEffect(() => {
     setQuizQuestions(initialQuizQuestions || []);
@@ -1078,57 +965,6 @@ export default function InteractiveLearningSuite({
     } finally {
       setIsDeletingQuestion(false);
       setQuestionToDelete(null);
-    }
-  };
-
-  // Bắt đầu Luyện tập Quiz Nối Tiếp Trong Phân Đoạn
-  const startSegmentPractice = (seg: AudioSegmentSlot) => {
-    const questionsInSeg = quizQuestions.filter(
-      (q) =>
-        typeof q.timestamp_seconds === "number" &&
-        Math.abs(q.timestamp_seconds - seg.startTime) <= 2
-    );
-
-    if (questionsInSeg.length === 0) {
-      showToast("warning", "Mốc thời gian này chưa có câu hỏi nào!");
-      return;
-    }
-
-    if (audioRef.current && !audioRef.current.paused) {
-      audioRef.current.pause();
-    }
-
-    onSeek(seg.startTime);
-    setCompletedCheckpoints((prev) => prev.filter((t) => t !== seg.startTime));
-    setActiveSegPractice({
-      segment: seg,
-      questions: questionsInSeg,
-      currentIndex: 0,
-      selectedOption: null,
-      isSubmitted: false,
-      score: 0,
-    });
-  };
-
-  const handleNextSegQuestion = () => {
-    if (!activeSegPractice) return;
-
-    if (activeSegPractice.currentIndex < activeSegPractice.questions.length - 1) {
-      setActiveSegPractice((prev) =>
-        prev
-          ? {
-            ...prev,
-            currentIndex: prev.currentIndex + 1,
-            selectedOption: null,
-            isSubmitted: false,
-          }
-          : null
-      );
-    } else {
-      showToast(
-        "success",
-        `🎉 Bạn đã hoàn thành xuất sắc tất cả ${activeSegPractice.questions.length} câu hỏi trong mốc này!`
-      );
     }
   };
 
@@ -1750,10 +1586,12 @@ export default function InteractiveLearningSuite({
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => startSegmentPractice(seg)}
-                            disabled={questionsInSeg.length === 0}
-                            className="p-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 rounded-xl text-xs font-bold transition-colors flex items-center gap-1"
-                            title="Luyện tập trắc nghiệm nối tiếp cho phân đoạn này"
+                            onClick={() => {
+                              onSeek(seg.startTime);
+                              showToast("info", `📍 Đã tua audio đến mốc ${formatSec(seg.startTime)}`);
+                            }}
+                            className="p-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-xl text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer"
+                            title="Tua phát audio đến mốc thời gian này"
                           >
                             <Play className="w-3.5 h-3.5 fill-emerald-600 text-emerald-600" />
                           </button>
@@ -1927,180 +1765,6 @@ export default function InteractiveLearningSuite({
               </div>
             </div>
           )}
-        </div>
-      )}
-
-      {/* MODAL TRẢI NGHIỆM TRẮC NGHIỆM NỐI TIẾP TRONG PHÂN ĐOẠN (PROGRESSIVE QUIZ) */}
-      {activeSegPractice && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/70 backdrop-blur-xs animate-fade-in"
-          onClick={() => {
-            if (allowSkipQuiz) {
-              setActiveSegPractice(null);
-            } else {
-              showToast("warning", "⚠️ Bài học này bắt buộc bạn phải trả lời câu hỏi mới có thể tiếp tục nghe!");
-            }
-          }}
-        >
-          <div
-            className="bg-white rounded-3xl shadow-2xl p-6 sm:p-8 w-full max-w-xl animate-scale-in space-y-6 border border-indigo-100 relative"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b pb-3 border-gray-100">
-              <div>
-                <span className="text-[10px] font-bold bg-indigo-600 text-white px-2.5 py-0.5 rounded-md">
-                  Luyện tập trắc nghiệm Mốc thời gian ({formatSec(activeSegPractice.segment.startTime)})
-                </span>
-                <h3 className="text-base font-extrabold text-gray-900 mt-1">
-                  Câu hỏi {activeSegPractice.currentIndex + 1} / {activeSegPractice.questions.length}
-                </h3>
-              </div>
-              {allowSkipQuiz ? (
-                <button
-                  type="button"
-                  onClick={() => setActiveSegPractice(null)}
-                  className="text-gray-400 hover:text-gray-600 p-1 cursor-pointer transition-colors"
-                  title="Bỏ qua câu hỏi"
-                >
-                  <XCircle className="w-6 h-6" />
-                </button>
-              ) : (
-                <span className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-xl shadow-2xs">
-                  🔒 Bắt buộc trả lời
-                </span>
-              )}
-            </div>
-
-            {/* Thẻ câu hỏi hiện tại */}
-            {(() => {
-              const q = activeSegPractice.questions[activeSegPractice.currentIndex];
-              if (!q) return null;
-
-              return (
-                <div className="space-y-4">
-                  <p className="text-sm font-extrabold text-gray-900 leading-relaxed bg-indigo-50/60 p-4 rounded-2xl border border-indigo-100">
-                    {q.question_text}
-                  </p>
-
-                  <div className="space-y-2">
-                    {q.options.map((opt, oIdx) => {
-                      const isSelected = activeSegPractice.selectedOption === oIdx;
-                      const isCorrect = oIdx === q.correct_option_index;
-
-                      let btnStyle = "bg-gray-50 border-gray-200 text-gray-800 hover:bg-indigo-50/50 hover:border-indigo-200";
-                      if (activeSegPractice.isSubmitted) {
-                        if (isCorrect) btnStyle = "bg-emerald-500 text-white border-emerald-500 font-bold shadow-md";
-                        else if (isSelected) btnStyle = "bg-red-500 text-white border-red-500 font-bold";
-                        else btnStyle = "bg-gray-50 border-gray-100 text-gray-400 opacity-60";
-                      } else if (isSelected) {
-                        btnStyle = "bg-indigo-600 text-white border-indigo-600 font-bold shadow-md";
-                      }
-
-                      return (
-                        <button
-                          key={oIdx}
-                          disabled={activeSegPractice.isSubmitted}
-                          onClick={() => setActiveSegPractice((prev) => (prev ? { ...prev, selectedOption: oIdx } : null))}
-                          className={`w-full p-3.5 rounded-2xl text-xs text-left transition-all border flex items-center justify-between ${btnStyle}`}
-                        >
-                          <span>
-                            <strong className="mr-2">{String.fromCharCode(65 + oIdx)}.</strong> {opt}
-                          </span>
-                          {activeSegPractice.isSubmitted && isCorrect && <CheckCircle2 className="w-4 h-4 text-white" />}
-                          {activeSegPractice.isSubmitted && isSelected && !isCorrect && <XCircle className="w-4 h-4 text-white" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center gap-2 pt-2 border-t border-gray-100">
-                    {allowSkipQuiz && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activeSegPractice) {
-                            const targetSec = activeSegPractice.segment.startTime;
-                            const updatedCompleted = Array.from(new Set([...completedCheckpoints, targetSec]));
-                            setCompletedCheckpoints(updatedCompleted);
-                            try {
-                              sessionStorage.setItem(`als_completed_checkpoints_${lessonId}`, JSON.stringify(updatedCompleted));
-                            } catch (e) { }
-                          }
-                          setActiveSegPractice(null);
-                          if (audioRef.current && audioRef.current.paused) {
-                            audioRef.current.play();
-                          }
-                          showToast("info", "⏩ Đã bỏ qua câu hỏi mốc thời gian này!");
-                        }}
-                        className="px-4 py-3 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 rounded-2xl text-xs font-extrabold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer"
-                        title="Bỏ qua câu hỏi mốc này"
-                      >
-                        <span className="animate-pulse">⚡</span> ⏩ Bỏ qua ({skipCountdown}s)
-                      </button>
-                    )}
-
-                    {!activeSegPractice.isSubmitted ? (
-                      <button
-                        type="button"
-                        disabled={activeSegPractice.selectedOption === null}
-                        onClick={() =>
-                          setActiveSegPractice((prev) =>
-                            prev
-                              ? {
-                                ...prev,
-                                isSubmitted: true,
-                                score: prev.selectedOption === q.correct_option_index ? prev.score + 1 : prev.score,
-                              }
-                              : null
-                          )
-                        }
-                        className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md disabled:opacity-50 cursor-pointer"
-                      >
-                        Xác nhận Đáp án
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activeSegPractice.currentIndex < activeSegPractice.questions.length - 1) {
-                            handleNextSegQuestion();
-                          } else {
-                            if (activeSegPractice) {
-                              const targetSec = activeSegPractice.segment.startTime;
-                              const updatedCompleted = Array.from(new Set([...completedCheckpoints, targetSec]));
-                              setCompletedCheckpoints(updatedCompleted);
-                              try {
-                                sessionStorage.setItem(`als_completed_checkpoints_${lessonId}`, JSON.stringify(updatedCompleted));
-                              } catch (e) { }
-                            }
-                            setActiveSegPractice(null);
-                            if (audioRef.current && audioRef.current.paused) {
-                              audioRef.current.play();
-                            }
-                            showToast(
-                              "success",
-                              `🎉 Bạn đã hoàn thành câu hỏi mốc thời gian này!`
-                            );
-                          }
-                        }}
-                        className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        {activeSegPractice.currentIndex < activeSegPractice.questions.length - 1 ? (
-                          <>
-                            Câu Tiếp Theo <ChevronRight className="w-4 h-4" />
-                          </>
-                        ) : (
-                          <>
-                            🎉 Hoàn thành ({activeSegPractice.score + (activeSegPractice.selectedOption === q.correct_option_index ? 1 : 0)} / {activeSegPractice.questions.length})
-                          </>
-                        )}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
         </div>
       )}
 
