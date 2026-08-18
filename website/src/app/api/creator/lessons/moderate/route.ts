@@ -23,7 +23,14 @@ export async function POST(request: Request) {
       unassigned_questions_count,
     } = body;
 
+    const startTime = Date.now();
+    console.log(`[LESSON MODERATION] ==========================================`);
+    console.log(`[LESSON MODERATION] 🚀 Starting moderation for Lesson ID: ${lesson_id}`);
+    console.log(`[LESSON MODERATION] 📝 Title: "${title}", Has Quiz: ${Boolean(has_quiz)}, Questions: ${unassigned_questions_count ?? 0} unassigned`);
+    console.log(`[LESSON MODERATION] 👤 Creator ID: ${user.id}, Email: ${user.email}`);
+
     if (!lesson_id || !title || typeof title !== "string") {
+      console.warn(`[LESSON MODERATION] ❌ Missing required lesson information.`);
       return NextResponse.json({ error: "Thiếu thông tin bài học" }, { status: 400 });
     }
 
@@ -38,6 +45,7 @@ export async function POST(request: Request) {
         .single();
       if (topic?.name) {
         topicName = topic.name;
+        console.log(`[LESSON MODERATION] 🏷️ Topic Name: "${topicName}" (ID: ${topic_id})`);
       }
     }
 
@@ -47,6 +55,7 @@ export async function POST(request: Request) {
 
     if (file_path) {
       try {
+        console.log(`[LESSON MODERATION] 📥 Downloading audio from storage: ${file_path}...`);
         const { data: audioBlob, error: downloadError } = await adminClient.storage
           .from("audio-lessons")
           .download(file_path);
@@ -57,13 +66,17 @@ export async function POST(request: Request) {
           if (audioBlob.type) {
             audioMimeType = audioBlob.type;
           }
+          console.log(`[LESSON MODERATION] ✅ Audio downloaded: ${(audioBuffer.length / (1024 * 1024)).toFixed(2)} MB, type: ${audioMimeType}`);
+        } else if (downloadError) {
+          console.warn(`[LESSON MODERATION] ⚠️ Audio download warning:`, downloadError.message);
         }
       } catch (err) {
-        console.warn("[Lesson Moderation] Could not download audio buffer:", err);
+        console.warn("[LESSON MODERATION] ⚠️ Could not download audio buffer:", err);
       }
     }
 
     // Gọi AI kiểm duyệt Multimodal chạy ngầm
+    console.log(`[LESSON MODERATION] 🤖 Invoking Gemini AI multimodal moderation...`);
     const moderationResult = await moderateLessonWithAI({
       title,
       description,
@@ -73,20 +86,32 @@ export async function POST(request: Request) {
     });
 
     if (moderationResult) {
-      const { score, status, reason } = moderationResult;
+      const { score, status, reason, assess, accessibility_notes } = moderationResult;
+      console.log(`[LESSON MODERATION] 📊 AI Result -> Score: ${score}/100 | Status: ${status} | Assess: ${assess}`);
+      console.log(`[LESSON MODERATION] 💬 Reason: "${reason}"`);
+      if (accessibility_notes) {
+        console.log(`[LESSON MODERATION] ♿ Accessibility Notes: "${accessibility_notes}"`);
+      }
 
       // TH1: Trên 75 điểm -> Duyệt luôn tự động
       if (status === "APPROVED" || score >= 75) {
-        await adminClient
+        const approvedAt = new Date().toISOString();
+        const { error: updateErr } = await adminClient
           .from("lessons")
           .update({
             is_approved: true,
-            approved_at: new Date().toISOString(),
+            approved_at: approvedAt,
             rejection_reason: null,
             purge_status: "none",
             scheduled_purge_at: null,
           })
           .eq("id", lesson_id);
+
+        if (updateErr) {
+          console.error(`[LESSON MODERATION] ❌ DB update error:`, updateErr.message);
+        } else {
+          console.log(`[LESSON MODERATION] 🎉 Lesson ${lesson_id} APPROVED automatically!`);
+        }
 
         // Thông báo cho chủ kênh
         await adminClient.from("notifications").insert({
@@ -101,6 +126,7 @@ export async function POST(request: Request) {
       else if (status === "REJECTED" || score < 30) {
         const cleanReason = `Bài học không được phê duyệt do vi phạm tiêu chuẩn nội dung: ${reason}`;
         const purgeDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+        
         await adminClient
           .from("lessons")
           .update({
@@ -110,6 +136,8 @@ export async function POST(request: Request) {
             scheduled_purge_at: purgeDate,
           })
           .eq("id", lesson_id);
+
+        console.log(`[LESSON MODERATION] 🚫 Lesson ${lesson_id} REJECTED. Reason: ${cleanReason}`);
 
         // Thông báo cho chủ kênh
         await adminClient.from("notifications").insert({
@@ -133,6 +161,8 @@ export async function POST(request: Request) {
           })
           .eq("id", lesson_id);
 
+        console.log(`[LESSON MODERATION] ⏳ Lesson ${lesson_id} FLAGGED for manual review (Score: ${score}/100).`);
+
         // Lấy danh sách tất cả Admin và Content Reviewers để gửi thông báo
         const { data: reviewers } = await adminClient
           .from("profiles")
@@ -151,6 +181,10 @@ export async function POST(request: Request) {
         }
       }
     }
+
+    const totalDuration = Date.now() - startTime;
+    console.log(`[LESSON MODERATION] ⏱️ Completed in ${totalDuration}ms for Lesson: ${lesson_id}`);
+    console.log(`[LESSON MODERATION] ==========================================`);
 
     return NextResponse.json({ success: true, result: moderationResult });
   } catch (error: any) {
