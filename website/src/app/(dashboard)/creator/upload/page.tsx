@@ -77,7 +77,7 @@ export default function UploadLessonPage() {
           }
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   // Xử lý chọn tệp audio và tự động tính thời lượng
@@ -571,7 +571,7 @@ export default function UploadLessonPage() {
 
       const { data: { publicUrl } } = supabase.storage.from("audio-lessons").getPublicUrl(filePath);
       const duration = audioDurationSec > 0 ? audioDurationSec : await getAudioDuration(audioFile);
-
+      // cập nhật
       const { data: newLesson, error: insertError } = await supabase
         .from("lessons")
         .insert({
@@ -587,6 +587,10 @@ export default function UploadLessonPage() {
           is_hidden: isHidden,
           is_community_only: isCommunityOnly,
           is_seek_disabled: isSeekDisabled,
+          auto_reply_config: {
+            allow_skip_quiz: allowSkipQuiz,
+            isAutoReplyEnabled: false,
+          },
         })
         .select("id")
         .single();
@@ -600,7 +604,7 @@ export default function UploadLessonPage() {
       if (newLesson?.id && hasQuiz) {
         try {
           localStorage.setItem(`als_skip_quiz_config_${newLesson.id}`, JSON.stringify(allowSkipQuiz));
-        } catch (e) {}
+        } catch (e) { }
       }
 
       // Tự động giao bài học vừa tạo làm Chặng Lộ trình cho Cộng đồng nếu được chọn
@@ -616,7 +620,7 @@ export default function UploadLessonPage() {
               roadmap_id: selectedRoadmapId || null,
             }),
           });
-        } catch (eMission) {}
+        } catch (eMission) { }
       }
 
       // Kích hoạt kiểm duyệt hệ thống chạy ngầm bất đồng bộ Multimodal

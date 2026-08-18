@@ -1,143 +1,728 @@
-# 📋 TỔNG KẾT TẤT CẢ CÁC CẬP NHẬT HỆ THỐNG ALS (COMMUNITY & LEADERBOARD SYSTEM)
 
-> **Thời gian cập nhật:** Ngày 29 - 30 tháng 07 năm 2026  
-> **Dự án:** ALS Website & Mobile API Platform (`nbminh2479/ALS`)  
+## Table `profiles`
 
----
+Bảng mở rộng auth.users - lưu thông tin người dùng
 
-## 🏁 CƠ CHẾ THI ĐUA ĐUA TOP GIỮA CÁC CỘNG ĐỒNG VỚI NHAU (INTER-COMMUNITY SEASON RACING MECHANICS)
+### Columns
 
-### 🏆 1. Thể Thức Đua Top Bảng Vàng Toàn Mạng Lưới
-- **Tập hợp sức mạnh tập thể (Guild vs Guild):** Mỗi Kênh/Cộng đồng là một **"Đội Thi Đua"**. Toàn bộ Độc giả & Hội viên của Kênh cùng nhau nghe bài học Chặng để tích lũy điểm XP dồn vào Tổng Điểm Thi Đua của Kênh.
-- **Tính theo Mùa Giải (Season-Based):** Mỗi Mùa Giải có tên gọi, đồng hồ đếm ngược kết thúc (`end_date`) và cơ cấu phần thưởng công khai cho TOP 1, TOP 2, TOP 3 (VD: *Cúp Vàng Vô Địch, Banner Vinh Danh Trang Chủ, Tiền thưởng...*).
+| Name                     | Type            | Constraints |
+| ------------------------ | --------------- | ----------- |
+| `id`                   | `uuid`        | Primary     |
+| `role`                 | `text`        |             |
+| `full_name`            | `text`        | Nullable    |
+| `avatar_url`           | `text`        | Nullable    |
+| `bio`                  | `text`        | Nullable    |
+| `is_active`            | `bool`        |             |
+| `updated_at`           | `timestamptz` |             |
+| `username`             | `text`        | Unique      |
+| `username_changed`     | `bool`        | Nullable    |
+| `contact_email`        | `text`        | Nullable    |
+| `banned_until`         | `timestamptz` | Nullable    |
+| `comment_banned_until` | `timestamptz` | Nullable    |
+| `is_comment_disabled`  | `bool`        | Nullable    |
+| `is_banned`            | `bool`        | Nullable    |
 
-### 🧮 2. Công Thức & Điểm Thi Đua Đóng Góp (`season_points`)
-- **Nguồn điểm:** Khi Hội viên hoàn thành bài học Audio thuộc Chặng Lộ trình của Kênh X ➔ Số điểm XP = $\text{Math.round}(\text{Tổng số giây} \times 1.9)$ sẽ tự động cộng đồng thời vào:
-  1. Điểm đóng góp cá nhân của Hội viên đó trong Kênh X.
-  2. **Tổng Điểm Thi Đua Mùa Giải của Cộng đồng X (`season_points`)**.
-- **Chống gian lận & Giới hạn cày điểm:** Mỗi Độc giả chỉ được cày tối đa **15,000 XP / ngày** để đảm bảo thi đua công bằng giữa các Kênh lớn và Kênh nhỏ.
+## Table `topics`
 
-### 👑 3. Vinh Danh Quán Quân & Chốt Mùa Giải
-- Khi Mùa Giải kết thúc (hoặc Admin bấm Chốt Mùa):
-  - Kênh có `season_points` cao nhất toàn mạng lưới sẽ được vinh danh làm **Đội Vô Địch Mùa Giải 👑**.
-  - Độc giả cống hiến nhiều XP nhất trong Kênh Vô Địch sẽ nhận danh hiệu **Hội Viên Gánh Đội Xuất Sắc Nhất Mùa (Season MVP)**.
-  - Sau khi vinh danh, điểm `season_points` của các Kênh sẽ được reset về 0 để chuẩn bị cho Mùa Giải mới công bằng từ đầu.
+Chủ đề bài học, hỗ trợ phân cấp qua parent_topic_id
 
----
+### Columns
 
-## 🚀 DANH SÁCH 16 NÂNG CẤP VÀ TÍNH NĂNG ĐÃ HOÀN THÀNH
+| Name                | Type            | Constraints |
+| ------------------- | --------------- | ----------- |
+| `id`              | `int4`        | Primary     |
+| `name`            | `text`        |             |
+| `description`     | `text`        | Nullable    |
+| `icon_url`        | `text`        | Nullable    |
+| `parent_topic_id` | `int4`        | Nullable    |
+| `created_at`      | `timestamptz` |             |
 
-### 1. 🔒 Ràng Buộc Bảo Mật Mệnh Đề WHERE & Phân Quyền CSDL
-- Bổ sung kiểm soát dữ liệu nghiêm ngặt trong CSDL Supabase và các API Handler.
-- Đảm bảo dữ liệu Cộng đồng, Lộ trình, Chặng bài học và Điểm thi đua luôn được truy vấn chính xác theo `creator_id` và `community_id`.
+## Table `lessons`
 
----
+Bài học audio - bảng trung tâm hệ thống
 
-### 2. 🚫 Chặn Chủ Kênh Gia Nhập Cộng Đồng Của Kênh Khác
-- **Quy tắc thi đua công bằng:** Chủ Kênh (`role === 'creator'` hoặc có tên trong bảng `communities`) bị chặn 100% không được tham gia Cộng đồng của Kênh khác.
-- Đã tích hợp Trigger CSDL PostgreSQL `trg_check_creator_join` và kiểm tra trong API `/api/communities/join`.
+### Columns
 
----
+| Name                   | Type            | Constraints |
+| ---------------------- | --------------- | ----------- |
+| `id`                 | `uuid`        | Primary     |
+| `title`              | `text`        |             |
+| `description`        | `text`        | Nullable    |
+| `audio_url`          | `text`        |             |
+| `duration_seconds`   | `int4`        |             |
+| `topic_id`           | `int4`        |             |
+| `creator_id`         | `uuid`        |             |
+| `is_approved`        | `bool`        |             |
+| `approved_by`        | `uuid`        | Nullable    |
+| `approved_at`        | `timestamptz` | Nullable    |
+| `is_hidden`          | `bool`        |             |
+| `allow_comments`     | `bool`        |             |
+| `listen_count`       | `int4`        |             |
+| `avg_rating`         | `numeric`     |             |
+| `rating_count`       | `int4`        |             |
+| `created_at`         | `timestamptz` |             |
+| `updated_at`         | `timestamptz` |             |
+| `rejection_reason`   | `text`        | Nullable    |
+| `auto_reply_config`  | `jsonb`       | Nullable    |
+| `is_community_only`  | `bool`        | Nullable    |
+| `is_seek_disabled`   | `bool`        | Nullable    |
+| `scheduled_purge_at` | `timestamptz` | Nullable    |
+| `purge_status`       | `text`        | Nullable    |
+| `purged_at`          | `timestamptz` | Nullable    |
 
-### 3. 📱 Tối Ưu UX/UI Cho Chủ Kênh Trên Web (Mobile-First Design)
-- Web dành riêng cho Chủ Kênh tập trung vào **Quản Lý & Vận Hành** (Tạo Lộ trình, Thêm Chặng bài học, Quản lý Hội viên, Quản trị Mùa giải).
-- Ẩn các nút không cần thiết trên Web như *"Xin tham gia"* hoặc *"Điểm danh hàng ngày"* (vì Độc giả trải nghiệm các tính năng này trên ứng dụng Mobile).
+## Table `quiz_questions`
 
----
+Câu hỏi quiz kiểm tra nhanh sau mỗi bài học
 
-### 4. 🗺️ Quy Trình Bắt Buộc: Tạo Lộ Trình Trước Mới Thêm Chặng
-- Khi tạo Chặng mới (`community_missions`), hệ thống yêu cầu chọn **Lộ trình (`roadmap_id`)** trước.
-- Nếu Kênh chưa có Lộ trình nào, hệ thống tự động hiển thị Modal hướng dẫn và nút chuyển hướng đến trang **Tạo Lộ Trình** ngay lập tức.
+### Columns
 
----
+| Name                     | Type            | Constraints |
+| ------------------------ | --------------- | ----------- |
+| `id`                   | `uuid`        | Primary     |
+| `lesson_id`            | `uuid`        |             |
+| `question_text`        | `text`        |             |
+| `options`              | `jsonb`       |             |
+| `correct_option_index` | `int4`        |             |
+| `order_index`          | `int4`        |             |
+| `created_at`           | `timestamptz` |             |
+| `timestamp_seconds`    | `int4`        | Nullable    |
 
-### 5. 🛠️ Sửa Lỗi Tạo Bài Học `null value in column topic_id of relation lessons`
-- Bổ sung kiểm tra Validation phía Frontend và API trước khi upload bài đọc.
-- Thay thế thông báo lỗi SQL thô bằng Toast cảnh báo thân thiện:  
-  `"Vui lòng chọn Chủ Đề (Topic) cho bài học trước khi tải lên"`.
+## Table `quiz_attempts`
 
----
+Lịch sử làm quiz của user
 
-### 6. 🔒 Tự Động Bật & Khóa Tính Năng Cấm Tua Audio (`is_seek_disabled`)
-- Khi tạo Chặng bài học dạng **Audio**, tính năng Cấm Tua (`is_seek_disabled = true`) sẽ tự động được bật mặc định và khóa lại (không cho phép bỏ chọn checkbox) nhằm đảm bảo Độc giả nghe trọn vẹn nội dung.
+### Columns
 
----
+| Name                      | Type            | Constraints |
+| ------------------------- | --------------- | ----------- |
+| `id`                    | `uuid`        | Primary     |
+| `user_id`               | `uuid`        |             |
+| `question_id`           | `uuid`        |             |
+| `lesson_id`             | `uuid`        |             |
+| `selected_option_index` | `int4`        |             |
+| `is_correct`            | `bool`        |             |
+| `created_at`            | `timestamptz` |             |
 
-### 7. 🧮 Thuật Toán Tính Điểm XP Audio Chuẩn Xác & Giới Hạn 15k XP/Ngày
-- **Công thức tính điểm XP:**  
-  $$\text{XP} = \text{Math.round}(\text{Tổng số giây Audio} \times 1.9)$$  
-  *(Ví dụ: Bài Kitsune Mask dài 99s = 188 XP; Bài Honkai 235s = 447 XP).*
-- **Giới hạn cày điểm chống cày quá sức:** Tối đa **15,000 XP / ngày / Độc giả**.
-- **Bảng hướng dẫn:** Hiển thị lưu ý rõ ràng về thuật toán XP để Chủ Kênh nắm rõ.
+## Table `playlists`
 
----
+Playlist cá nhân của user hoặc playlist công khai của creator
 
-### 8. 🏆 Hệ Thống Hạng Rank & Đua Top Nội Bộ Kênh (Internal Leaderboard & Podium)
-- **Nâng mức Rank:**  
-  - 🥉 **Đồng (Bronze):** 100,000 XP  
-  - 🥈 **Bạc (Silver):** 700,000 XP  
-  - 🪙 **Vàng (Gold):** 2,500,000 XP  
-  - ⚪ **Bạch Kim (Platinum):** 10,000,000 XP  
-  - 💎 **Kim Cương (Diamond)**
-- **Tháp Vinh Danh Top 3 Nội Bộ:**  
-  - 🥇 *Đại Tướng Gánh Đội*  
-  - 🥈 *Phó Tướng Gánh Đội*  
-  - 🥉 *Tiên Phong Gánh Đội*  
-  - 🔥 *Thánh Chăm Chỉ (Streak >= 7 ngày)*
+### Columns
 
----
+| Name                    | Type            | Constraints |
+| ----------------------- | --------------- | ----------- |
+| `id`                  | `uuid`        | Primary     |
+| `owner_id`            | `uuid`        |             |
+| `name`                | `text`        |             |
+| `description`         | `text`        | Nullable    |
+| `is_default_favorite` | `bool`        |             |
+| `is_public`           | `bool`        |             |
+| `created_at`          | `timestamptz` |             |
+| `updated_at`          | `timestamptz` |             |
 
-### 9. ⚡ Cơ Chế Reset Điểm Rank Về 0 Khi Thăng Cấp (Tier Level-Up Reset System)
-- Khi Cộng đồng tích đủ điểm lên Rank (VD: 100k XP lên Rank Bạc), điểm Rank sẽ **reset về 0 XP** để chuyển sang nhiệm vụ cày cấp Rank tiếp theo (cày 700k XP mới để lên Vàng).
-- Tổng điểm tích lũy toàn mùa giải vẫn được bảo toàn cho Bảng Xếp Hạng Đua Top giữa các Kênh.
+## Table `playlist_items`
 
----
+Liên kết bài học với playlist (many-to-many)
 
-### 10. 👑 Tách Chủ Kênh Khỏi Đua Top & Sửa Độ Tương Phản Màu Font Chữ
-- Chủ Kênh đóng vai trò Quản lý nên **không tham gia cày điểm / không tính vào Bảng Đua Top Nội Bộ** để trả lại sân chơi cho Độc giả.
-- Điều chỉnh màu font chữ Tháp Vinh Danh sắc nét, tương phản cao, hiển thị hoàn hảo trên cả giao diện Sáng & Tối.
+### Columns
 
----
+| Name            | Type            | Constraints |
+| --------------- | --------------- | ----------- |
+| `id`          | `uuid`        | Primary     |
+| `playlist_id` | `uuid`        |             |
+| `lesson_id`   | `uuid`        |             |
+| `order_index` | `int4`        |             |
+| `added_at`    | `timestamptz` |             |
 
-### 11. 🌐 Độc Giả Gia Nhập Nhiều Cộng Đồng & Tính Điểm Theo Bài Audio (Option A)
-- Đổi CSDL & API `/api/communities/join` hỗ trợ `UNIQUE (community_id, user_id)` ➔ Độc giả được tự do gia nhập nhiều Cộng đồng để học tập.
-- **Quy tắc cộng điểm:** Nghe bài audio thuộc Chặng của Cộng đồng X ➔ Điểm cộng duy nhất vào Cộng đồng X. Bài audio tự do không thuộc Chặng nào ➔ **0 XP** thi đua.
+## Table `listening_history`
 
----
+Lịch sử nghe audio, mỗi lần nghe tạo 1 row mới
 
-### 12. 🛡️ Bộ Công Cụ Quản Lý Mùa Giải & Trọng Tài Admin Chuyên Sâu (`/admin/seasons`)
-- ⏱️ **Cấu hình Đếm ngược Mùa giải & Mô tả Phần thưởng:** Đặt ngày giờ kết thúc đếm ngược và đăng tải giải thưởng TOP 1, 2, 3 public.
-- 🛑 **Đình chỉ / Mở lại Thi đua (`action: freeze/unfreeze`):** Admin có quyền tạm dừng thi đua đối với Cộng đồng vi phạm quy chế.
-- ⚖️ **Trọng tài Thưởng / Phạt XP (`action: adjust_points`):** Admin có quyền cộng thưởng (+XP) hoặc phạt trừ (-XP) cho từng Cộng đồng.
+### Columns
 
----
+| Name                          | Type            | Constraints |
+| ----------------------------- | --------------- | ----------- |
+| `id`                        | `uuid`        | Primary     |
+| `user_id`                   | `uuid`        |             |
+| `lesson_id`                 | `uuid`        |             |
+| `listened_duration_seconds` | `int4`        |             |
+| `completed`                 | `bool`        |             |
+| `last_position_seconds`     | `int4`        |             |
+| `listened_at`               | `timestamptz` |             |
 
-### 13. ❌ Tính Năng Kick / Xóa Hội Viên Vi Phạm Dành Cho Chủ Kênh
-- API `/api/communities/join` (với `action: "kick"`) cho phép Chủ Kênh xóa các hội viên vi phạm quy chế ra khỏi Cộng đồng.
-- Bổ sung nút **`❌ Kick`** màu đỏ trên từng dòng hội viên tại trang Quản Lý Cộng Đồng (`/creator/community`).
+## Table `comments`
 
----
+Bình luận bài học, hỗ trợ reply qua parent_comment_id
 
-### 14. 🧹 Sửa Lỗi Lặp Thừa Bảng Lịch Sử Các Mùa Giải Admin
-- Loại bỏ hoàn toàn khối bảng và modal bị lặp lại ở trang Admin Seasons Dashboard, trả lại giao diện sạch đẹp 100%.
+### Columns
 
----
+| Name                  | Type            | Constraints |
+| --------------------- | --------------- | ----------- |
+| `id`                | `uuid`        | Primary     |
+| `lesson_id`         | `uuid`        |             |
+| `user_id`           | `uuid`        |             |
+| `parent_comment_id` | `uuid`        | Nullable    |
+| `content`           | `text`        |             |
+| `is_deleted`        | `bool`        |             |
+| `created_at`        | `timestamptz` |             |
+| `updated_at`        | `timestamptz` |             |
+| `is_pinned`         | `bool`        | Nullable    |
 
-### 15. 🎨 Đổi Toàn Bộ Thông Báo Confirm Thô Sang Reusable ConfirmModal Đẹp Hiện Đại
-- Xây dựng Reusable Component `ConfirmModal.tsx` (`src/components/ui/ConfirmModal.tsx`) với hiệu ứng Backdrop Blur, thiết kế bo tròn Glassmorphism cao cấp và 3 biến thể màu sắc (Danger/Red, Warning/Yellow, Info/Purple).
-- Thay thế 100% các hộp thoại `confirm()` mặc định của trình duyệt trên toàn bộ các trang Quản Lý Cộng Đồng, Quản Lý Mùa Giải Admin và Quản Lý Bài Học.
+## Table `ratings`
 
----
+Đánh giá bài học 1-5 sao, mỗi user 1 lần/bài
 
-### 16. ⚡ Sửa Triệt Để Bug Chớp Nháy (Flickering) Trang Chủ Landing Page
-- **Nguyên nhân:** Xung đột nhiều vòng lặp vô hạn `loop: true` của `animejs` không được hủy khi component re-render / mount trên các máy khác nhau (đặc biệt trong React 18 Strict Mode / Hydration), kết hợp với việc gán vị trí ngẫu nhiên `Math.random()` trực tiếp khi render.
-- **Giải pháp:**  
-  1. Chuyển đổi hiệu ứng Sóng âm Audio (`.wave-bar`) và Hạt hiệu ứng bay (`.particle`) sang **CSS Animations GPU Keyframes** (`@keyframes wavePulse`, `@keyframes floatParticle`) ➔ Chạy siêu mượt 60fps, 0% CPU overhead, không bao giờ bị chớp nháy.
-  2. Bổ sung cơ chế Dọn dẹp (`Cleanup`) tất cả tiến trình `animejs` bằng `runningAnimRef.current.forEach(anim => anim.pause())` khi unmount ➔ Triệt tiêu 100% xung đột animation trên mọi máy tính và trình duyệt.
+### Columns
 
----
+| Name           | Type            | Constraints |
+| -------------- | --------------- | ----------- |
+| `id`         | `uuid`        | Primary     |
+| `lesson_id`  | `uuid`        |             |
+| `user_id`    | `uuid`        |             |
+| `score`      | `int4`        |             |
+| `created_at` | `timestamptz` |             |
+| `updated_at` | `timestamptz` |             |
 
-## 🔍 KIỂM TRA CHẤT LƯỢNG CODE & ĐỘ TƯƠNG THÍCH
+## Table `follows`
 
-- **TypeScript Compilation:** Chạy `npx tsc --noEmit` đạt **0 lỗi type checking** (Clean 100%).
-- **Cơ sở dữ liệu Supabase:** Đã đồng bộ toàn bộ SQL Schema trong `supabase_community_schema.sql`.
+User theo dõi content_creator để nhận thông báo bài mới
+
+### Columns
+
+| Name             | Type            | Constraints |
+| ---------------- | --------------- | ----------- |
+| `id`           | `uuid`        | Primary     |
+| `follower_id`  | `uuid`        |             |
+| `following_id` | `uuid`        |             |
+| `created_at`   | `timestamptz` |             |
+
+## Table `notifications`
+
+Thông báo cho user, push notification qua FCM ở tầng app
+
+### Columns
+
+| Name           | Type            | Constraints |
+| -------------- | --------------- | ----------- |
+| `id`         | `uuid`        | Primary     |
+| `user_id`    | `uuid`        |             |
+| `type`       | `text`        |             |
+| `title`      | `text`        |             |
+| `body`       | `text`        | Nullable    |
+| `data`       | `jsonb`       | Nullable    |
+| `is_read`    | `bool`        |             |
+| `created_at` | `timestamptz` |             |
+
+## Table `reports`
+
+Báo cáo vi phạm từ user gửi đến sysadmin
+
+### Columns
+
+| Name            | Type            | Constraints |
+| --------------- | --------------- | ----------- |
+| `id`          | `uuid`        | Primary     |
+| `reporter_id` | `uuid`        |             |
+| `lesson_id`   | `uuid`        |             |
+| `reason`      | `text`        |             |
+| `status`      | `text`        |             |
+| `reviewed_by` | `uuid`        | Nullable    |
+| `reviewed_at` | `timestamptz` | Nullable    |
+| `created_at`  | `timestamptz` |             |
+
+## Table `user_interaction_logs`
+
+Log tương tác user để training Decision Tree model AI gợi ý
+
+### Columns
+
+| Name                 | Type            | Constraints |
+| -------------------- | --------------- | ----------- |
+| `id`               | `uuid`        | Primary     |
+| `user_id`          | `uuid`        |             |
+| `lesson_id`        | `uuid`        |             |
+| `interaction_type` | `text`        |             |
+| `interaction_data` | `jsonb`       |             |
+| `created_at`       | `timestamptz` |             |
+
+## Table `role_applications`
+
+Đơn xin vai trò cộng tác viên, mỗi user chỉ nộp 1 lần
+
+### Columns
+
+| Name                 | Type            | Constraints     |
+| -------------------- | --------------- | --------------- |
+| `id`               | `uuid`        | Primary         |
+| `user_id`          | `uuid`        | Nullable        |
+| `requested_role`   | `text`        |                 |
+| `reason`           | `text`        |                 |
+| `evidence_urls`    | `_text`       | Nullable        |
+| `status`           | `text`        |                 |
+| `reviewed_by`      | `uuid`        | Nullable        |
+| `review_note`      | `text`        | Nullable        |
+| `reviewed_at`      | `timestamptz` | Nullable        |
+| `created_at`       | `timestamptz` |                 |
+| `email`            | `text`        | Nullable        |
+| `full_name`        | `text`        | Nullable        |
+| `cv_hash`          | `text`        | Nullable        |
+| `interview_time`   | `timestamptz` | Nullable        |
+| `interview_link`   | `text`        | Nullable        |
+| `application_code` | `varchar`     | Nullable Unique |
+| `ai_summary`       | `text`        | Nullable        |
+| `ai_score`         | `int4`        | Nullable        |
+
+## Table `complaints`
+
+Khiếu nại từ content_creator khi audio bị từ chối
+
+### Columns
+
+| Name               | Type            | Constraints |
+| ------------------ | --------------- | ----------- |
+| `id`             | `uuid`        | Primary     |
+| `complainant_id` | `uuid`        |             |
+| `lesson_id`      | `uuid`        | Nullable    |
+| `subject`        | `text`        |             |
+| `description`    | `text`        |             |
+| `status`         | `text`        |             |
+| `admin_response` | `text`        | Nullable    |
+| `resolved_by`    | `uuid`        | Nullable    |
+| `resolved_at`    | `timestamptz` | Nullable    |
+| `created_at`     | `timestamptz` |             |
+
+## Table `comment_interactions`
+
+### Columns
+
+| Name                 | Type            | Constraints |
+| -------------------- | --------------- | ----------- |
+| `id`               | `uuid`        | Primary     |
+| `comment_id`       | `uuid`        | Nullable    |
+| `user_id`          | `uuid`        | Nullable    |
+| `interaction_type` | `text`        | Nullable    |
+| `created_at`       | `timestamptz` | Nullable    |
+
+## Table `comment_reports`
+
+### Columns
+
+| Name                | Type            | Constraints |
+| ------------------- | --------------- | ----------- |
+| `id`              | `uuid`        | Primary     |
+| `comment_id`      | `uuid`        | Nullable    |
+| `reporter_id`     | `uuid`        | Nullable    |
+| `reason`          | `text`        |             |
+| `status`          | `text`        | Nullable    |
+| `created_at`      | `timestamptz` | Nullable    |
+| `ai_result`       | `jsonb`       | Nullable    |
+| `ai_processed_at` | `timestamptz` | Nullable    |
+| `action_taken`    | `text`        | Nullable    |
+
+## Table `email_otps`
+
+### Columns
+
+| Name           | Type            | Constraints |
+| -------------- | --------------- | ----------- |
+| `id`         | `uuid`        | Primary     |
+| `email`      | `text`        |             |
+| `otp_code`   | `text`        |             |
+| `expires_at` | `timestamptz` |             |
+| `created_at` | `timestamptz` |             |
+
+## Table `application_code_seq`
+
+### Columns
+
+| Name         | Type        | Constraints |
+| ------------ | ----------- | ----------- |
+| `date_str` | `varchar` | Primary     |
+| `last_val` | `int4`    |             |
+
+## Table `user_violations`
+
+### Columns
+
+| Name             | Type            | Constraints |
+| ---------------- | --------------- | ----------- |
+| `id`           | `uuid`        | Primary     |
+| `user_id`      | `uuid`        |             |
+| `comment_id`   | `uuid`        | Nullable    |
+| `report_id`    | `uuid`        | Nullable    |
+| `score`        | `int4`        |             |
+| `assess`       | `text`        |             |
+| `reason`       | `text`        |             |
+| `severity`     | `text`        |             |
+| `action_taken` | `text`        |             |
+| `created_at`   | `timestamptz` |             |
+
+## Table `system_settings`
+
+### Columns
+
+| Name           | Type            | Constraints |
+| -------------- | --------------- | ----------- |
+| `key`        | `text`        | Primary     |
+| `value`      | `jsonb`       |             |
+| `updated_at` | `timestamptz` |             |
+| `updated_by` | `uuid`        | Nullable    |
+
+## Table `pending_auto_replies`
+
+### Columns
+
+| Name             | Type            | Constraints |
+| ---------------- | --------------- | ----------- |
+| `id`           | `uuid`        | Primary     |
+| `lesson_id`    | `uuid`        |             |
+| `creator_id`   | `uuid`        |             |
+| `commenter_id` | `uuid`        |             |
+| `comment_id`   | `uuid`        |             |
+| `reply_text`   | `text`        |             |
+| `scheduled_at` | `timestamptz` |             |
+| `created_at`   | `timestamptz` |             |
+
+## Table `communities`
+
+### Columns
+
+| Name                | Type            | Constraints     |
+| ------------------- | --------------- | --------------- |
+| `id`              | `uuid`        | Primary         |
+| `creator_id`      | `uuid`        | Unique          |
+| `name`            | `text`        |                 |
+| `slug`            | `text`        | Nullable Unique |
+| `description`     | `text`        | Nullable        |
+| `logo_url`        | `text`        | Nullable        |
+| `banner_url`      | `text`        | Nullable        |
+| `total_points`    | `int4`        |                 |
+| `level`           | `int4`        |                 |
+| `tier`            | `text`        |                 |
+| `is_recruiting`   | `bool`        |                 |
+| `created_at`      | `timestamptz` |                 |
+| `updated_at`      | `timestamptz` |                 |
+| `category`        | `text`        | Nullable        |
+| `season_points`   | `int4`        | Nullable        |
+| `freeze_reason`   | `text`        | Nullable        |
+| `is_frozen`       | `bool`        | Nullable        |
+| `frozen_until`    | `timestamptz` | Nullable        |
+| `violation_count` | `int4`        | Nullable        |
+
+## Table `community_members`
+
+### Columns
+
+| Name                     | Type            | Constraints |
+| ------------------------ | --------------- | ----------- |
+| `id`                   | `uuid`        | Primary     |
+| `community_id`         | `uuid`        |             |
+| `user_id`              | `uuid`        |             |
+| `role`                 | `text`        |             |
+| `points_contributed`   | `int4`        |             |
+| `streak_count`         | `int4`        |             |
+| `joined_at`            | `timestamptz` |             |
+| `last_check_in_at`     | `timestamptz` | Nullable    |
+| `today_xp_contributed` | `int4`        |             |
+| `last_xp_reset_at`     | `timestamptz` | Nullable    |
+
+## Table `community_missions`
+
+### Columns
+
+| Name              | Type            | Constraints |
+| ----------------- | --------------- | ----------- |
+| `id`            | `uuid`        | Primary     |
+| `community_id`  | `uuid`        |             |
+| `lesson_id`     | `uuid`        | Nullable    |
+| `quiz_id`       | `uuid`        | Nullable    |
+| `title`         | `text`        |             |
+| `description`   | `text`        | Nullable    |
+| `points_reward` | `int4`        |             |
+| `is_mandatory`  | `bool`        |             |
+| `deadline`      | `timestamptz` | Nullable    |
+| `created_at`    | `timestamptz` |             |
+| `roadmap_id`    | `uuid`        | Nullable    |
+| `step_order`    | `int4`        | Nullable    |
+
+## Table `community_mission_completions`
+
+### Columns
+
+| Name              | Type            | Constraints |
+| ----------------- | --------------- | ----------- |
+| `id`            | `uuid`        | Primary     |
+| `mission_id`    | `uuid`        |             |
+| `user_id`       | `uuid`        |             |
+| `community_id`  | `uuid`        |             |
+| `points_earned` | `int4`        |             |
+| `completed_at`  | `timestamptz` |             |
+
+## Table `community_seasons`
+
+### Columns
+
+| Name                    | Type            | Constraints |
+| ----------------------- | --------------- | ----------- |
+| `id`                  | `uuid`        | Primary     |
+| `season_number`       | `int4`        |             |
+| `name`                | `text`        |             |
+| `status`              | `text`        |             |
+| `start_date`          | `timestamptz` |             |
+| `end_date`            | `timestamptz` | Nullable    |
+| `winner_community_id` | `uuid`        | Nullable    |
+| `created_at`          | `timestamptz` |             |
+
+## Table `community_roadmaps`
+
+### Columns
+
+| Name                        | Type            | Constraints |
+| --------------------------- | --------------- | ----------- |
+| `id`                      | `uuid`        | Primary     |
+| `community_id`            | `uuid`        |             |
+| `title`                   | `text`        |             |
+| `description`             | `text`        | Nullable    |
+| `unlock_type`             | `text`        |             |
+| `prerequisite_roadmap_id` | `uuid`        | Nullable    |
+| `order_index`             | `int4`        |             |
+| `created_at`              | `timestamptz` |             |
+
+## Table `community_checkin_logs`
+
+### Columns
+
+| Name              | Type            | Constraints |
+| ----------------- | --------------- | ----------- |
+| `id`            | `uuid`        | Primary     |
+| `user_id`       | `uuid`        |             |
+| `community_id`  | `uuid`        |             |
+| `check_in_date` | `date`        |             |
+| `xp_earned`     | `int4`        |             |
+| `created_at`    | `timestamptz` |             |
+
+## RLS Policies
+
+### `profiles`
+
+| Policy                            | Command | Roles               | Action     | USING                                         | WITH CHECK            |
+| --------------------------------- | ------- | ------------------- | ---------- | --------------------------------------------- | --------------------- |
+| `profiles_select_authenticated` | SELECT  | authenticated       | PERMISSIVE | `true`                                      | —                    |
+| `profiles_update_own`           | UPDATE  | authenticated       | PERMISSIVE | `(auth.uid() = id)`                         | `(auth.uid() = id)` |
+| `profiles_update_admin`         | UPDATE  | authenticated       | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —                    |
+| `profiles_select_own`           | SELECT  | public              | PERMISSIVE | `(auth.uid() = id)`                         | —                    |
+| `public_select_profiles`        | SELECT  | anon, authenticated | PERMISSIVE | `true`                                      | —                    |
+
+### `topics`
+
+| Policy                   | Command | Roles               | Action     | USING                                         | WITH CHECK                                    |
+| ------------------------ | ------- | ------------------- | ---------- | --------------------------------------------- | --------------------------------------------- |
+| `topics_select_all`    | SELECT  | authenticated       | PERMISSIVE | `true`                                      | —                                            |
+| `topics_insert_admin`  | INSERT  | authenticated       | PERMISSIVE | —                                            | `(get_current_user_role() = 'admin'::text)` |
+| `topics_update_admin`  | UPDATE  | authenticated       | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —                                            |
+| `topics_delete_admin`  | DELETE  | authenticated       | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —                                            |
+| `public_select_topics` | SELECT  | anon, authenticated | PERMISSIVE | `true`                                      | —                                            |
+
+### `lessons`
+
+| Policy                             | Command | Roles               | Action     | USING                                                                                                                                                                                                              | WITH CHECK                                                                              |
+| ---------------------------------- | ------- | ------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `lessons_select_user`            | SELECT  | authenticated       | PERMISSIVE | `(((is_approved = true) AND (is_hidden = false)) OR (creator_id = auth.uid()) OR (get_current_user_role() = 'admin'::text) OR ((get_current_user_role() = 'content_reviewer'::text) AND (is_approved = false)))` | —                                                                                      |
+| `lessons_insert_creator`         | INSERT  | authenticated       | PERMISSIVE | —                                                                                                                                                                                                                 | `((get_current_user_role() = 'content_creator'::text) AND (creator_id = auth.uid()))` |
+| `lessons_update_creator`         | UPDATE  | authenticated       | PERMISSIVE | `(creator_id = auth.uid())`                                                                                                                                                                                      | `(creator_id = auth.uid())`                                                           |
+| `lessons_update_reviewer`        | UPDATE  | authenticated       | PERMISSIVE | `(get_current_user_role() = 'content_reviewer'::text)`                                                                                                                                                           | —                                                                                      |
+| `lessons_update_admin`           | UPDATE  | authenticated       | PERMISSIVE | `(get_current_user_role() = 'admin'::text)`                                                                                                                                                                      | —                                                                                      |
+| `lessons_delete_creator`         | DELETE  | authenticated       | PERMISSIVE | `(creator_id = auth.uid())`                                                                                                                                                                                      | —                                                                                      |
+| `lessons_delete_admin`           | DELETE  | authenticated       | PERMISSIVE | `(get_current_user_role() = 'admin'::text)`                                                                                                                                                                      | —                                                                                      |
+| `public_select_approved_lessons` | SELECT  | anon, authenticated | PERMISSIVE | `((is_approved = true) AND (is_hidden = false) AND (is_community_only = false))`                                                                                                                                 | —                                                                                      |
+
+### `quiz_questions`
+
+| Policy                            | Command | Roles         | Action     | USING                                                                                                                            | WITH CHECK                                                                                                                       |
+| --------------------------------- | ------- | ------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `quiz_questions_select`         | SELECT  | authenticated | PERMISSIVE | `true`                                                                                                                         | —                                                                                                                               |
+| `quiz_questions_insert_creator` | INSERT  | authenticated | PERMISSIVE | —                                                                                                                               | `(EXISTS ( SELECT 1    FROM lessons   WHERE ((lessons.id = quiz_questions.lesson_id) AND (lessons.creator_id = auth.uid()))))` |
+| `quiz_questions_update_creator` | UPDATE  | authenticated | PERMISSIVE | `(EXISTS ( SELECT 1    FROM lessons   WHERE ((lessons.id = quiz_questions.lesson_id) AND (lessons.creator_id = auth.uid()))))` | —                                                                                                                               |
+| `quiz_questions_delete_creator` | DELETE  | authenticated | PERMISSIVE | `(EXISTS ( SELECT 1    FROM lessons   WHERE ((lessons.id = quiz_questions.lesson_id) AND (lessons.creator_id = auth.uid()))))` | —                                                                                                                               |
+
+### `quiz_attempts`
+
+| Policy                       | Command | Roles         | Action     | USING                      | WITH CHECK                 |
+| ---------------------------- | ------- | ------------- | ---------- | -------------------------- | -------------------------- |
+| `quiz_attempts_select_own` | SELECT  | authenticated | PERMISSIVE | `(user_id = auth.uid())` | —                         |
+| `quiz_attempts_insert_own` | INSERT  | authenticated | PERMISSIVE | —                         | `(user_id = auth.uid())` |
+
+### `playlists`
+
+| Policy                   | Command | Roles         | Action     | USING                                                           | WITH CHECK                  |
+| ------------------------ | ------- | ------------- | ---------- | --------------------------------------------------------------- | --------------------------- |
+| `playlists_select`     | SELECT  | authenticated | PERMISSIVE | `((owner_id = auth.uid()) OR (is_public = true))`             | —                          |
+| `playlists_insert_own` | INSERT  | authenticated | PERMISSIVE | —                                                              | `(owner_id = auth.uid())` |
+| `playlists_update_own` | UPDATE  | authenticated | PERMISSIVE | `(owner_id = auth.uid())`                                     | `(owner_id = auth.uid())` |
+| `playlists_delete_own` | DELETE  | authenticated | PERMISSIVE | `((owner_id = auth.uid()) AND (is_default_favorite = false))` | —                          |
+
+### `playlist_items`
+
+| Policy                        | Command | Roles         | Action     | USING                                                                                                                                                                    | WITH CHECK                                                                                                                             |
+| ----------------------------- | ------- | ------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `playlist_items_select`     | SELECT  | authenticated | PERMISSIVE | `(EXISTS ( SELECT 1    FROM playlists   WHERE ((playlists.id = playlist_items.playlist_id) AND ((playlists.owner_id = auth.uid()) OR (playlists.is_public = true)))))` | —                                                                                                                                     |
+| `playlist_items_insert_own` | INSERT  | authenticated | PERMISSIVE | —                                                                                                                                                                       | `(EXISTS ( SELECT 1    FROM playlists   WHERE ((playlists.id = playlist_items.playlist_id) AND (playlists.owner_id = auth.uid()))))` |
+| `playlist_items_delete_own` | DELETE  | authenticated | PERMISSIVE | `(EXISTS ( SELECT 1    FROM playlists   WHERE ((playlists.id = playlist_items.playlist_id) AND (playlists.owner_id = auth.uid()))))`                                   | —                                                                                                                                     |
+
+### `listening_history`
+
+| Policy                           | Command | Roles         | Action     | USING                      | WITH CHECK                 |
+| -------------------------------- | ------- | ------------- | ---------- | -------------------------- | -------------------------- |
+| `listening_history_select_own` | SELECT  | authenticated | PERMISSIVE | `(user_id = auth.uid())` | —                         |
+| `listening_history_insert_own` | INSERT  | authenticated | PERMISSIVE | —                         | `(user_id = auth.uid())` |
+| `listening_history_update_own` | UPDATE  | authenticated | PERMISSIVE | `(user_id = auth.uid())` | `(user_id = auth.uid())` |
+
+### `comments`
+
+| Policy                             | Command | Roles         | Action     | USING                                                                                                                      | WITH CHECK                 |
+| ---------------------------------- | ------- | ------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `comments_select`                | SELECT  | authenticated | PERMISSIVE | `(is_deleted = false)`                                                                                                   | —                         |
+| `comments_insert_own`            | INSERT  | authenticated | PERMISSIVE | —                                                                                                                         | `(user_id = auth.uid())` |
+| `comments_update_lesson_creator` | UPDATE  | authenticated | PERMISSIVE | `(EXISTS ( SELECT 1    FROM lessons   WHERE ((lessons.id = comments.lesson_id) AND (lessons.creator_id = auth.uid()))))` | —                         |
+| `comments_update_admin`          | UPDATE  | authenticated | PERMISSIVE | `(EXISTS ( SELECT 1    FROM profiles   WHERE ((profiles.id = auth.uid()) AND (profiles.role = 'admin'::text))))`         | —                         |
+| `comments_update_own`            | UPDATE  | authenticated | PERMISSIVE | `(user_id = auth.uid())`                                                                                                 | `(user_id = auth.uid())` |
+
+### `notifications`
+
+| Policy                                           | Command | Roles         | Action     | USING                      | WITH CHECK                 |
+| ------------------------------------------------ | ------- | ------------- | ---------- | -------------------------- | -------------------------- |
+| `Users can view their own notifications`       | SELECT  | authenticated | PERMISSIVE | `(auth.uid() = user_id)` | —                         |
+| `Users can update their own notifications`     | UPDATE  | authenticated | PERMISSIVE | `(auth.uid() = user_id)` | `(auth.uid() = user_id)` |
+| `Users can delete their own notifications`     | DELETE  | authenticated | PERMISSIVE | `(auth.uid() = user_id)` | —                         |
+| `Authenticated users can insert notifications` | INSERT  | authenticated | PERMISSIVE | —                         | `true`                   |
+| `notifications_select_own`                     | SELECT  | authenticated | PERMISSIVE | `(user_id = auth.uid())` | —                         |
+| `notifications_insert_service`                 | INSERT  | authenticated | PERMISSIVE | —                         | `true`                   |
+| `notifications_update_own`                     | UPDATE  | authenticated | PERMISSIVE | `(user_id = auth.uid())` | `(user_id = auth.uid())` |
+
+### `ratings`
+
+| Policy                 | Command | Roles         | Action     | USING                      | WITH CHECK                 |
+| ---------------------- | ------- | ------------- | ---------- | -------------------------- | -------------------------- |
+| `ratings_select`     | SELECT  | authenticated | PERMISSIVE | `true`                   | —                         |
+| `ratings_insert_own` | INSERT  | authenticated | PERMISSIVE | —                         | `(user_id = auth.uid())` |
+| `ratings_update_own` | UPDATE  | authenticated | PERMISSIVE | `(user_id = auth.uid())` | `(user_id = auth.uid())` |
+| `ratings_delete_own` | DELETE  | authenticated | PERMISSIVE | `(user_id = auth.uid())` | —                         |
+
+### `follows`
+
+| Policy                 | Command | Roles         | Action     | USING                          | WITH CHECK                     |
+| ---------------------- | ------- | ------------- | ---------- | ------------------------------ | ------------------------------ |
+| `follows_select`     | SELECT  | authenticated | PERMISSIVE | `true`                       | —                             |
+| `follows_insert_own` | INSERT  | authenticated | PERMISSIVE | —                             | `(follower_id = auth.uid())` |
+| `follows_delete_own` | DELETE  | authenticated | PERMISSIVE | `(follower_id = auth.uid())` | —                             |
+
+### `reports`
+
+| Policy                   | Command | Roles         | Action     | USING                                         | WITH CHECK                     |
+| ------------------------ | ------- | ------------- | ---------- | --------------------------------------------- | ------------------------------ |
+| `reports_insert_own`   | INSERT  | authenticated | PERMISSIVE | —                                            | `(reporter_id = auth.uid())` |
+| `reports_select_own`   | SELECT  | authenticated | PERMISSIVE | `(reporter_id = auth.uid())`                | —                             |
+| `reports_select_admin` | SELECT  | authenticated | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —                             |
+| `reports_update_admin` | UPDATE  | authenticated | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —                             |
+
+### `user_interaction_logs`
+
+| Policy                            | Command | Roles         | Action     | USING                                         | WITH CHECK                 |
+| --------------------------------- | ------- | ------------- | ---------- | --------------------------------------------- | -------------------------- |
+| `interaction_logs_select_own`   | SELECT  | authenticated | PERMISSIVE | `(user_id = auth.uid())`                    | —                         |
+| `interaction_logs_insert_own`   | INSERT  | authenticated | PERMISSIVE | —                                            | `(user_id = auth.uid())` |
+| `interaction_logs_select_admin` | SELECT  | authenticated | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —                         |
+
+### `complaints`
+
+| Policy                      | Command | Roles         | Action     | USING                                         | WITH CHECK                        |
+| --------------------------- | ------- | ------------- | ---------- | --------------------------------------------- | --------------------------------- |
+| `complaints_update_admin` | UPDATE  | authenticated | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —                                |
+| `complaints_select_own`   | SELECT  | authenticated | PERMISSIVE | `(complainant_id = auth.uid())`             | —                                |
+| `complaints_select_admin` | SELECT  | authenticated | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —                                |
+| `complaints_insert_own`   | INSERT  | authenticated | PERMISSIVE | —                                            | `(complainant_id = auth.uid())` |
+
+### `role_applications`
+
+| Policy                             | Command | Roles         | Action     | USING                                         | WITH CHECK                 |
+| ---------------------------------- | ------- | ------------- | ---------- | --------------------------------------------- | -------------------------- |
+| `role_applications_select_own`   | SELECT  | authenticated | PERMISSIVE | `(user_id = auth.uid())`                    | —                         |
+| `role_applications_select_admin` | SELECT  | authenticated | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —                         |
+| `role_applications_insert_own`   | INSERT  | authenticated | PERMISSIVE | —                                            | `(user_id = auth.uid())` |
+| `role_applications_update_admin` | UPDATE  | authenticated | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —                         |
+| `role_applications_insert_anon`  | INSERT  | anon          | PERMISSIVE | —                                            | `true`                   |
+
+### `comment_interactions`
+
+| Policy                 | Command | Roles  | Action     | USING    | WITH CHECK |
+| ---------------------- | ------- | ------ | ---------- | -------- | ---------- |
+| `Cho phép tất cả` | ALL     | public | PERMISSIVE | `true` | —         |
+
+### `comment_reports`
+
+| Policy                           | Command | Roles  | Action     | USING    | WITH CHECK |
+| -------------------------------- | ------- | ------ | ---------- | -------- | ---------- |
+| `Cho phép tất cả báo cáo` | ALL     | public | PERMISSIVE | `true` | —         |
+
+### `user_violations`
+
+| Policy                           | Command | Roles         | Action     | USING                                         | WITH CHECK |
+| -------------------------------- | ------- | ------------- | ---------- | --------------------------------------------- | ---------- |
+| `user_violations_select_admin` | SELECT  | authenticated | PERMISSIVE | `(get_current_user_role() = 'admin'::text)` | —         |
+| `user_violations_insert_admin` | ALL     | authenticated | PERMISSIVE | `true`                                      | —         |
+
+### `system_settings`
+
+| Policy                         | Command | Roles         | Action     | USING    | WITH CHECK |
+| ------------------------------ | ------- | ------------- | ---------- | -------- | ---------- |
+| `system_settings_select_all` | SELECT  | authenticated | PERMISSIVE | `true` | —         |
+| `system_settings_admin`      | ALL     | authenticated | PERMISSIVE | `true` | —         |
+
+### `pending_auto_replies`
+
+| Policy                         | Command | Roles         | Action     | USING    | WITH CHECK |
+| ------------------------------ | ------- | ------------- | ---------- | -------- | ---------- |
+| `pending_auto_replies_admin` | ALL     | authenticated | PERMISSIVE | `true` | —         |
+
+### `community_seasons`
+
+| Policy                           | Command | Roles               | Action     | USING    | WITH CHECK |
+| -------------------------------- | ------- | ------------------- | ---------- | -------- | ---------- |
+| `community_seasons_select_all` | SELECT  | anon, authenticated | PERMISSIVE | `true` | —         |
+| `community_seasons_admin_all`  | ALL     | authenticated       | PERMISSIVE | `true` | —         |
+
+### `community_roadmaps`
+
+| Policy                             | Command | Roles               | Action     | USING    | WITH CHECK |
+| ---------------------------------- | ------- | ------------------- | ---------- | -------- | ---------- |
+| `community_roadmaps_select_all`  | SELECT  | anon, authenticated | PERMISSIVE | `true` | —         |
+| `community_roadmaps_creator_all` | ALL     | authenticated       | PERMISSIVE | `true` | —         |
+
+### `community_missions`
+
+| Policy                             | Command | Roles               | Action     | USING    | WITH CHECK |
+| ---------------------------------- | ------- | ------------------- | ---------- | -------- | ---------- |
+| `community_missions_select_all`  | SELECT  | anon, authenticated | PERMISSIVE | `true` | —         |
+| `community_missions_creator_all` | ALL     | authenticated       | PERMISSIVE | `true` | —         |
+
+### `communities`
+
+| Policy                                  | Command | Roles               | Action     | USING                                                                                                                            | WITH CHECK                                                                                                                       |
+| --------------------------------------- | ------- | ------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `communities_select_policy`           | SELECT  | anon, authenticated | PERMISSIVE | `true`                                                                                                                         | —                                                                                                                               |
+| `communities_update_creator_or_admin` | UPDATE  | authenticated       | PERMISSIVE | `((creator_id = auth.uid()) OR (( SELECT profiles.role    FROM profiles   WHERE (profiles.id = auth.uid())) = 'admin'::text))` | `((creator_id = auth.uid()) OR (( SELECT profiles.role    FROM profiles   WHERE (profiles.id = auth.uid())) = 'admin'::text))` |
+
+### `community_members`
+
+| Policy                              | Command | Roles               | Action     | USING                                                                                                                                                                                                                                                         | WITH CHECK                 |
+| ----------------------------------- | ------- | ------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `community_members_select_policy` | SELECT  | anon, authenticated | PERMISSIVE | `true`                                                                                                                                                                                                                                                      | —                         |
+| `community_members_insert_policy` | INSERT  | authenticated       | PERMISSIVE | —                                                                                                                                                                                                                                                            | `(user_id = auth.uid())` |
+| `community_members_delete_policy` | DELETE  | authenticated       | PERMISSIVE | `((user_id = auth.uid()) OR (EXISTS ( SELECT 1    FROM communities c   WHERE ((c.id = community_members.community_id) AND (c.creator_id = auth.uid())))) OR (( SELECT profiles.role    FROM profiles   WHERE (profiles.id = auth.uid())) = 'admin'::text))` | —                         |
+
+### `community_mission_completions`
+
+| Policy                                          | Command | Roles               | Action     | USING    | WITH CHECK                 |
+| ----------------------------------------------- | ------- | ------------------- | ---------- | -------- | -------------------------- |
+| `community_mission_completions_select_policy` | SELECT  | anon, authenticated | PERMISSIVE | `true` | —                         |
+| `community_mission_completions_insert_policy` | INSERT  | authenticated       | PERMISSIVE | —       | `(user_id = auth.uid())` |
