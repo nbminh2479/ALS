@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -43,7 +44,8 @@ class HomeTab extends StatefulWidget {
   final double actionButtonSize;
   final double sectionSpacing;
 
-  static void Function(String? topicId, String topicName)? activeSelectTopicHandler;
+  static void Function(String? topicId, String topicName)?
+  activeSelectTopicHandler;
   static VoidCallback? activeContinueListeningHandler;
   static VoidCallback? activeOpenTopicListHandler;
   static VoidCallback? activeCloseTopicListHandler;
@@ -64,34 +66,43 @@ class _HomeTabState extends State<HomeTab>
   static const Color _primaryInk = Color(0xFFFACC15);
   static const Color _amberAccent = Color(0xFFD97706);
   static const Color _surfaceBg = Color(0xFFF6F5FA);
-  static const Color _cardBorder = Color(0xFFE5E3ED);
   static const Color _textDark = Color(0xFF111827);
 
-  static const int _homePageSize = 10;
-  static const int _searchPoolSize = 120;
+  static const int _homePageSize = 8;
+  static const int _searchPoolSize = 300;
   static const String _fastApiUrlDefine = String.fromEnvironment(
     'FASTAPI_URL',
-    defaultValue: '',
+    defaultValue: 'https://als-recommendation-api.onrender.com',
   );
-  static const Duration _recommendTimeout = Duration(milliseconds: 1800);
+  static const Duration _recommendTimeout = Duration(milliseconds: 1200);
   int _recommendRequestSeq = 0;
 
   List<Map<String, dynamic>> _lessons = [];
   List<Map<String, dynamic>> _baseLessons = [];
+  List<Map<String, dynamic>> _personalizedPool = [];
   List<_SearchEntry> _searchPool = <_SearchEntry>[];
   List<TopicModel> _topics = [];
   Map<String, dynamic>? _continueListeningLesson;
 
   bool _isLoading = true;
-  bool _isTopicsLoading = true;
   String? _selectedTopicId; // null = tất cả (gợi ý)
   String _searchQuery = '';
 
   bool _isSearchSubmitted = false;
-  int _searchLessonDisplayLimit = 12;
+  int _searchLessonDisplayLimit = 10;
   List<_MatchedChannel> _searchCreatorResults = <_MatchedChannel>[];
   List<Map<String, dynamic>> _searchLessonResults = <Map<String, dynamic>>[];
   Set<String> _communityLessonIds = {};
+
+  /// Danh sách topic_id mà Khách đã xem (lưu trong bộ nhớ đệm)
+  /// Dùng để đề xuất bài học liên quan cho tài khoản Khách (giống YouTube không đăng nhập)
+  List<int> _guestViewedTopicIds = [];
+
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey<RefreshIndicatorState> _refreshIndicatorKey =
+      GlobalKey<RefreshIndicatorState>();
+  bool _isLoadingMore = false;
+  bool _hasMore = true;
 
   Future<void> _fetchCommunityLessonIds() async {
     try {
@@ -112,6 +123,11 @@ class _HomeTabState extends State<HomeTab>
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
+    AppContextCollector.instance.registerScrollController(
+      _scrollController,
+      screenKey: 'home_tab',
+    );
     HomeTab.activeSelectTopicHandler = (String? id, String name) {
       if (mounted) {
         _onSelectTopic(id, name);
@@ -134,7 +150,9 @@ class _HomeTabState extends State<HomeTab>
       if (mounted) {
         FocusScope.of(context).unfocus();
         if (HomeTab.isTopicModalOpen) {
-          SystemSettingsManager.instance.speak('Danh sách chọn chủ đề đang được mở trên màn hình.');
+          SystemSettingsManager.instance.speak(
+            'Danh sách chọn chủ đề đang được mở trên màn hình.',
+          );
         } else {
           _showTopicSelectionModal();
         }
@@ -142,14 +160,26 @@ class _HomeTabState extends State<HomeTab>
     };
     HomeTab.activeCloseTopicListHandler = () {
       if (mounted) {
-        if (HomeTab.isTopicModalOpen && HomeTab.activeTopicModalContext != null) {
-          Navigator.of(HomeTab.activeTopicModalContext!).pop();
+        if (HomeTab.isTopicModalOpen &&
+            HomeTab.activeTopicModalContext != null) {
+          final ctx = HomeTab.activeTopicModalContext;
           HomeTab.isTopicModalOpen = false;
           HomeTab.activeTopicModalContext = null;
+          if (ctx != null && ctx.mounted) {
+            try {
+              Navigator.of(ctx).pop();
+            } catch (e) {
+              debugPrint('[HomeTab] Error popping topic modal: $e');
+            }
+          }
           AppContextCollector.instance.resetToCurrentTabScreen();
-          SystemSettingsManager.instance.speak('Đã đóng danh sách chọn chủ đề.');
+          SystemSettingsManager.instance.speak(
+            'Đã đóng danh sách chọn chủ đề.',
+          );
         } else {
-          SystemSettingsManager.instance.speak('Danh sách chọn chủ đề chưa được mở.');
+          SystemSettingsManager.instance.speak(
+            'Danh sách chọn chủ đề chưa được mở.',
+          );
         }
       }
     };
@@ -159,9 +189,9 @@ class _HomeTabState extends State<HomeTab>
 
     // Tải tức thì từ Bộ nhớ đệm RAM / Local Cache ngay từ Frame 0ms
     final cache = HomeDataCache.instance;
+    _guestViewedTopicIds = List.from(cache.guestViewedTopicIds);
     if (cache.hasData) {
       _topics = cache.topics ?? [];
-      _isTopicsLoading = false;
       _continueListeningLesson = cache.continueListeningLesson;
       _baseLessons = cache.personalizedLessons ?? [];
       _lessons = List.from(_baseLessons);
@@ -176,8 +206,17 @@ class _HomeTabState extends State<HomeTab>
     final list = _topics.map((t) => {'id': t.id, 'name': t.name}).toList();
     final selectedName = _selectedTopicId == null
         ? 'Tất cả'
-        : _topics.firstWhere((t) => t.id == _selectedTopicId, orElse: () => TopicModel(id: '', name: '', createdAt: DateTime.now())).name;
-    AppContextCollector.instance.setVisibleTopics(list, selectedTopicName: selectedName);
+        : _topics
+              .firstWhere(
+                (t) => t.id == _selectedTopicId,
+                orElse: () =>
+                    TopicModel(id: '', name: '', createdAt: DateTime.now()),
+              )
+              .name;
+    AppContextCollector.instance.setVisibleTopics(
+      list,
+      selectedTopicName: selectedName,
+    );
   }
 
   @override
@@ -206,10 +245,23 @@ class _HomeTabState extends State<HomeTab>
   }
 
   void _onRefreshRequested() {
+    if (!mounted) return;
     _safeSetState(() {
+      _selectedTopicId = null;
+      _searchQuery = '';
+      _isSearchSubmitted = false;
+      _searchCreatorResults = [];
+      _searchLessonResults = [];
       _syncContinueListeningFromMemory();
     });
-    _loadHomeDataFast();
+
+    if (_scrollController.hasClients && _scrollController.offset > 0) {
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    }
   }
 
   @override
@@ -230,61 +282,146 @@ class _HomeTabState extends State<HomeTab>
     GlobalSearchController.instance.unregisterDelegate(this);
     widget.searchFieldController?.removeListener(_handleSearchChanged);
     AppNavigator.refreshHomeNotifier.removeListener(_onRefreshRequested);
+    _scrollController.removeListener(_onScroll);
+    AppContextCollector.instance.unregisterScrollController(
+      _scrollController,
+      screenKey: 'home_tab',
+    );
+    _scrollController.dispose();
     super.dispose();
   }
 
+  bool _isDataLoading = false;
+  DateTime? _lastRefreshTime;
+
   // ─── Data Loading ──────────────────────────────────────────────────────────
 
-  Future<void> _loadHomeDataFast() async {
-    if (_baseLessons.isEmpty) {
-      setState(() => _isLoading = true);
+  Future<void> _loadHomeDataFast({bool forceRefresh = false}) async {
+    final now = DateTime.now();
+    // Chống spam gọi API liên tục: nếu đang nạp hoặc vừa gọi cách đây dưới 450ms thì bỏ qua
+    if (_isDataLoading) {
+      debugPrint(
+        '[HomeTab] Ignore concurrent refresh request: already loading.',
+      );
+      return;
     }
+    if (!forceRefresh &&
+        _lastRefreshTime != null &&
+        now.difference(_lastRefreshTime!).inMilliseconds < 450) {
+      debugPrint('[HomeTab] Ignore rapid spam refresh request: throttled.');
+      return;
+    }
+    _lastRefreshTime = now;
+    _isDataLoading = true;
 
-    await Future.wait([
-      _fetchCommunityLessonIds(),
-      _fetchTopics(),
-      _fetchContinueListening(),
-      _fetchPersonalizedLessons(),
-    ]);
+    final totalSw = Stopwatch()..start();
+    try {
+      debugPrint('[HomeTab] 🚀 ===== BẮT ĐẦU TẢI DỮ LIỆU TRANG CHỦ =====');
+      debugPrint('[HomeTab] currentUserId: ${SupabaseService.currentUserId}');
+      debugPrint('[HomeTab] guestViewedTopicIds: $_guestViewedTopicIds');
 
-    if (!mounted) return;
-    setState(() => _isLoading = false);
+      if (_baseLessons.isEmpty) {
+        setState(() => _isLoading = true);
+      }
 
-    // Lưu ngầm vào bộ nhớ đệm sau khi cập nhật dữ liệu mới từ Supabase
-    unawaited(HomeDataCache.instance.update(
-      topics: _topics,
-      continueListeningLesson: _continueListeningLesson,
-      personalizedLessons: _baseLessons,
-    ));
+      final swCommunity = Stopwatch()..start();
+      final swTopics = Stopwatch()..start();
+      final swContinue = Stopwatch()..start();
+      final swLessons = Stopwatch()..start();
 
-    unawaited(_prefetchSearchPool());
+      final communityFuture = _fetchCommunityLessonIds().then((_) {
+        debugPrint(
+          '[HomeTab] ⏱️ Tải Community Lesson IDs trong: ${swCommunity.elapsedMilliseconds}ms (${_communityLessonIds.length} bài)',
+        );
+      });
+
+      final topicsFuture = _fetchTopics().then((_) {
+        debugPrint(
+          '[HomeTab] ⏱️ Tải Danh sách Chủ đề trong: ${swTopics.elapsedMilliseconds}ms (${_topics.length} topics)',
+        );
+      });
+
+      final continueFuture = _fetchContinueListening().then((_) {
+        debugPrint(
+          '[HomeTab] ⏱️ Tải Bài Đang nghe dở trong: ${swContinue.elapsedMilliseconds}ms (${_continueListeningLesson?['title'] ?? 'Không có'})',
+        );
+      });
+
+      final lessonFetchFuture =
+          ((_selectedTopicId == null)
+                  ? _fetchPersonalizedLessons()
+                  : _fetchLessonsByTopic(_selectedTopicId!))
+              .then((_) {
+                if (mounted && _isLoading) {
+                  setState(() => _isLoading = false);
+                }
+                debugPrint(
+                  '[HomeTab] ⏱️ Tải Bài học gợi ý trong: ${swLessons.elapsedMilliseconds}ms (${_baseLessons.length} bài)',
+                );
+              });
+
+      await Future.wait([
+        communityFuture,
+        topicsFuture,
+        continueFuture,
+        lessonFetchFuture,
+      ]);
+
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      debugPrint(
+        '[HomeTab] 🚀 Tải xong toàn bộ dữ liệu Trang chủ trong: ${totalSw.elapsedMilliseconds}ms (Hiển thị ${_baseLessons.length} bài học, ${_topics.length} chủ đề)',
+      );
+
+      // Lưu ngầm vào bộ nhớ đệm sau khi cập nhật dữ liệu mới từ Supabase (chỉ khi ở chế độ Đề xuất tất cả)
+      if (_selectedTopicId == null) {
+        unawaited(
+          HomeDataCache.instance.update(
+            topics: _topics,
+            continueListeningLesson: _continueListeningLesson,
+            personalizedLessons: _baseLessons,
+          ),
+        );
+      }
+
+      unawaited(_prefetchSearchPool());
+    } catch (e) {
+      debugPrint('[HomeTab] Error during _loadHomeDataFast: $e');
+    } finally {
+      _isDataLoading = false;
+      if (mounted && _isLoading) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 
   Future<void> _fetchTopics() async {
     try {
       final response = await SupabaseService.client
           .from('topics')
-          .select('id, name, description, icon_url, parent_topic_id, created_at')
+          .select(
+            'id, name, description, icon_url, parent_topic_id, created_at',
+          )
           .filter('parent_topic_id', 'is', null)
           .order('name');
 
       final list = (response as List)
           .map((json) => TopicModel.fromJson(json as Map<String, dynamic>))
-          .where((t) => t.name.trim().toLowerCase() != 'notopic' && t.id.trim().toLowerCase() != 'notopic')
+          .where(
+            (t) =>
+                t.name.trim().toLowerCase() != 'notopic' &&
+                t.id.trim().toLowerCase() != 'notopic',
+          )
           .toList();
 
       if (mounted) {
         setState(() {
           _topics = list;
-          _isTopicsLoading = false;
         });
         _syncTopicsToContext();
       }
     } catch (e) {
       debugPrint('[HomeTab] Error fetching topics: $e');
-      if (mounted) {
-        setState(() => _isTopicsLoading = false);
-      }
     }
   }
 
@@ -326,12 +463,12 @@ class _HomeTabState extends State<HomeTab>
           .from('listening_history')
           .select(
             'lesson_id, listened_at, completed, '
-            'lessons(id, title, description, duration_seconds, listen_count, topic_id, creator_id, '
+            'lessons(id, title, description, duration_seconds, audio_url, listen_count, topic_id, creator_id, '
             'profiles!lessons_creator_id_fkey(full_name))',
           )
           .eq('user_id', userId)
           .order('listened_at', ascending: false)
-          .limit(10);
+          .limit(3);
 
       if (historyResponse.isNotEmpty) {
         Map<String, dynamic>? selectedLessonData;
@@ -346,13 +483,19 @@ class _HomeTabState extends State<HomeTab>
         }
 
         if (selectedLessonData != null) {
-          final currentActiveId = AppContextCollector.instance.activePlayingLesson?['id']?.toString() ??
-              _continueListeningLesson?['id']?.toString();
+          final activePlayingId = AppContextCollector
+              .instance
+              .activePlayingLesson?['id']
+              ?.toString();
           final dbLessonId = selectedLessonData['id']?.toString();
 
-          // Nếu bộ nhớ RAM đang giữ bài X mới nghe, nhưng Supabase trả về bài Y cũ hơn (do độ trễ sync mạng), giữ nguyên bài X
-          if (currentActiveId != null && currentActiveId.isNotEmpty && dbLessonId != currentActiveId) {
-            debugPrint('[HomeTab] Protection active: Keep recent lesson ($currentActiveId) over older DB record ($dbLessonId)');
+          // Chỉ giữ lại khi audio thực sự đang phát trực tiếp trong RAM hiện hành
+          if (activePlayingId != null &&
+              activePlayingId.isNotEmpty &&
+              dbLessonId != activePlayingId) {
+            debugPrint(
+              '[HomeTab] Active player in progress: Keep current playing lesson ($activePlayingId)',
+            );
             return;
           }
 
@@ -368,24 +511,184 @@ class _HomeTabState extends State<HomeTab>
     }
   }
 
-  void _onSelectTopic(String? topicId, String topicName, {bool announceAccessibility = false}) {
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    // Chỉ kích hoạt tải thêm khi đang ở màn hình tìm kiếm có nhiều kết quả
+    if (_searchQuery.trim().isNotEmpty &&
+        pos.pixels > 60 &&
+        pos.extentAfter < 120 &&
+        !_isLoadingMore &&
+        _hasMore &&
+        !_isLoading) {
+      _loadMoreLessons();
+    }
+  }
+
+  Future<void> _loadMoreLessons() async {
+    if (_isLoadingMore || !_hasMore || _isLoading) return;
+    setState(() {
+      _isLoadingMore = true;
+    });
+
+    try {
+      if (_searchQuery.trim().isNotEmpty) {
+        // Trong chế độ tìm kiếm: Mở rộng hiển thị thêm 10 bài tiếp theo từ kết quả tìm kiếm đã có
+        if (_searchLessonDisplayLimit < _searchLessonResults.length) {
+          setState(() {
+            _searchLessonDisplayLimit += 10;
+          });
+          final count = _searchLessonResults.length < _searchLessonDisplayLimit
+              ? _searchLessonResults.length
+              : _searchLessonDisplayLimit;
+          AppContextCollector.instance.setVisibleAudioItems(
+            _searchLessonResults.sublist(0, count),
+          );
+        } else {
+          _hasMore = false;
+        }
+      } else if (_selectedTopicId != null) {
+        // Trong chế độ lọc theo Chủ đề: Tải 10 bài tiếp theo từ Supabase Database
+        final intTopicId = int.tryParse(_selectedTopicId!);
+        final Object queryFilter = intTopicId ?? _selectedTopicId!;
+        final from = _lessons.length;
+        final to = from + _homePageSize - 1;
+
+        final response = await SupabaseService.client
+            .from('lessons')
+            .select(
+              'id, title, description, duration_seconds, created_at, '
+              'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, is_seek_disabled, '
+              'profiles!lessons_creator_id_fkey(full_name)',
+            )
+            .eq('topic_id', queryFilter)
+            .eq('is_hidden', false)
+            .eq('is_approved', true)
+            .neq('is_community_only', true)
+            .order('created_at', ascending: false)
+            .range(from, to);
+
+        final rawList = List<Map<String, dynamic>>.from(response);
+        final cleanList = rawList.where((item) {
+          final inMission = _communityLessonIds.contains(
+            item['id']?.toString(),
+          );
+          return !inMission;
+        }).toList();
+
+        if (cleanList.isEmpty || cleanList.length < _homePageSize) {
+          _hasMore = false;
+        }
+
+        if (cleanList.isNotEmpty && mounted) {
+          setState(() {
+            _lessons.addAll(cleanList);
+            _baseLessons = List.from(_lessons);
+          });
+          AppContextCollector.instance.setVisibleAudioItems(_lessons);
+          unawaited(_fetchLikeCountsForLessons(cleanList));
+        }
+      } else {
+        // Trong chế độ Trang chủ Đề xuất: Lấy tiếp 8 bài từ Pool đã xếp hạng hoặc tải thêm từ Supabase
+        if (_lessons.length < _personalizedPool.length) {
+          final nextBatch = _personalizedPool
+              .skip(_lessons.length)
+              .take(_homePageSize)
+              .toList();
+
+          if (nextBatch.isNotEmpty && mounted) {
+            setState(() {
+              _lessons.addAll(nextBatch);
+              _baseLessons = List.from(_lessons);
+              _hasMore = _lessons.length < _personalizedPool.length;
+            });
+            AppContextCollector.instance.setVisibleAudioItems(_lessons);
+            unawaited(_fetchLikeCountsForLessons(nextBatch));
+          }
+        } else {
+          // Nếu đã cuộn hết toàn bộ _personalizedPool, truy vấn thêm các bài khác từ Supabase
+          final existingIds = _lessons
+              .map((e) => e['id']?.toString())
+              .whereType<String>()
+              .toSet();
+
+          var query = SupabaseService.client
+              .from('lessons')
+              .select(
+                'id, title, description, duration_seconds, created_at, '
+                'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, is_seek_disabled, '
+                'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
+              )
+              .eq('is_hidden', false)
+              .eq('is_approved', true)
+              .neq('is_community_only', true);
+
+          if (existingIds.isNotEmpty) {
+            query = query.filter('id', 'not.in', '(${existingIds.join(',')})');
+          }
+
+          final response = await query
+              .order('created_at', ascending: false)
+              .limit(_homePageSize);
+          final rawList = List<Map<String, dynamic>>.from(response);
+          final cleanList = rawList.where((item) {
+            final inMission = _communityLessonIds.contains(
+              item['id']?.toString(),
+            );
+            return !inMission && !existingIds.contains(item['id']?.toString());
+          }).toList();
+
+          if (cleanList.isEmpty) {
+            _hasMore = false;
+          } else if (mounted) {
+            setState(() {
+              _lessons.addAll(cleanList);
+              _baseLessons = List.from(_lessons);
+              _hasMore = cleanList.length >= _homePageSize;
+            });
+            AppContextCollector.instance.setVisibleAudioItems(_lessons);
+            unawaited(_fetchLikeCountsForLessons(cleanList));
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[HomeTab] Error loading more lessons: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingMore = false;
+        });
+      }
+    }
+  }
+
+  void _onSelectTopic(
+    String? topicId,
+    String topicName, {
+    bool announceAccessibility = false,
+  }) {
     HapticFeedback.lightImpact();
 
-    // Nếu bảng chọn danh sách chủ đề đang mở, tự động đóng lại
+    // Nếu bảng chọn danh sách chủ đề đang mở, tự động đóng lại an toàn
     if (HomeTab.isTopicModalOpen && HomeTab.activeTopicModalContext != null) {
+      final modalCtx = HomeTab.activeTopicModalContext;
+      HomeTab.isTopicModalOpen = false;
+      HomeTab.activeTopicModalContext = null;
       try {
-        Navigator.of(HomeTab.activeTopicModalContext!).pop();
+        if (modalCtx != null && modalCtx.mounted) {
+          Navigator.of(modalCtx).pop();
+        }
       } catch (e) {
         debugPrint('[HomeTab] Error popping topic modal: $e');
       }
-      HomeTab.isTopicModalOpen = false;
-      HomeTab.activeTopicModalContext = null;
       AppContextCollector.instance.resetToCurrentTabScreen();
     }
 
     setState(() {
       _selectedTopicId = topicId;
       _isLoading = true;
+      _hasMore = true;
+      _isLoadingMore = false;
     });
 
     _syncTopicsToContext();
@@ -417,15 +720,16 @@ class _HomeTabState extends State<HomeTab>
       final response = await SupabaseService.client
           .from('lessons')
           .select(
-            'id, title, description, duration_seconds, created_at, '
-            'listen_count, avg_rating, rating_count, topic_id, creator_id, '
+            'id, title, description, duration_seconds, audio_url, created_at, '
+            'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, is_seek_disabled, '
             'profiles!lessons_creator_id_fkey(full_name)',
           )
           .eq('topic_id', queryFilter)
           .eq('is_hidden', false)
           .eq('is_approved', true)
+          .neq('is_community_only', true)
           .order('created_at', ascending: false)
-          .limit(20);
+          .limit(_homePageSize);
 
       if (mounted) {
         _setBaseLessons(List<Map<String, dynamic>>.from(response));
@@ -440,204 +744,220 @@ class _HomeTabState extends State<HomeTab>
     try {
       final userId = SupabaseService.currentUserId;
       if (userId == null) {
-        return await _fetchLatestLessonsFallback();
+        // Chế độ Khách: Nếu đã xem ít nhất 1 audio, đề xuất liên quan theo chủ đề đã xem
+        return await _fetchGuestRecommendations();
       }
 
-      // Tải nhanh bài học mới nhất toàn cục trước để hiển thị ngay tức thì (Fast Render)
-      await _fetchLatestLessonsFallback();
+      final swDb = Stopwatch()..start();
 
-      final List<Map<String, dynamic>> finalLessons = [];
-      final Set<dynamic> existingIds = {};
-
-      // 1. Lấy danh sách bài đã nghe gần đây để không trùng lặp
-      final listenedResponse = await SupabaseService.client
+      // 1. Chạy SONG SONG các truy vấn Database chính (Listening History + Follows + Candidate Pool)
+      final historyFuture = SupabaseService.client
           .from('listening_history')
-          .select('lesson_id')
+          .select('lesson_id, lessons(topic_id, creator_id)')
           .eq('user_id', userId)
           .order('listened_at', ascending: false)
-          .limit(50);
+          .limit(15);
+
+      final followsFuture = SupabaseService.client
+          .from('follows')
+          .select('following_id')
+          .eq('follower_id', userId);
+
+      final allLessonsFuture = SupabaseService.client
+          .from('lessons')
+          .select(
+            'id, title, description, duration_seconds, created_at, '
+            'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, is_seek_disabled, '
+            'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
+          )
+          .eq('is_hidden', false)
+          .eq('is_approved', true)
+          .neq('is_community_only', true)
+          .order('created_at', ascending: false)
+          .limit(25);
+
+      final results = await Future.wait([
+        historyFuture,
+        followsFuture,
+        allLessonsFuture,
+      ]);
+
+      final listenedResponse = results[0] as List;
+      final followsResponse = results[1] as List;
+      final allLessonsResponse = results[2] as List;
+
+      debugPrint(
+        '[HomeTab] ⏱️ [Personalized] DB Queries song song (History + Follows + Lessons) xong trong: ${swDb.elapsedMilliseconds}ms',
+      );
+
+      final Set<dynamic> existingIds = {};
+      final Set<int> habitTopicIds = {};
+      final Set<String> favoriteCreatorIds = {};
+      final topicCount = <int, int>{};
+      final recentTopicIds = <int>[];
 
       for (final row in listenedResponse) {
         final id = row['lesson_id'];
         if (id != null) {
           existingIds.add(id);
         }
+        final lessonInfo = row['lessons'] as Map<String, dynamic>?;
+        if (lessonInfo != null) {
+          final tId = lessonInfo['topic_id'];
+          if (tId != null && tId is int) {
+            habitTopicIds.add(tId);
+            topicCount[tId] = (topicCount[tId] ?? 0) + 1;
+            if (!recentTopicIds.contains(tId)) {
+              recentTopicIds.add(tId);
+            }
+          }
+          final cId = lessonInfo['creator_id']?.toString();
+          if (cId != null && cId.isNotEmpty) {
+            favoriteCreatorIds.add(cId);
+          }
+        }
       }
 
-      // 2. Lấy kênh đang theo dõi
-      final followsResponse = await SupabaseService.client
-          .from('follows')
-          .select('following_id')
-          .eq('follower_id', userId);
+      debugPrint(
+        '[HomeTab] ── 1. Đã nghe ${existingIds.length} bài. Topic quen thuộc: $habitTopicIds',
+      );
 
-      final List<String> followingIds = (followsResponse as List)
+      // 2. Dự đoán chủ đề mở rộng từ mô hình học máy ML trên Render
+      if (topicCount.isNotEmpty) {
+        final swMl = Stopwatch()..start();
+        try {
+          final mostFrequentTopic = topicCount.entries
+              .reduce((a, b) => a.value > b.value ? a : b)
+              .key;
+          final excludeList = recentTopicIds
+              .where((id) => id != mostFrequentTopic)
+              .toList();
+
+          final requestId = ++_recommendRequestSeq;
+          final payload = {
+            "source_topic_id": mostFrequentTopic,
+            "top_k": 10,
+            "exclude_ids": excludeList,
+            "diversity_method": "softmax",
+            "temperature": 0.15,
+          };
+
+          final response = await _postPredictWithFallback(
+            requestId: requestId,
+            payload: payload,
+            tag: 'HomeTab-Personalized',
+          );
+
+          if (response != null) {
+            final data = jsonDecode(response.body);
+            final recommendations = data['recommendations'] as List;
+            final mlTopicIds = recommendations
+                .map((r) => r['topic_id'])
+                .whereType<int>()
+                .toList();
+            habitTopicIds.addAll(mlTopicIds);
+            debugPrint(
+              '[HomeTab] ⏱️ [Personalized] ML Model mở rộng thêm các topic $mlTopicIds trong: ${swMl.elapsedMilliseconds}ms',
+            );
+          }
+        } catch (e) {
+          debugPrint(
+            '[HomeTab] ML Predict error (${swMl.elapsedMilliseconds}ms): $e',
+          );
+        }
+      }
+
+      // 3. Xử lý danh sách kênh theo dõi và Candidate Pool
+      final List<String> followingIds = followsResponse
           .map((f) => f['following_id'].toString())
           .toList();
 
-      if (followingIds.isNotEmpty) {
-        final channelLessons = await SupabaseService.client
-            .from('lessons')
-            .select(
-              'id, title, description, duration_seconds, created_at, '
-              'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, '
-              'profiles!lessons_creator_id_fkey(full_name)',
-            )
-            .filter('creator_id', 'in', '(${followingIds.map((e) => '"$e"').join(',')})')
-            .eq('is_hidden', false)
-            .eq('is_approved', true)
-            .eq('is_community_only', false)
-            .order('created_at', ascending: false)
-            .limit(5);
+      final List<Map<String, dynamic>> allPublicLessons =
+          List<Map<String, dynamic>>.from(
+            allLessonsResponse,
+          ).where((item) => item['is_community_only'] != true).toList();
 
-        for (final item in channelLessons) {
-          if (item['is_community_only'] != true && !existingIds.contains(item['id'])) {
-            existingIds.add(item['id']);
-            finalLessons.add(item);
+      final random = Random();
+
+      // Phân loại các nhóm bài học
+      final List<Map<String, dynamic>> unheardFollowLessons = [];
+      final List<Map<String, dynamic>> unheardPersonalizedLessons = [];
+      final List<Map<String, dynamic>> unheardSystemLessons = [];
+      final List<Map<String, dynamic>> reListenHabitLessons = [];
+      final List<Map<String, dynamic>> otherDiscoveryLessons = [];
+
+      for (final item in allPublicLessons) {
+        final id = item['id'];
+        final creatorId = item['creator_id']?.toString();
+        final topicId = item['topic_id'];
+        final isListened = existingIds.contains(id);
+
+        if (!isListened) {
+          // Bài CHƯA NGHE
+          if (followingIds.isNotEmpty &&
+              creatorId != null &&
+              followingIds.contains(creatorId)) {
+            unheardFollowLessons.add(item);
+          } else if ((topicId != null && habitTopicIds.contains(topicId)) ||
+              (creatorId != null && favoriteCreatorIds.contains(creatorId))) {
+            unheardPersonalizedLessons.add(item);
+          } else {
+            unheardSystemLessons.add(item);
+          }
+        } else {
+          // Bài ĐÃ NGHE (để gợi ý nghe lại / khám phá)
+          if ((topicId != null && habitTopicIds.contains(topicId)) ||
+              (creatorId != null && favoriteCreatorIds.contains(creatorId))) {
+            reListenHabitLessons.add(item);
+          } else {
+            otherDiscoveryLessons.add(item);
           }
         }
       }
 
-      // 3. Nếu chưa đủ bài, dùng FastAPI ML Recommendation Engine
-      if (finalLessons.length < _homePageSize) {
-        final historyResponse = await SupabaseService.client
-            .from('listening_history')
-            .select('lesson_id, lessons(topic_id)')
-            .eq('user_id', userId)
-            .order('listened_at', ascending: false)
-            .limit(10);
+      // XÁO TRỘN ĐỘNG (Dynamic Shuffle) từng nhóm để mỗi lần làm mới sẽ đổi mới thứ tự và mang lại trải nghiệm mới
+      unheardFollowLessons.shuffle(random);
+      unheardPersonalizedLessons.shuffle(random);
+      unheardSystemLessons.shuffle(random);
+      reListenHabitLessons.shuffle(random);
+      otherDiscoveryLessons.shuffle(random);
 
-        if (historyResponse.isNotEmpty) {
-          final topicCount = <int, int>{};
-          final recentTopicIds = <int>[];
-          for (final row in historyResponse) {
-            final tId = row['lessons']?['topic_id'];
-            if (tId != null && tId is int) {
-              topicCount[tId] = (topicCount[tId] ?? 0) + 1;
-              if (!recentTopicIds.contains(tId)) {
-                recentTopicIds.add(tId);
-              }
-            }
-          }
+      debugPrint(
+        '[HomeTab] ── Thống kê Candidate Pool: Chưa nghe Follow=${unheardFollowLessons.length}, Chưa nghe Sở thích=${unheardPersonalizedLessons.length}, Chưa nghe Hệ thống=${unheardSystemLessons.length}, Nghe lại=${reListenHabitLessons.length}',
+      );
 
-          if (topicCount.isNotEmpty) {
-            final mostFrequentTopic = topicCount.entries
-                .reduce((a, b) => a.value > b.value ? a : b)
-                .key;
+      // Hợp nhất danh sách với thứ tự ưu tiên thông minh:
+      // 1. Bài CHƯA NGHE từ Kênh Follow
+      // 2. Bài CHƯA NGHE theo Đúng Sở thích & ML
+      // 3. Bài CHƯA NGHE Mới trên toàn hệ thống
+      // 4. Bài Nghe lại theo Đúng Sở thích
+      // 5. Bài Khám phá Khác
+      final List<Map<String, dynamic>> candidatePool = [
+        ...unheardFollowLessons,
+        ...unheardPersonalizedLessons,
+        ...unheardSystemLessons,
+        ...reListenHabitLessons,
+        ...otherDiscoveryLessons,
+      ];
 
-            final excludeList = recentTopicIds.where((id) => id != mostFrequentTopic).toList();
+      final Set<dynamic> addedIds = {};
+      final List<Map<String, dynamic>> distinctPool = [];
 
-            final requestId = ++_recommendRequestSeq;
-            final payload = {
-              "source_topic_id": mostFrequentTopic,
-              "top_k": _homePageSize - finalLessons.length,
-              "exclude_ids": excludeList,
-              "diversity_method": "softmax",
-              "temperature": 0.08,
-            };
-
-            final response = await _postPredictWithFallback(
-              requestId: requestId,
-              payload: payload,
-              tag: 'HomeTab-Personalized',
-            );
-
-            if (response != null) {
-              final data = jsonDecode(response.body);
-              final recommendations = data['recommendations'] as List;
-              final topicIds = recommendations.map((r) => r['topic_id']).toList();
-
-              if (topicIds.isNotEmpty) {
-                var query = SupabaseService.client
-                    .from('lessons')
-                    .select(
-                      'id, title, description, duration_seconds, created_at, '
-                      'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, '
-                      'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
-                    )
-                    .filter('topic_id', 'in', '(${topicIds.join(',')})')
-                    .eq('is_hidden', false)
-                    .eq('is_approved', true)
-                    .eq('is_community_only', false);
-
-                if (existingIds.isNotEmpty) {
-                  query = query.filter('id', 'not.in', '(${existingIds.join(',')})');
-                }
-
-                final recommendedLessons = await query.limit(_homePageSize - finalLessons.length);
-
-                for (final item in recommendedLessons) {
-                  if (item['is_community_only'] != true && !existingIds.contains(item['id'])) {
-                    existingIds.add(item['id']);
-                    finalLessons.add(item);
-                  }
-                }
-              }
-            }
-          }
+      for (final item in candidatePool) {
+        final id = item['id'];
+        if (!addedIds.contains(id)) {
+          addedIds.add(id);
+          distinctPool.add(item);
         }
       }
 
-      // 4. Fallback bù bài mới nhất toàn cục (Loại trừ triệt để bài học thuộc Cộng đồng)
-      if (finalLessons.length < _homePageSize) {
-        var query = SupabaseService.client
-            .from('lessons')
-            .select(
-              'id, title, description, duration_seconds, created_at, '
-              'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, '
-              'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
-            )
-            .eq('is_hidden', false)
-            .eq('is_approved', true)
-            .eq('is_community_only', false);
-
-        if (existingIds.isNotEmpty) {
-          query = query.filter('id', 'not.in', '(${existingIds.join(',')})');
-        }
-
-        final fallbackLessons = await query
-            .order('created_at', ascending: false)
-            .limit(_homePageSize - finalLessons.length);
-
-        for (final item in fallbackLessons) {
-          if (item['is_community_only'] != true && !existingIds.contains(item['id'])) {
-            existingIds.add(item['id']);
-            finalLessons.add(item);
-          }
-        }
-      }
-
-      // 5. Cơ chế Bù Bài Học Đủ Chỉ Tiêu (Smart Multi-Tier Backfill & Ranking Strategy):
-      // Nếu số lượng bài học chưa nghe ít hơn _homePageSize (ví dụ: chỉ có 1 bài mới đăng hoặc người dùng đã xem gần hết kho dữ liệu),
-      // tiến hành lấy thêm các bài học phổ biến / đánh giá cao nhất toàn hệ thống để BÙ ĐỦ CHỈ TIÊU (đủ 10 bài).
-      // THỨ TỰ ƯU TIÊN: Các bài mới chưa nghe luôn đứng ĐẦU (Top Priority), các bài gợi ý bổ sung đứng ở CUỐI danh sách.
-      if (finalLessons.length < _homePageSize) {
-        final Set<dynamic> alreadyAddedIds = finalLessons.map((e) => e['id']).toSet();
-
-        final backfillLessons = await SupabaseService.client
-            .from('lessons')
-            .select(
-              'id, title, description, duration_seconds, created_at, '
-              'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, '
-              'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
-            )
-            .eq('is_hidden', false)
-            .eq('is_approved', true)
-            .eq('is_community_only', false)
-            .order('listen_count', ascending: false)
-            .order('created_at', ascending: false)
-            .limit(_homePageSize * 2);
-
-        for (final item in backfillLessons) {
-          if (finalLessons.length >= _homePageSize) break;
-          if (item['is_community_only'] != true && !alreadyAddedIds.contains(item['id'])) {
-            alreadyAddedIds.add(item['id']);
-            finalLessons.add(item);
-          }
-        }
-      }
+      _personalizedPool = distinctPool;
+      final initialLessons = _personalizedPool.take(_homePageSize).toList();
+      _hasMore = false;
+      _isLoadingMore = false;
 
       if (mounted) {
-        _setBaseLessons(finalLessons);
+        _setBaseLessons(initialLessons);
       }
     } catch (e) {
       debugPrint('[HomeTab] Error fetching personalized lessons: $e');
@@ -647,18 +967,13 @@ class _HomeTabState extends State<HomeTab>
 
   List<Uri> _predictUris() {
     final defined = _fastApiUrlDefine.trim();
-    if (defined.isNotEmpty) {
-      return [Uri.parse('$defined/predict')];
-    }
-
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return [
-        Uri.parse('http://10.0.2.2:8000/predict'),
-        Uri.parse('http://127.0.0.1:8000/predict'),
-      ];
-    }
-
-    return [Uri.parse('http://127.0.0.1:8000/predict')];
+    final baseUrl = defined.endsWith('/')
+        ? defined.substring(0, defined.length - 1)
+        : defined;
+    final fullUrl = baseUrl.endsWith('/predict')
+        ? baseUrl
+        : '$baseUrl/predict';
+    return [Uri.parse(fullUrl)];
   }
 
   Future<http.Response?> _postPredictWithFallback({
@@ -667,10 +982,10 @@ class _HomeTabState extends State<HomeTab>
     required String tag,
   }) async {
     final uris = _predictUris();
-    Object? lastError;
 
     for (final uri in uris) {
       try {
+        debugPrint('[$tag] Calling predict endpoint: $uri');
         final response = await http
             .post(
               uri,
@@ -680,77 +995,371 @@ class _HomeTabState extends State<HomeTab>
             .timeout(_recommendTimeout);
 
         if (response.statusCode == 200) {
+          debugPrint('[$tag] ✅ Predict SUCCESS from $uri (status 200)');
           return response;
+        } else {
+          debugPrint(
+            '[$tag] ℹ️ Endpoint $uri returned status ${response.statusCode}',
+          );
         }
       } catch (error) {
-        lastError = error;
+        debugPrint('[$tag] ℹ️ Endpoint $uri waiting/unavailable ($error)');
       }
     }
-    debugPrint('[$tag] All predict endpoints failed: $lastError');
+    debugPrint('[$tag] ℹ️ Using Supabase backup database recommendations.');
     return null;
   }
 
-  Future<void> _fetchLatestLessonsFallback() async {
+  bool _isCommunityLesson(Map<String, dynamic> item) {
+    final valComm = item['is_community_only'];
+    final isComm =
+        valComm == true ||
+        valComm?.toString().toLowerCase() == 'true' ||
+        valComm == 1 ||
+        valComm?.toString() == '1' ||
+        valComm?.toString() == 't';
+
+    final id = item['id']?.toString();
+    final inMission = id != null && _communityLessonIds.contains(id);
+    return isComm || inMission;
+  }
+
+  List<Map<String, dynamic>> _filterPublicOnly(List<dynamic> rawList) {
+    return List<Map<String, dynamic>>.from(
+      rawList,
+    ).where((item) => !_isCommunityLesson(item)).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> _safeFetchLessons({
+    String? topicIdFilter,
+    List<int>? topicIdsInFilter,
+    List<String>? excludeLessonIds,
+    int limit = 10,
+  }) async {
+    debugPrint(
+      '[HomeTab][SafeFetch] Query start: topicIdFilter=$topicIdFilter, topicIdsInFilter=$topicIdsInFilter, limit=$limit',
+    );
+
+    // Tier 1: Try full query with profile & topic joins
     try {
-      final latestLessons = await SupabaseService.client
+      var query = SupabaseService.client
           .from('lessons')
           .select(
             'id, title, description, duration_seconds, created_at, '
-            'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, '
-            'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
+            'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, is_seek_disabled, '
+            'profiles!lessons_creator_id_fkey(id, full_name, avatar_url), '
+            'topics(id, name)',
           )
-          .eq('is_hidden', false)
-          .eq('is_approved', true)
-          .eq('is_community_only', false)
-          .order('created_at', ascending: false)
-          .limit(_homePageSize);
+          .neq('is_community_only', true);
 
-      final cleanLessons = List<Map<String, dynamic>>.from(latestLessons)
-          .where((item) => item['is_community_only'] != true)
+      if (topicIdFilter != null) {
+        query = query.eq('topic_id', topicIdFilter);
+      } else if (topicIdsInFilter != null && topicIdsInFilter.isNotEmpty) {
+        query = query.filter(
+          'topic_id',
+          'in',
+          '(${topicIdsInFilter.join(',')})',
+        );
+      }
+
+      if (excludeLessonIds != null && excludeLessonIds.isNotEmpty) {
+        query = query.filter('id', 'not.in', '(${excludeLessonIds.join(',')})');
+      }
+
+      final response = await query
+          .order('created_at', ascending: false)
+          .limit(limit * 2)
+          .timeout(const Duration(milliseconds: 2000));
+      final list = _filterPublicOnly(response as List);
+      final result = list.take(limit).toList();
+      debugPrint(
+        '[HomeTab][SafeFetch] Tier 1 returned ${result.length} clean public lessons',
+      );
+      if (result.isNotEmpty) return result;
+    } catch (e) {
+      debugPrint('[HomeTab][SafeFetch] Tier 1 failed: $e');
+    }
+
+    // Tier 2: Safe query without profile join (prevents PostgREST RLS blockage for guest/anon role)
+    try {
+      var query = SupabaseService.client
+          .from('lessons')
+          .select(
+            'id, title, description, duration_seconds, created_at, '
+            'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, is_seek_disabled, '
+            'topics(id, name)',
+          )
+          .neq('is_community_only', true);
+
+      if (topicIdFilter != null) {
+        query = query.eq('topic_id', topicIdFilter);
+      } else if (topicIdsInFilter != null && topicIdsInFilter.isNotEmpty) {
+        query = query.filter(
+          'topic_id',
+          'in',
+          '(${topicIdsInFilter.join(',')})',
+        );
+      }
+
+      if (excludeLessonIds != null && excludeLessonIds.isNotEmpty) {
+        query = query.filter('id', 'not.in', '(${excludeLessonIds.join(',')})');
+      }
+
+      final response = await query
+          .order('created_at', ascending: false)
+          .limit(limit * 2)
+          .timeout(const Duration(milliseconds: 1500));
+      final list = _filterPublicOnly(response as List);
+      final result = list.take(limit).toList();
+      debugPrint(
+        '[HomeTab][SafeFetch] Tier 2 returned ${result.length} clean public lessons',
+      );
+      if (result.isNotEmpty) return result;
+    } catch (e) {
+      debugPrint('[HomeTab][SafeFetch] Tier 2 failed: $e');
+    }
+
+    // Tier 3: Direct fallback on lessons table
+    try {
+      var query = SupabaseService.client
+          .from('lessons')
+          .select(
+            'id, title, description, duration_seconds, created_at, '
+            'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, is_seek_disabled',
+          )
+          .neq('is_community_only', true);
+      if (excludeLessonIds != null && excludeLessonIds.isNotEmpty) {
+        query = query.filter('id', 'not.in', '(${excludeLessonIds.join(',')})');
+      }
+      final response = await query
+          .order('created_at', ascending: false)
+          .limit(limit * 2)
+          .timeout(const Duration(milliseconds: 1500));
+      final list = _filterPublicOnly(response as List);
+      final result = list.take(limit).toList();
+      debugPrint(
+        '[HomeTab][SafeFetch] Tier 3 returned ${result.length} clean public lessons',
+      );
+      return result;
+    } catch (e) {
+      debugPrint('[HomeTab][SafeFetch] Tier 3 failed: $e');
+      return [];
+    }
+  }
+
+  Future<void> _fetchLatestLessonsFallback() async {
+    debugPrint('[HomeTab][Guest] ===== FETCH LATEST LESSONS FALLBACK =====');
+    try {
+      final latestLessons = await _safeFetchLessons(limit: _homePageSize);
+      debugPrint(
+        '[HomeTab][Guest] SafeFetch fetched ${latestLessons.length} lessons for Guest fallback',
+      );
+
+      final cleanLessons = latestLessons
+          .where(
+            (item) =>
+                item['is_community_only'] != true &&
+                !_communityLessonIds.contains(item['id']?.toString()),
+          )
           .toList();
+
+      debugPrint(
+        '[HomeTab][Guest] Clean latest fallback lessons count: ${cleanLessons.length}',
+      );
 
       if (mounted) {
         _setBaseLessons(cleanLessons);
       }
-    } catch (e) {
-      debugPrint('[HomeTab] Error fetching latest lessons fallback: $e');
+    } catch (e, stackTrace) {
+      debugPrint('[HomeTab][Guest] ERROR in _fetchLatestLessonsFallback: $e');
+      debugPrint('[HomeTab][Guest] StackTrace: $stackTrace');
+    }
+  }
+
+  /// Đề xuất bài học cho tài khoản Khách (không cần đăng nhập).
+  /// - Lần đầu (chưa xem audio nào): Hiển thị top 10 bài học mới nhất.
+  /// - Sau khi xem ít nhất 1 audio: Ưu tiên bài cùng chủ đề đã xem, bổ sung bài mới nhất đủ số lượng.
+  /// Cơ chế này giống YouTube khi xem không đăng nhập.
+  Future<void> _fetchGuestRecommendations() async {
+    debugPrint('[HomeTab][Guest] ===== FETCH GUEST RECOMMENDATIONS =====');
+    debugPrint('[HomeTab][Guest] _guestViewedTopicIds: $_guestViewedTopicIds');
+
+    // Chưa xem audio nào → lấy top 10 mới nhất / phổ biến nhất (giống YouTube chưa đăng nhập lần đầu)
+    if (_guestViewedTopicIds.isEmpty) {
+      debugPrint(
+        '[HomeTab][Guest] guestViewedTopicIds is empty -> calling _fetchLatestLessonsFallback()',
+      );
+      return await _fetchLatestLessonsFallback();
+    }
+
+    try {
+      final List<Map<String, dynamic>> finalLessons = [];
+      final Set<String> existingIds = {};
+
+      // 1. Dùng FastAPI ML để lấy bài gợi ý dựa trên chủ đề Khách đã xem gần nhất (nếu ML service có bật)
+      final mostFrequentTopic = _guestViewedTopicIds.first;
+      final excludeList = _guestViewedTopicIds
+          .where((id) => id != mostFrequentTopic)
+          .toList();
+
+      debugPrint(
+        '[HomeTab][Guest] Trying FastAPI ML recommendation for source topic: $mostFrequentTopic',
+      );
+
+      final requestId = ++_recommendRequestSeq;
+      final payload = {
+        "source_topic_id": mostFrequentTopic,
+        "top_k": _homePageSize,
+        "exclude_ids": excludeList,
+        "diversity_method": "softmax",
+        "temperature": 0.08,
+      };
+
+      final response = await _postPredictWithFallback(
+        requestId: requestId,
+        payload: payload,
+        tag: 'HomeTab-Guest',
+      );
+
+      if (response != null) {
+        final data = jsonDecode(response.body);
+        final recommendations = data['recommendations'] as List;
+        final topicIds = recommendations
+            .map((r) => r['topic_id'])
+            .whereType<int>()
+            .toList();
+        debugPrint('[HomeTab][Guest] FastAPI ML returned topicIds: $topicIds');
+
+        if (topicIds.isNotEmpty) {
+          final mlLessons = await _safeFetchLessons(
+            topicIdsInFilter: topicIds,
+            limit: _homePageSize,
+          );
+          debugPrint(
+            '[HomeTab][Guest] ML topicIds query returned ${mlLessons.length} lessons',
+          );
+
+          for (final item in mlLessons) {
+            final id = item['id']?.toString();
+            if (id != null &&
+                item['is_community_only'] != true &&
+                !existingIds.contains(id)) {
+              existingIds.add(id);
+              finalLessons.add(item);
+            }
+          }
+        }
+      } else {
+        debugPrint(
+          '[HomeTab][Guest] FastAPI ML backend unavailable (response is null)',
+        );
+      }
+
+      // 2. Ưu tiên lấy trực tiếp bài học thuộc các chủ đề Khách đã xem từ Supabase CSDL khi chưa đủ số lượng
+      if (finalLessons.length < _homePageSize &&
+          _guestViewedTopicIds.isNotEmpty) {
+        final viewedTopics = _guestViewedTopicIds.take(5).toList();
+        debugPrint(
+          '[HomeTab][Guest] Fetching DB lessons directly for viewed topics: $viewedTopics',
+        );
+
+        final topicLessons = await _safeFetchLessons(
+          topicIdsInFilter: viewedTopics,
+          excludeLessonIds: existingIds.toList(),
+          limit: _homePageSize - finalLessons.length,
+        );
+
+        debugPrint(
+          '[HomeTab][Guest] DB query for viewed topics returned ${topicLessons.length} lessons',
+        );
+
+        for (final item in topicLessons) {
+          final id = item['id']?.toString();
+          if (id != null &&
+              item['is_community_only'] != true &&
+              !existingIds.contains(id)) {
+            existingIds.add(id);
+            finalLessons.add(item);
+          }
+        }
+      }
+
+      // 3. Nếu vẫn chưa đủ số lượng, bổ sung bài mới nhất / phổ biến toàn cục
+      if (finalLessons.length < _homePageSize) {
+        final needed = _homePageSize - finalLessons.length;
+        debugPrint(
+          '[HomeTab][Guest] Backfilling with global latest lessons (need $needed)',
+        );
+
+        final backfill = await _safeFetchLessons(
+          excludeLessonIds: existingIds.toList(),
+          limit: needed,
+        );
+
+        debugPrint(
+          '[HomeTab][Guest] Global backfill query returned ${backfill.length} lessons',
+        );
+
+        for (final item in backfill) {
+          final id = item['id']?.toString();
+          if (id != null &&
+              item['is_community_only'] != true &&
+              !existingIds.contains(id)) {
+            existingIds.add(id);
+            finalLessons.add(item);
+          }
+        }
+      }
+
+      debugPrint(
+        '[HomeTab][Guest] Total compiled finalLessons count: ${finalLessons.length}',
+      );
+
+      if (mounted) {
+        _setBaseLessons(finalLessons);
+      }
+    } catch (e, stackTrace) {
+      debugPrint('[HomeTab][Guest] ERROR in _fetchGuestRecommendations: $e');
+      debugPrint('[HomeTab][Guest] StackTrace: $stackTrace');
+      await _fetchLatestLessonsFallback();
     }
   }
 
   Future<void> _prefetchSearchPool() async {
+    debugPrint('[HomeTab] ===== PREFETCH SEARCH POOL =====');
     try {
-      final response = await SupabaseService.client
-          .from('lessons')
-          .select(
-            'id, title, description, duration_seconds, created_at, '
-            'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, '
-            'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
+      final poolItems = await _safeFetchLessons(limit: _searchPoolSize);
+      final cleanPool = poolItems
+          .where(
+            (item) =>
+                item['is_community_only'] != true &&
+                !_communityLessonIds.contains(item['id']?.toString()),
           )
-          .eq('is_hidden', false)
-          .eq('is_approved', true)
-          .eq('is_community_only', false)
-          .order('created_at', ascending: false)
-          .limit(_searchPoolSize);
-
-      final poolItems = List<Map<String, dynamic>>.from(response)
-          .where((item) => item['is_community_only'] != true && !_communityLessonIds.contains(item['id']?.toString()))
           .toList();
+
+      debugPrint(
+        '[HomeTab] Prefetched search pool items count: ${cleanPool.length}',
+      );
+
       if (!mounted) return;
       setState(() {
-        _searchPool = poolItems.map(_toSearchEntry).toList();
+        _searchPool = cleanPool.map(_toSearchEntry).toList();
       });
 
       if (_searchQuery.trim().isNotEmpty) {
         _performSearch(_searchQuery);
       }
-    } catch (error) {
-      debugPrint('[HomeTab] Error prefetching search pool: $error');
+    } catch (error, stackTrace) {
+      debugPrint('[HomeTab] ERROR prefetching search pool: $error');
+      debugPrint('[HomeTab] StackTrace: $stackTrace');
     }
   }
 
   Map<String, int> _likeCounts = {};
 
-  Future<void> _fetchLikeCountsForLessons(List<Map<String, dynamic>> lessons) async {
+  Future<void> _fetchLikeCountsForLessons(
+    List<Map<String, dynamic>> lessons,
+  ) async {
     final lessonIds = lessons
         .map((e) => e['id']?.toString() ?? '')
         .where((id) => id.isNotEmpty)
@@ -787,11 +1396,28 @@ class _HomeTabState extends State<HomeTab>
   }
 
   void _setBaseLessons(List<Map<String, dynamic>> lessons) {
-    final publicOnly = lessons.where((item) {
-      final isComm = item['is_community_only'] == true;
-      final inMission = _communityLessonIds.contains(item['id']?.toString());
-      return !isComm && !inMission;
-    }).toList();
+    final publicOnly = lessons
+        .where((item) => !_isCommunityLesson(item))
+        .toList();
+    debugPrint(
+      '═══════════════════════════════════════════════════════════════',
+    );
+    debugPrint(
+      '[HomeTab] 📻 DANH SÁCH AUDIO NẠP VÀO TRANG CHỦ (${publicOnly.length} bài):',
+    );
+    for (int i = 0; i < publicOnly.length; i++) {
+      final item = publicOnly[i];
+      final title = item['title'] ?? 'Không có tiêu đề';
+      final creator = item['profiles']?['full_name'] ?? 'Kênh chưa rõ';
+      final duration = item['duration_seconds'] ?? 0;
+      final topicId = item['topic_id'] ?? 'Chưa rõ';
+      debugPrint(
+        '  [#${i + 1}] ID: ${item['id']} | Tiêu đề: "$title" | Kênh: "$creator" | Topic: $topicId | Thời lượng: ${duration}s',
+      );
+    }
+    debugPrint(
+      '═══════════════════════════════════════════════════════════════',
+    );
 
     setState(() {
       _baseLessons = publicOnly;
@@ -804,11 +1430,9 @@ class _HomeTabState extends State<HomeTab>
   }
 
   void _handleSearchChanged() {
-    // Chỉ gọi setState để cập nhật nút 'X' (xóa từ khóa) trên thanh tìm kiếm
+    // Chỉ gọi _safeSetState để cập nhật nút 'X' (xóa từ khóa) trên thanh tìm kiếm
     // KHÔNG tự động lọc kết quả khi đang gõ từng ký tự!
-    if (mounted) {
-      setState(() {});
-    }
+    _safeSetState(() {});
   }
 
   void _clearSearchAndReturnHome() {
@@ -818,7 +1442,10 @@ class _HomeTabState extends State<HomeTab>
     GlobalSearchController.instance.isSearchActive.value = false;
     AppContextCollector.instance.setCurrentScreen('home_tab');
     AppContextCollector.instance.setVisibleAudioItems(_baseLessons);
-    AppContextCollector.instance.setSearchContext(query: null, channelNames: []);
+    AppContextCollector.instance.setSearchContext(
+      query: null,
+      channelNames: [],
+    );
     setState(() {
       _selectedTopicId = null;
       _searchQuery = '';
@@ -828,24 +1455,30 @@ class _HomeTabState extends State<HomeTab>
       _lessons = _baseLessons;
     });
     _loadHomeDataFast();
-    SemanticsService.announce('Đã làm mới và trở về trang chủ', TextDirection.ltr);
+    SemanticsService.announce(
+      'Đã làm mới và trở về trang chủ',
+      TextDirection.ltr,
+    );
   }
 
   String _cleanVoiceQuery(String rawQuery) {
     var cleaned = rawQuery.trim();
     // Cắt bỏ các từ khẩu lệnh tìm kiếm dư thừa khi dùng giọng nói
-    cleaned = cleaned.replaceAll(
-      RegExp(
-        r'^(tìm kiếm|tìm|nghe|phát|mở|bài hát|bài học|audio|nội dung|cho tôi|giúp tôi)\s+',
-        caseSensitive: false,
-      ),
-      '',
-    ).trim();
+    cleaned = cleaned
+        .replaceAll(
+          RegExp(
+            r'^(tìm kiếm|tìm|nghe|phát|mở|bài hát|bài học|audio|nội dung|cho tôi|giúp tôi)\s+',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
     return cleaned.isEmpty ? rawQuery.trim() : cleaned;
   }
 
   Future<void> _performSearch([String? customQuery]) async {
-    final rawQuery = (customQuery ?? widget.searchFieldController?.text ?? '').trim();
+    final rawQuery = (customQuery ?? widget.searchFieldController?.text ?? '')
+        .trim();
     FocusScope.of(context).unfocus();
 
     if (rawQuery.isEmpty) {
@@ -861,18 +1494,29 @@ class _HomeTabState extends State<HomeTab>
         ? _searchPool
         : _baseLessons.map(_toSearchEntry).toList();
 
+    debugPrint('[HomeTab][Search] ===== PERFORM SEARCH =====');
+    debugPrint(
+      '[HomeTab][Search] rawQuery: "$rawQuery", cleaned: "$query", normalized: "$normalized"',
+    );
+    debugPrint('[HomeTab][Search] RAM pool source count: ${source.length}');
+
     // 1. Lọc Kênh Tác giả phù hợp từ danh sách bài giảng
     final creatorMap = <String, _MatchedChannel>{};
     for (final entry in source) {
       final raw = entry.raw;
       final profile = raw['profiles'];
-      String creatorId = (raw['creator_id'] ?? (profile is Map ? profile['id'] : null) ?? '').toString();
+      String creatorId =
+          (raw['creator_id'] ?? (profile is Map ? profile['id'] : null) ?? '')
+              .toString();
       String creatorName = _channelName(raw);
-      String? avatarUrl = profile is Map ? profile['avatar_url']?.toString() : null;
+      String? avatarUrl = profile is Map
+          ? profile['avatar_url']?.toString()
+          : null;
 
       if (creatorName.isNotEmpty && creatorName != 'Kênh chưa rõ') {
         final normalizedCreator = _normalizeText(creatorName);
-        final isMatch = normalizedCreator.contains(normalized) ||
+        final isMatch =
+            normalizedCreator.contains(normalized) ||
             normalized.contains(normalizedCreator) ||
             _fuzzyScore(normalized, normalizedCreator) > 0;
 
@@ -933,21 +1577,28 @@ class _HomeTabState extends State<HomeTab>
             .from('lessons')
             .select(
               'id, title, description, duration_seconds, created_at, '
-              'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, '
-              'profiles!lessons_creator_id_fkey(id, full_name, avatar_url)',
+              'listen_count, avg_rating, rating_count, topic_id, creator_id, is_community_only, is_seek_disabled, '
+              'profiles!lessons_creator_id_fkey(id, full_name, avatar_url), '
+              'topics(id, name)',
             )
             .eq('is_hidden', false)
             .eq('is_approved', true)
-            .eq('is_community_only', false)
-            .or('title.ilike.%$query%,description.ilike.%$query%')
-            .limit(20);
+            .neq('is_community_only', true)
+            .order('created_at', ascending: false)
+            .limit(100);
 
-        final Set<String> existingMatchedIds = matchedLessons.map((e) => e['id'].toString()).toSet();
+        final Set<String> existingMatchedIds = matchedLessons
+            .map((e) => e['id'].toString())
+            .toSet();
         for (final item in dbLessons as List) {
           final id = item['id'].toString();
-          if (item['is_community_only'] != true && !existingMatchedIds.contains(id)) {
-            existingMatchedIds.add(id);
-            matchedLessons.add(Map<String, dynamic>.from(item));
+          if (item['is_community_only'] != true &&
+              !existingMatchedIds.contains(id)) {
+            final entry = _toSearchEntry(Map<String, dynamic>.from(item));
+            if (_fuzzyScore(normalized, entry.searchBlob) > 0) {
+              existingMatchedIds.add(id);
+              matchedLessons.add(Map<String, dynamic>.from(item));
+            }
           }
         }
       } catch (e) {
@@ -974,15 +1625,28 @@ class _HomeTabState extends State<HomeTab>
 
     final channelCount = _searchCreatorResults.length;
     final lessonCount = _searchLessonResults.length;
-    SemanticsService.announce(
-      'Đã tìm thấy $channelCount kênh tác giả và $lessonCount bài giảng audio cho từ khóa $rawQuery',
-      TextDirection.ltr,
-    );
+    final String finishSpeech;
+    if (channelCount == 0 && lessonCount == 0) {
+      finishSpeech =
+          'Đã tìm kiếm xong. Không tìm thấy bài học nào phù hợp với từ khóa "$rawQuery".';
+    } else if (channelCount > 0 && lessonCount > 0) {
+      finishSpeech =
+          'Đã tìm kiếm xong. Tìm thấy $lessonCount bài học và $channelCount kênh tác giả cho từ khóa "$rawQuery".';
+    } else if (lessonCount > 0) {
+      finishSpeech =
+          'Đã tìm kiếm xong. Tìm thấy $lessonCount bài học cho từ khóa "$rawQuery".';
+    } else {
+      finishSpeech =
+          'Đã tìm kiếm xong. Tìm thấy $channelCount kênh tác giả cho từ khóa "$rawQuery".';
+    }
+
+    SemanticsService.announce(finishSpeech, TextDirection.ltr);
+    SystemSettingsManager.instance.speak(finishSpeech);
   }
 
   int _fuzzyScore(String query, String text) {
     if (text.isEmpty || query.isEmpty) return 0;
-    
+
     final normQuery = _normalizeText(query).trim();
     final normText = _normalizeText(text).trim();
 
@@ -993,7 +1657,10 @@ class _HomeTabState extends State<HomeTab>
     if (normQuery.contains(normText)) score += 100;
 
     // Phân tích từ đơn (Token Matching) giúp tìm kiếm mở linh hoạt
-    final queryTokens = normQuery.split(' ').where((t) => t.length > 1).toList();
+    final queryTokens = normQuery
+        .split(' ')
+        .where((t) => t.length > 1)
+        .toList();
     final textTokens = normText.split(' ').where((t) => t.length > 1).toSet();
 
     int matchTokenCount = 0;
@@ -1001,7 +1668,9 @@ class _HomeTabState extends State<HomeTab>
       if (textTokens.contains(qToken)) {
         matchTokenCount++;
         score += 50;
-      } else if (textTokens.any((tToken) => tToken.contains(qToken) || qToken.contains(tToken))) {
+      } else if (textTokens.any(
+        (tToken) => tToken.contains(qToken) || qToken.contains(tToken),
+      )) {
         matchTokenCount++;
         score += 25;
       }
@@ -1017,14 +1686,73 @@ class _HomeTabState extends State<HomeTab>
   String _normalizeText(String input) {
     final lower = input.toLowerCase();
     const map = <String, String>{
-      'à': 'a', 'á': 'a', 'ạ': 'a', 'ả': 'a', 'ã': 'a', 'â': 'a', 'ầ': 'a', 'ấ': 'a', 'ậ': 'a', 'ẩ': 'a', 'ẫ': 'a',
-      'ă': 'a', 'ằ': 'a', 'ắ': 'a', 'ặ': 'a', 'ẳ': 'a', 'ẵ': 'a',
-      'è': 'e', 'é': 'e', 'ẹ': 'e', 'ẻ': 'e', 'ẽ': 'e', 'ê': 'e', 'ề': 'e', 'ế': 'e', 'ệ': 'e', 'ể': 'e', 'ễ': 'e',
-      'ì': 'i', 'í': 'i', 'ị': 'i', 'ỉ': 'i', 'ĩ': 'i',
-      'ò': 'o', 'ó': 'o', 'ọ': 'o', 'ỏ': 'o', 'õ': 'o', 'ô': 'o', 'ồ': 'o', 'ố': 'o', 'ộ': 'o', 'ổ': 'o', 'ỗ': 'o',
-      'ơ': 'o', 'ờ': 'o', 'ớ': 'o', 'ợ': 'o', 'ở': 'o', 'ỡ': 'o',
-      'ù': 'u', 'ú': 'u', 'ụ': 'u', 'ủ': 'u', 'ũ': 'u', 'ư': 'u', 'ừ': 'u', 'ứ': 'u', 'ự': 'u', 'ử': 'u', 'ữ': 'u',
-      'ỳ': 'y', 'ý': 'y', 'ỵ': 'y', 'ỷ': 'y', 'ỹ': 'y', 'đ': 'd',
+      'à': 'a',
+      'á': 'a',
+      'ạ': 'a',
+      'ả': 'a',
+      'ã': 'a',
+      'â': 'a',
+      'ầ': 'a',
+      'ấ': 'a',
+      'ậ': 'a',
+      'ẩ': 'a',
+      'ẫ': 'a',
+      'ă': 'a',
+      'ằ': 'a',
+      'ắ': 'a',
+      'ặ': 'a',
+      'ẳ': 'a',
+      'ẵ': 'a',
+      'è': 'e',
+      'é': 'e',
+      'ẹ': 'e',
+      'ẻ': 'e',
+      'ẽ': 'e',
+      'ê': 'e',
+      'ề': 'e',
+      'ế': 'e',
+      'ệ': 'e',
+      'ể': 'e',
+      'ễ': 'e',
+      'ì': 'i',
+      'í': 'i',
+      'ị': 'i',
+      'ỉ': 'i',
+      'ĩ': 'i',
+      'ò': 'o',
+      'ó': 'o',
+      'ọ': 'o',
+      'ỏ': 'o',
+      'õ': 'o',
+      'ô': 'o',
+      'ồ': 'o',
+      'ố': 'o',
+      'ộ': 'o',
+      'ổ': 'o',
+      'ỗ': 'o',
+      'ơ': 'o',
+      'ờ': 'o',
+      'ớ': 'o',
+      'ợ': 'o',
+      'ở': 'o',
+      'ỡ': 'o',
+      'ù': 'u',
+      'ú': 'u',
+      'ụ': 'u',
+      'ủ': 'u',
+      'ũ': 'u',
+      'ư': 'u',
+      'ừ': 'u',
+      'ứ': 'u',
+      'ự': 'u',
+      'ử': 'u',
+      'ữ': 'u',
+      'ỳ': 'y',
+      'ý': 'y',
+      'ỵ': 'y',
+      'ỷ': 'y',
+      'ỹ': 'y',
+      'đ': 'd',
     };
     final buffer = StringBuffer();
     for (final rune in lower.runes) {
@@ -1042,55 +1770,23 @@ class _HomeTabState extends State<HomeTab>
     return 'Kênh chưa rõ';
   }
 
-  _SearchEntry _toSearchEntry(Map<String, dynamic> item) {
-    final title = (item['title'] ?? '').toString();
-    final channelName = _channelName(item);
-    return _SearchEntry(
-      raw: item,
-      searchBlob: _normalizeText('$title $channelName'),
-    );
+  String _topicName(Map<String, dynamic> lesson) {
+    final topic = lesson['topics'];
+    if (topic is Map) {
+      return (topic['name'] ?? '').toString();
+    }
+    return '';
   }
 
-  Future<void> _refreshHomeStatsSilent() async {
-    try {
-      await Future.wait([
-        _fetchContinueListening(),
-        _fetchLikeCountsForLessons(_lessons),
-      ]);
-
-      final lessonIds = _baseLessons
-          .map((e) => e['id']?.toString() ?? '')
-          .where((id) => id.isNotEmpty)
-          .toList();
-
-      if (lessonIds.isNotEmpty) {
-        final updatedLessons = await SupabaseService.client
-            .from('lessons')
-            .select('id, listen_count')
-            .inFilter('id', lessonIds);
-
-        final Map<String, int> listenMap = {};
-        for (final row in updatedLessons as List) {
-          final lId = row['id']?.toString() ?? '';
-          if (lId.isNotEmpty) {
-            listenMap[lId] = (row['listen_count'] as num?)?.toInt() ?? 0;
-          }
-        }
-
-        if (mounted && listenMap.isNotEmpty) {
-          setState(() {
-            for (final lesson in _baseLessons) {
-              final id = lesson['id']?.toString();
-              if (id != null && listenMap.containsKey(id)) {
-                lesson['listen_count'] = listenMap[id];
-              }
-            }
-          });
-        }
-      }
-    } catch (e) {
-      debugPrint('[HomeTab] Silent refresh error: $e');
-    }
+  _SearchEntry _toSearchEntry(Map<String, dynamic> item) {
+    final title = (item['title'] ?? '').toString();
+    final description = (item['description'] ?? '').toString();
+    final channelName = _channelName(item);
+    final topicName = _topicName(item);
+    return _SearchEntry(
+      raw: item,
+      searchBlob: _normalizeText('$title $channelName $topicName $description'),
+    );
   }
 
   Future<void> _onListenAudio(String lessonId) async {
@@ -1106,6 +1802,27 @@ class _HomeTabState extends State<HomeTab>
         _continueListeningLesson = item;
       });
       AppContextCollector.instance.setContinueListeningLessonId(lessonId);
+
+      // Chế độ Khách: Ghi nhận topic_id để đề xuất bài liên quan khi quay về trang chủ
+      if (SupabaseService.currentUserId == null) {
+        final topicId = item['topic_id'];
+        if (topicId != null) {
+          final intTopicId = (topicId is int)
+              ? topicId
+              : int.tryParse(topicId.toString());
+          if (intTopicId != null) {
+            _guestViewedTopicIds.remove(intTopicId);
+            _guestViewedTopicIds.insert(0, intTopicId);
+            // Giữ tối đa 20 topic gần nhất
+            if (_guestViewedTopicIds.length > 20) {
+              _guestViewedTopicIds.removeRange(20, _guestViewedTopicIds.length);
+            }
+            HomeDataCache.instance.updateGuestViewedTopics(
+              _guestViewedTopicIds,
+            );
+          }
+        }
+      }
     }
 
     LessonModel? initialLesson;
@@ -1132,13 +1849,16 @@ class _HomeTabState extends State<HomeTab>
     );
 
     if (!mounted) return;
-    await _refreshHomeStatsSilent();
-    if (mounted) setState(() {});
+
+    // Tự động làm mới dữ liệu Trang chủ ngay khi quay lại từ màn hình nghe Audio
+    await _loadHomeDataFast(forceRefresh: true);
   }
 
   String _formatDuration(dynamic seconds) {
     if (seconds == null) return '';
-    final sec = (seconds is num) ? seconds.toInt() : int.tryParse(seconds.toString()) ?? 0;
+    final sec = (seconds is num)
+        ? seconds.toInt()
+        : int.tryParse(seconds.toString()) ?? 0;
     if (sec <= 0) return '';
     final mins = (sec ~/ 60).toString().padLeft(2, '0');
     final remainingSecs = (sec % 60).toString().padLeft(2, '0');
@@ -1154,37 +1874,36 @@ class _HomeTabState extends State<HomeTab>
 
     // Trạng thái Hiển thị Trang Kết quả Tìm kiếm (Đã submit từ khóa)
     if (_isSearchSubmitted && _searchQuery.trim().isNotEmpty) {
-      return Container(
-        color: _surfaceBg,
-        child: _buildSearchResultsBody(),
-      );
+      return Container(color: _surfaceBg, child: _buildSearchResultsBody());
     }
 
     // Trạng thái Trang chủ mặc định
     return Container(
       color: _surfaceBg,
       child: RefreshIndicator(
-        color: _primaryInk,
-        onRefresh: _loadHomeDataFast,
+        key: _refreshIndicatorKey,
+        color: const Color(0xFFD97706),
+        backgroundColor: Colors.white,
+        strokeWidth: 3.0,
+        onRefresh: () => _loadHomeDataFast(forceRefresh: true),
         child: CustomScrollView(
+          controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             // 1. Thanh tìm kiếm
-            SliverToBoxAdapter(
-              child: _buildSearchBar(),
-            ),
+            SliverToBoxAdapter(child: _buildSearchBar()),
 
             // Spacer
             const SliverToBoxAdapter(child: SizedBox(height: 12)),
 
             // Nếu đang trong trạng thái tải dữ liệu ban đầu -> Hiển thị Skeleton Loading toàn trang
             if (_isLoading)
-              const SliverToBoxAdapter(
-                child: _HomeSkeletonWidget(),
-              )
+              const SliverToBoxAdapter(child: _HomeSkeletonWidget())
             else ...[
-              // 2. Section Bài học đang nghe dở (Spotlight Hero)
-              if (_continueListeningLesson != null && _searchQuery.trim().isEmpty)
+              // 2. Section Bài học đang nghe dở (Spotlight Hero) — Ẩn khi chế độ Khách
+              if (_continueListeningLesson != null &&
+                  _searchQuery.trim().isEmpty &&
+                  SupabaseService.currentUserId != null)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1209,24 +1928,23 @@ class _HomeTabState extends State<HomeTab>
                 ),
               ),
 
-              // 5. Danh sách bài học audio dạng Hallmark Accessible List
+              // 5. Danh sách 8 bài học audio dạng Hallmark Accessible List
               if (_lessons.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: _buildEmptyState(textTheme),
                 )
-              else
+              else ...[
                 SliverPadding(
-                  padding: const EdgeInsets.only(bottom: 24),
+                  padding: const EdgeInsets.only(bottom: 8),
                   sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        return _buildLessonCard(_lessons[index]);
-                      },
-                      childCount: _lessons.length,
-                    ),
+                    delegate: SliverChildBuilderDelegate((context, index) {
+                      return _buildLessonCard(_lessons[index]);
+                    }, childCount: _lessons.length),
                   ),
                 ),
+                const SliverToBoxAdapter(child: SizedBox(height: 110)),
+              ],
             ],
           ],
         ),
@@ -1253,17 +1971,14 @@ class _HomeTabState extends State<HomeTab>
         color: _primaryInk,
         onRefresh: () async => _performSearch(_searchQuery),
         child: CustomScrollView(
+          controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             // 1. Thanh tìm kiếm nằm trên cùng của vùng kết quả (Luôn hiển thị)
-            SliverToBoxAdapter(
-              child: _buildSearchBar(),
-            ),
+            SliverToBoxAdapter(child: _buildSearchBar()),
 
             // Spacer ngắn giữa thanh tìm kiếm và nội dung kết quả
-            const SliverToBoxAdapter(
-              child: SizedBox(height: 8),
-            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 8)),
 
             // NẾU KHÔNG CÓ KẾT QUẢ TÌM KIẾM
             if (!hasCreators && !hasLessons)
@@ -1302,7 +2017,10 @@ class _HomeTabState extends State<HomeTab>
                         ),
                         const SizedBox(width: 8),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
                           decoration: BoxDecoration(
                             color: const Color(0xFF00897B),
                             borderRadius: BorderRadius.circular(10),
@@ -1321,12 +2039,11 @@ class _HomeTabState extends State<HomeTab>
                   ),
                 ),
                 SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      return _buildCreatorChannelCard(_searchCreatorResults[index]);
-                    },
-                    childCount: _searchCreatorResults.length,
-                  ),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    return _buildCreatorChannelCard(
+                      _searchCreatorResults[index],
+                    );
+                  }, childCount: _searchCreatorResults.length),
                 ),
               ],
 
@@ -1360,7 +2077,10 @@ class _HomeTabState extends State<HomeTab>
                         ),
                         const SizedBox(width: 8),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
                           decoration: BoxDecoration(
                             color: _amberAccent,
                             borderRadius: BorderRadius.circular(10),
@@ -1383,7 +2103,9 @@ class _HomeTabState extends State<HomeTab>
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
-                        final displayedCount = _searchLessonResults.length < _searchLessonDisplayLimit
+                        final displayedCount =
+                            _searchLessonResults.length <
+                                _searchLessonDisplayLimit
                             ? _searchLessonResults.length
                             : _searchLessonDisplayLimit;
 
@@ -1393,19 +2115,36 @@ class _HomeTabState extends State<HomeTab>
 
                         // Nút Tải thêm bài giảng audio
                         return Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
                           child: Semantics(
                             button: true,
                             label: 'Tải thêm 12 bài giảng audio tiếp theo',
-                            hint: 'Chạm đúp để xem thêm các bài giảng audio khác',
+                            hint:
+                                'Chạm đúp để xem thêm các bài giảng audio khác',
                             child: OutlinedButton.icon(
                               onPressed: () {
                                 HapticFeedback.lightImpact();
                                 setState(() {
                                   _searchLessonDisplayLimit += 12;
                                 });
+                                final count =
+                                    _searchLessonResults.length <
+                                        _searchLessonDisplayLimit
+                                    ? _searchLessonResults.length
+                                    : _searchLessonDisplayLimit;
+                                AppContextCollector.instance
+                                    .setVisibleAudioItems(
+                                      _searchLessonResults.sublist(0, count),
+                                    );
                               },
-                              icon: const Icon(Icons.expand_more_rounded, color: _textDark, size: 20),
+                              icon: const Icon(
+                                Icons.expand_more_rounded,
+                                color: _textDark,
+                                size: 20,
+                              ),
                               label: Text(
                                 'Tải thêm bài giảng audio (${_searchLessonResults.length - displayedCount} còn lại)',
                                 style: GoogleFonts.inter(
@@ -1416,15 +2155,24 @@ class _HomeTabState extends State<HomeTab>
                               ),
                               style: OutlinedButton.styleFrom(
                                 backgroundColor: Colors.white,
-                                side: const BorderSide(color: Color(0xFFE5E3ED), width: 1.2),
-                                padding: const EdgeInsets.symmetric(vertical: 12),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                side: const BorderSide(
+                                  color: Color(0xFFE5E3ED),
+                                  width: 1.2,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
                               ),
                             ),
                           ),
                         );
                       },
-                      childCount: _searchLessonResults.length > _searchLessonDisplayLimit
+                      childCount:
+                          _searchLessonResults.length >
+                              _searchLessonDisplayLimit
                           ? _searchLessonDisplayLimit + 1
                           : _searchLessonResults.length,
                     ),
@@ -1479,13 +2227,20 @@ class _HomeTabState extends State<HomeTab>
                 children: [
                   CircleAvatar(
                     radius: 24,
-                    backgroundColor: const Color(0xFF00897B).withValues(alpha: 0.15),
-                    backgroundImage: channel.avatarUrl != null && channel.avatarUrl!.isNotEmpty
+                    backgroundColor: const Color(
+                      0xFF00897B,
+                    ).withValues(alpha: 0.15),
+                    backgroundImage:
+                        channel.avatarUrl != null &&
+                            channel.avatarUrl!.isNotEmpty
                         ? NetworkImage(channel.avatarUrl!)
                         : null,
-                    child: channel.avatarUrl == null || channel.avatarUrl!.isEmpty
+                    child:
+                        channel.avatarUrl == null || channel.avatarUrl!.isEmpty
                         ? Text(
-                            channel.name.isNotEmpty ? channel.name[0].toUpperCase() : 'K',
+                            channel.name.isNotEmpty
+                                ? channel.name[0].toUpperCase()
+                                : 'K',
                             style: GoogleFonts.inter(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
@@ -1512,7 +2267,11 @@ class _HomeTabState extends State<HomeTab>
                         const SizedBox(height: 3),
                         Row(
                           children: [
-                            const Icon(Icons.mic_rounded, size: 14, color: Color(0xFF00897B)),
+                            const Icon(
+                              Icons.mic_rounded,
+                              size: 14,
+                              color: Color(0xFF00897B),
+                            ),
                             const SizedBox(width: 4),
                             Text(
                               'Kênh tác giả',
@@ -1528,7 +2287,10 @@ class _HomeTabState extends State<HomeTab>
                     ),
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFFF3F3F8),
                       borderRadius: BorderRadius.circular(10),
@@ -1545,7 +2307,11 @@ class _HomeTabState extends State<HomeTab>
                           ),
                         ),
                         const SizedBox(width: 4),
-                        const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: _textDark),
+                        const Icon(
+                          Icons.arrow_forward_ios_rounded,
+                          size: 12,
+                          color: _textDark,
+                        ),
                       ],
                     ),
                   ),
@@ -1603,14 +2369,22 @@ class _HomeTabState extends State<HomeTab>
               icon: const Icon(Icons.home_rounded, size: 20),
               label: Text(
                 'Trở về Trang chủ',
-                style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.bold),
+                style: GoogleFonts.inter(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: _amberAccent,
                 foregroundColor: _textDark,
                 elevation: 0,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
               ),
             ),
           ],
@@ -1621,7 +2395,9 @@ class _HomeTabState extends State<HomeTab>
 
   Future<void> _showSearchVoiceDialog() async {
     HapticFeedback.heavyImpact();
-    SystemSettingsManager.instance.speak('Đang bật tìm kiếm bằng giọng nói hệ thống. Vui lòng nói từ khóa.');
+    SystemSettingsManager.instance.speak(
+      'Đang bật tìm kiếm bằng giọng nói hệ thống. Vui lòng nói từ khóa.',
+    );
 
     final stt.SpeechToText speech = stt.SpeechToText();
     bool isAvailable = false;
@@ -1637,7 +2413,11 @@ class _HomeTabState extends State<HomeTab>
     if (!isAvailable) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Thiết bị chưa bật hoặc không hỗ trợ nhận diện giọng nói Google/Hệ thống.')),
+          const SnackBar(
+            content: Text(
+              'Thiết bị chưa bật hoặc không hỗ trợ nhận diện giọng nói Google/Hệ thống.',
+            ),
+          ),
         );
       }
       return;
@@ -1682,7 +2462,9 @@ class _HomeTabState extends State<HomeTab>
                         _isSearchSubmitted = true;
                       });
                       _performSearch(recognizedKeyword);
-                      SystemSettingsManager.instance.speak('Đã tìm kiếm từ khóa $recognizedKeyword');
+                      SystemSettingsManager.instance.speak(
+                        'Đã tìm kiếm từ khóa $recognizedKeyword',
+                      );
                     }
                   }
                 },
@@ -1690,19 +2472,32 @@ class _HomeTabState extends State<HomeTab>
             }
 
             return AlertDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
               backgroundColor: Colors.white,
               titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: 10,
+              ),
               actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               title: Row(
                 children: [
-                  const Icon(Icons.mic_rounded, color: Color(0xFFD97706), size: 26),
+                  const Icon(
+                    Icons.mic_rounded,
+                    color: Color(0xFFD97706),
+                    size: 26,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       'Tìm kiếm giọng nói hệ thống',
-                      style: GoogleFonts.lexend(fontSize: 17, fontWeight: FontWeight.bold, color: const Color(0xFF111827)),
+                      style: GoogleFonts.lexend(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF111827),
+                      ),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -1719,10 +2514,18 @@ class _HomeTabState extends State<HomeTab>
                       shape: BoxShape.circle,
                       color: Color(0xFFFEF3C7),
                       boxShadow: [
-                        BoxShadow(color: Color(0x33D97706), blurRadius: 14, spreadRadius: 4),
+                        BoxShadow(
+                          color: Color(0x33D97706),
+                          blurRadius: 14,
+                          spreadRadius: 4,
+                        ),
                       ],
                     ),
-                    child: const Icon(Icons.graphic_eq_rounded, size: 40, color: Color(0xFFD97706)),
+                    child: const Icon(
+                      Icons.graphic_eq_rounded,
+                      size: 40,
+                      color: Color(0xFFD97706),
+                    ),
                   ),
                   const SizedBox(height: 16),
                   Text(
@@ -1732,14 +2535,19 @@ class _HomeTabState extends State<HomeTab>
                     style: GoogleFonts.lexend(
                       fontSize: recognizedKeyword.isNotEmpty ? 16 : 14,
                       fontWeight: FontWeight.bold,
-                      color: recognizedKeyword.isNotEmpty ? const Color(0xFFD97706) : const Color(0xFF111827),
+                      color: recognizedKeyword.isNotEmpty
+                          ? const Color(0xFFD97706)
+                          : const Color(0xFF111827),
                     ),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 6),
                   Text(
                     'Nói từ khóa bạn muốn tìm (Ví dụ: "Thiền định", "Flutter")...',
-                    style: GoogleFonts.inter(fontSize: 12, color: Colors.grey.shade600),
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      color: Colors.grey.shade600,
+                    ),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 12),
@@ -1755,7 +2563,13 @@ class _HomeTabState extends State<HomeTab>
                         Navigator.of(dialogContext).pop();
                       }
                     },
-                    child: Text('Hủy', style: GoogleFonts.lexend(color: Colors.grey.shade700, fontWeight: FontWeight.w600)),
+                    child: Text(
+                      'Hủy',
+                      style: GoogleFonts.lexend(
+                        color: Colors.grey.shade700,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -1768,7 +2582,9 @@ class _HomeTabState extends State<HomeTab>
 
   /// Thanh tìm kiếm kép (Text input + Nút Mic thu âm kết nối Voice Controller toàn cục + Nút 'X' xóa từ khóa)
   Widget _buildSearchBar() {
-    final hasText = widget.searchFieldController?.text.isNotEmpty == true || _isSearchSubmitted;
+    final hasText =
+        widget.searchFieldController?.text.isNotEmpty == true ||
+        _isSearchSubmitted;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -1820,7 +2636,8 @@ class _HomeTabState extends State<HomeTab>
                         ? Semantics(
                             button: true,
                             label: 'Xóa từ khóa tìm kiếm và trở về trang chủ',
-                            hint: 'Chạm đúp để xóa từ khóa tìm kiếm và trở về trang chủ',
+                            hint:
+                                'Chạm đúp để xóa từ khóa tìm kiếm và trở về trang chủ',
                             child: IconButton(
                               icon: const Icon(
                                 Icons.cancel_rounded,
@@ -1904,7 +2721,8 @@ class _HomeTabState extends State<HomeTab>
     return Semantics(
       container: true,
       button: true,
-      label: 'Bài học đang nghe dở: $title. Tác giả $channelName. $listenCount lượt nghe. $likeCount lượt thích. Thời lượng $spokenDuration.',
+      label:
+          'Bài học đang nghe dở: $title. Tác giả $channelName. $listenCount lượt nghe. $likeCount lượt thích. Thời lượng $spokenDuration.',
       child: ExcludeSemantics(
         child: Container(
           decoration: BoxDecoration(
@@ -1935,13 +2753,16 @@ class _HomeTabState extends State<HomeTab>
                   children: [
                     // Hàng 1: Badge "ĐANG NGHE DỞ" Nổi bật
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFF111827),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        '🎧 ĐANG NGHE DỞ',
+                        '🎧 Audio nghe gần đây',
                         style: GoogleFonts.inter(
                           fontSize: 11,
                           fontWeight: FontWeight.w800,
@@ -2083,7 +2904,16 @@ class _HomeTabState extends State<HomeTab>
   Widget _buildTopicSelectorSection() {
     final selectedTopicName = _selectedTopicId == null
         ? 'Đề xuất dành cho bạn'
-        : (_topics.firstWhere((t) => t.id == _selectedTopicId, orElse: () => TopicModel(id: '', name: 'Tất cả', createdAt: DateTime.now())).name);
+        : (_topics
+              .firstWhere(
+                (t) => t.id == _selectedTopicId,
+                orElse: () => TopicModel(
+                  id: '',
+                  name: 'Tất cả',
+                  createdAt: DateTime.now(),
+                ),
+              )
+              .name);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -2111,7 +2941,10 @@ class _HomeTabState extends State<HomeTab>
               borderRadius: BorderRadius.circular(16),
               onTap: _showTopicSelectionModal,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
                 child: Row(
                   children: [
                     Container(
@@ -2181,7 +3014,9 @@ class _HomeTabState extends State<HomeTab>
   /// Mở Modal Bottom Sheet danh sách chủ đề theo chiều dọc chuẩn Trợ năng
   void _showTopicSelectionModal() {
     if (HomeTab.isTopicModalOpen) {
-      SystemSettingsManager.instance.speak('Danh sách chọn chủ đề đang được mở trên màn hình.');
+      SystemSettingsManager.instance.speak(
+        'Danh sách chọn chủ đề đang được mở trên màn hình.',
+      );
       return;
     }
 
@@ -2204,7 +3039,11 @@ class _HomeTabState extends State<HomeTab>
         return StatefulBuilder(
           builder: (context, setModalState) {
             final validTopics = _topics
-                .where((t) => t.name.trim().toLowerCase() != 'notopic' && t.id.trim().toLowerCase() != 'notopic')
+                .where(
+                  (t) =>
+                      t.name.trim().toLowerCase() != 'notopic' &&
+                      t.id.trim().toLowerCase() != 'notopic',
+                )
                 .toList();
             final itemCount = validTopics.length + 1;
 
@@ -2229,10 +3068,15 @@ class _HomeTabState extends State<HomeTab>
                     const SizedBox(height: 14),
                     Semantics(
                       header: true,
-                      label: 'Bảng chọn chủ đề. Vuốt lên xuống để xem danh sách và chọn chủ đề',
+                      label:
+                          'Bảng chọn chủ đề. Vuốt lên xuống để xem danh sách và chọn chủ đề',
                       child: Row(
                         children: [
-                          const Icon(Icons.category_rounded, color: Color(0xFFD97706), size: 24),
+                          const Icon(
+                            Icons.category_rounded,
+                            color: Color(0xFFD97706),
+                            size: 24,
+                          ),
                           const SizedBox(width: 10),
                           Text(
                             'Chọn chủ đề',
@@ -2254,8 +3098,12 @@ class _HomeTabState extends State<HomeTab>
                         separatorBuilder: (_, __) => const Divider(height: 1),
                         itemBuilder: (context, index) {
                           final isAll = index == 0;
-                          final topicName = isAll ? 'Đề xuất dành cho bạn' : validTopics[index - 1].name;
-                          final topicId = isAll ? null : validTopics[index - 1].id;
+                          final topicName = isAll
+                              ? 'Đề xuất dành cho bạn'
+                              : validTopics[index - 1].name;
+                          final topicId = isAll
+                              ? null
+                              : validTopics[index - 1].id;
                           final isSelected = _selectedTopicId == topicId;
 
                           return Semantics(
@@ -2267,14 +3115,19 @@ class _HomeTabState extends State<HomeTab>
                                 : 'Chạm hai lần để chọn bài học thuộc chủ đề $topicName',
                             child: ExcludeSemantics(
                               child: ListTile(
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
                                 leading: CircleAvatar(
                                   radius: 18,
                                   backgroundColor: isSelected
                                       ? const Color(0xFFFACC15)
                                       : const Color(0xFFF3F4F6),
                                   child: Icon(
-                                    isAll ? Icons.auto_awesome_rounded : Icons.collections_bookmark_rounded,
+                                    isAll
+                                        ? Icons.auto_awesome_rounded
+                                        : Icons.collections_bookmark_rounded,
                                     size: 20,
                                     color: const Color(0xFF111827),
                                   ),
@@ -2283,8 +3136,12 @@ class _HomeTabState extends State<HomeTab>
                                   topicName,
                                   style: GoogleFonts.inter(
                                     fontSize: 15,
-                                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                                    color: isSelected ? const Color(0xFFD97706) : const Color(0xFF111827),
+                                    fontWeight: isSelected
+                                        ? FontWeight.w700
+                                        : FontWeight.w600,
+                                    color: isSelected
+                                        ? const Color(0xFFD97706)
+                                        : const Color(0xFF111827),
                                   ),
                                 ),
                                 trailing: isSelected
@@ -2295,8 +3152,11 @@ class _HomeTabState extends State<HomeTab>
                                       )
                                     : const SizedBox(width: 24, height: 24),
                                 onTap: () {
-                                  Navigator.of(context).pop();
-                                  _onSelectTopic(topicId, topicName);
+                                  _onSelectTopic(
+                                    topicId,
+                                    topicName,
+                                    announceAccessibility: true,
+                                  );
                                 },
                               ),
                             ),
@@ -2328,7 +3188,8 @@ class _HomeTabState extends State<HomeTab>
     } else if (_selectedTopicId != null) {
       final selectedTopic = _topics.firstWhere(
         (t) => t.id == _selectedTopicId,
-        orElse: () => TopicModel(id: '', name: 'Chủ đề', createdAt: DateTime.now()),
+        orElse: () =>
+            TopicModel(id: '', name: 'Chủ đề', createdAt: DateTime.now()),
       );
       headerText = 'Chủ đề: ${selectedTopic.name}';
     }
@@ -2376,7 +3237,8 @@ class _HomeTabState extends State<HomeTab>
             child: Semantics(
               container: true,
               button: true,
-              label: 'Bài học: $title. Tác giả $channelName. $listenCount lượt nghe. $likeCount lượt thích. Thời lượng $spokenDuration. ${subtitle.isNotEmpty ? 'Mô tả: $subtitle.' : ''}',
+              label:
+                  'Bài học: $title. Tác giả $channelName. $listenCount lượt nghe. $likeCount lượt thích. Thời lượng $spokenDuration. ${subtitle.isNotEmpty ? 'Mô tả: $subtitle.' : ''}',
               child: ExcludeSemantics(
                 child: InkWell(
                   onTap: () => _onListenAudio(lessonId),
@@ -2463,30 +3325,33 @@ class _HomeTabState extends State<HomeTab>
                             ],
                           ),
                         ),
-                      const SizedBox(width: 12),
+                        const SizedBox(width: 12),
 
-                      // Nút phát Vàng tròn nổi bật 42x42dp
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: const Color(0xFFFACC15),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFFFACC15).withValues(alpha: 0.35),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
+                        // Nút phát Vàng tròn nổi bật 42x42dp
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(0xFFFACC15),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(
+                                  0xFFFACC15,
+                                ).withValues(alpha: 0.35),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.play_arrow_rounded,
+                            size: 28,
+                            color: Color(0xFF111827),
+                          ),
                         ),
-                        child: const Icon(
-                          Icons.play_arrow_rounded,
-                          size: 28,
-                          color: Color(0xFF111827),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -2494,9 +3359,8 @@ class _HomeTabState extends State<HomeTab>
           ),
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 
   /// Khung hiển thị khi không tìm thấy kết quả
   Widget _buildEmptyState(TextTheme textTheme) {
@@ -2546,20 +3410,14 @@ class _HomeTabState extends State<HomeTab>
 }
 
 class _SearchEntry {
-  const _SearchEntry({
-    required this.raw,
-    required this.searchBlob,
-  });
+  const _SearchEntry({required this.raw, required this.searchBlob});
 
   final Map<String, dynamic> raw;
   final String searchBlob;
 }
 
 class _ScoredSearchEntry {
-  const _ScoredSearchEntry({
-    required this.entry,
-    required this.score,
-  });
+  const _ScoredSearchEntry({required this.entry, required this.score});
 
   final _SearchEntry entry;
   final int score;
@@ -2599,9 +3457,10 @@ class _HomeSkeletonWidgetState extends State<_HomeSkeletonWidget>
       vsync: this,
       duration: const Duration(milliseconds: 900),
     )..repeat(reverse: true);
-    _animation = Tween<double>(begin: 0.35, end: 0.95).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
-    );
+    _animation = Tween<double>(
+      begin: 0.35,
+      end: 0.95,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
   }
 
   @override
@@ -2610,7 +3469,12 @@ class _HomeSkeletonWidgetState extends State<_HomeSkeletonWidget>
     super.dispose();
   }
 
-  Widget _buildBox({required double width, required double height, double borderRadius = 8, Color? color}) {
+  Widget _buildBox({
+    required double width,
+    required double height,
+    double borderRadius = 8,
+    Color? color,
+  }) {
     return AnimatedBuilder(
       animation: _animation,
       builder: (context, child) {
@@ -2645,7 +3509,10 @@ class _HomeSkeletonWidgetState extends State<_HomeSkeletonWidget>
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFFE5E3ED), width: 1.2),
+                    border: Border.all(
+                      color: const Color(0xFFE5E3ED),
+                      width: 1.2,
+                    ),
                     boxShadow: const [
                       BoxShadow(
                         color: Color(0x06000000),
@@ -2657,7 +3524,12 @@ class _HomeSkeletonWidgetState extends State<_HomeSkeletonWidget>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildBox(width: 120, height: 22, borderRadius: 8, color: const Color(0xFFCBD5E1)),
+                      _buildBox(
+                        width: 120,
+                        height: 22,
+                        borderRadius: 8,
+                        color: const Color(0xFFCBD5E1),
+                      ),
                       const SizedBox(height: 12),
                       Row(
                         children: [
@@ -2665,16 +3537,33 @@ class _HomeSkeletonWidgetState extends State<_HomeSkeletonWidget>
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                _buildBox(width: double.infinity, height: 18, borderRadius: 6),
+                                _buildBox(
+                                  width: double.infinity,
+                                  height: 18,
+                                  borderRadius: 6,
+                                ),
                                 const SizedBox(height: 8),
-                                _buildBox(width: 140, height: 14, borderRadius: 6),
+                                _buildBox(
+                                  width: 140,
+                                  height: 14,
+                                  borderRadius: 6,
+                                ),
                                 const SizedBox(height: 8),
-                                _buildBox(width: 110, height: 12, borderRadius: 6),
+                                _buildBox(
+                                  width: 110,
+                                  height: 12,
+                                  borderRadius: 6,
+                                ),
                               ],
                             ),
                           ),
                           const SizedBox(width: 12),
-                          _buildBox(width: 48, height: 48, borderRadius: 24, color: const Color(0xFFCBD5E1)),
+                          _buildBox(
+                            width: 48,
+                            height: 48,
+                            borderRadius: 24,
+                            color: const Color(0xFFCBD5E1),
+                          ),
                         ],
                       ),
                     ],
@@ -2750,7 +3639,11 @@ class _HomeSkeletonWidgetState extends State<_HomeSkeletonWidget>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _buildBox(width: double.infinity, height: 16, borderRadius: 6),
+                        _buildBox(
+                          width: double.infinity,
+                          height: 16,
+                          borderRadius: 6,
+                        ),
                         const SizedBox(height: 8),
                         _buildBox(width: 130, height: 13, borderRadius: 4),
                         const SizedBox(height: 8),

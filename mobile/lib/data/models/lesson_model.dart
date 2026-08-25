@@ -54,32 +54,39 @@ class LessonModel {
 
   factory LessonModel.fromJson(Map<String, dynamic> json) {
     return LessonModel(
-      id: json['id'] as String,
-      title: json['title'] as String,
-      description: json['description'] as String?,
-      audioUrl: json['audio_url'] as String,
-      durationSeconds: json['duration_seconds'] as int? ?? 0,
+      id: json['id']?.toString() ?? '',
+      title: json['title']?.toString() ?? 'Không có tiêu đề',
+      description: json['description']?.toString(),
+      audioUrl: json['audio_url']?.toString() ?? '',
+      durationSeconds: (json['duration_seconds'] as num?)?.toInt() ?? 0,
       topicId: json['topic_id']?.toString() ?? '',
-      creatorId: json['creator_id'] as String,
+      creatorId: json['creator_id']?.toString() ?? '',
       isApproved: json['is_approved'] as bool? ?? false,
-      approvedBy: json['approved_by'] as String?,
+      approvedBy: json['approved_by']?.toString(),
       approvedAt: json['approved_at'] != null
-          ? DateTime.parse(json['approved_at'] as String)
+          ? DateTime.tryParse(json['approved_at'].toString())
           : null,
       isHidden: json['is_hidden'] as bool? ?? false,
       allowComments: json['allow_comments'] as bool? ?? true,
-      allowSkipQuiz: json['allow_skip_quiz'] as bool? ?? false,
+      allowSkipQuiz: (json['allow_skip_quiz'] as bool?) ??
+          (json['auto_reply_config'] is Map
+              ? ((json['auto_reply_config'] as Map)['allow_skip_quiz'] as bool? ?? false)
+              : false),
       isCommunityOnly: json['is_community_only'] as bool? ?? false,
       isSeekDisabled: json['is_seek_disabled'] as bool? ?? false,
-      listenCount: json['listen_count'] as int? ?? 0,
+      listenCount: (json['listen_count'] as num?)?.toInt() ?? 0,
       avgRating: (json['avg_rating'] as num?)?.toDouble() ?? 0.0,
-      ratingCount: json['rating_count'] as int? ?? 0,
-      createdAt: DateTime.parse(json['created_at'] as String),
-      updatedAt: DateTime.parse(json['updated_at'] as String),
+      ratingCount: (json['rating_count'] as num?)?.toInt() ?? 0,
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
+          : DateTime.now(),
+      updatedAt: json['updated_at'] != null
+          ? DateTime.tryParse(json['updated_at'].toString()) ?? DateTime.now()
+          : DateTime.now(),
       // Joined data from profiles/topics
-      creatorName: json['profiles']?['full_name'] as String?,
-      creatorAvatarUrl: json['profiles']?['avatar_url'] as String?,
-      topicName: json['topics']?['name'] as String?,
+      creatorName: json['profiles']?['full_name']?.toString(),
+      creatorAvatarUrl: json['profiles']?['avatar_url']?.toString(),
+      topicName: json['topics']?['name']?.toString(),
     );
   }
 

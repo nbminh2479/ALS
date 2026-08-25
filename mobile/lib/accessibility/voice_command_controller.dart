@@ -591,8 +591,18 @@ class VoiceCommandController extends ChangeNotifier {
     debugPrint('📡 [FALLBACK TO GEMINI AI]: Gửi câu lệnh phức tạp sang Server AI...');
     VoiceAssistantResult? result;
     try {
+      // Chuẩn hóa các từ đồng nghĩa như "video", "clip", "phim" thành "bài học audio" khi gửi sang server AI
+      var queryToSend = text;
+      final lower = text.toLowerCase();
+      if (lower.contains('video') || lower.contains('clip') || lower.contains('phim')) {
+        queryToSend = queryToSend
+            .replaceAll(RegExp(r'\bvideo\b', caseSensitive: false), 'bài học audio')
+            .replaceAll(RegExp(r'\bclip\b', caseSensitive: false), 'bài học audio')
+            .replaceAll(RegExp(r'\bphim\b', caseSensitive: false), 'bài học audio');
+      }
+
       result = await _service.assistantWithText(
-        text,
+        queryToSend,
         context: contextPayload,
       );
       debugPrint('[VoiceCommandController] Assistant result: $result');

@@ -9,6 +9,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../accessibility/system_settings_manager.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/services/onboarding_service.dart';
+import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_navigator.dart';
 
 /// Loại màn hình giả lập trong phần hướng dẫn
@@ -46,6 +47,9 @@ class _OnboardingStepData {
 /// Màn hình Hướng dẫn Sử dụng Tương tác Lần đầu (Interactive Onboarding)
 class InteractiveOnboardingScreen extends StatefulWidget {
   const InteractiveOnboardingScreen({super.key});
+
+  /// Cờ tĩnh đánh dấu màn hình hướng dẫn đang hiển thị (để GlobalVoiceWrapper ẩn hoàn toàn mic thật & không kích hoạt lệnh thật)
+  static final ValueNotifier<bool> isActive = ValueNotifier<bool>(false);
 
   @override
   State<InteractiveOnboardingScreen> createState() =>
@@ -90,6 +94,12 @@ class _InteractiveOnboardingScreenState
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        InteractiveOnboardingScreen.isActive.value = true;
+      }
+    });
+
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
@@ -108,17 +118,28 @@ class _InteractiveOnboardingScreenState
     });
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      InteractiveOnboardingScreen.isActive.value = false;
+    });
+    // Dừng âm thanh TTS ngay khi rời khỏi màn hình hướng dẫn
+    unawaited(SystemSettingsManager.instance.stop());
+    _pulseController.dispose();
+    super.dispose();
+  }
+
   void _initSteps() {
     _steps = [
-      // BƯỚC 1: NÚT MIC AI VOICE NỔI Ở GIỮA
+      // BƯỚC 1: NÚT MIC AI VOICE NỔI Ở GIỮA (ĐIỀU KHIỂN GIỌNG NÓI QUAN TRỌNG NHẤT)
       _OnboardingStepData(
         stepIndex: 1,
-        title: '1. Trợ lý AI Giọng nói',
+        title: '1. Trợ lý Giọng nói AI',
         description:
-            'Đây là Nút Trợ lý AI ở trung tâm ứng dụng. Bạn có thể giữ nút này và nói các câu lệnh như "Nghe bài giảng", "Mở cài đặt", "Tua 10 giây"...',
-        targetHint: 'Chạm một lần vào Nút Mic Vàng nổi ở giữa thanh tác vụ bên dưới',
+            'Nút Mic Vàng hình tròn nằm ở chính giữa mép dưới cùng màn hình (cách đáy khoảng 3cm). Giúp bạn điều khiển toàn bộ ứng dụng rảnh tay.\n\nBạn có thể nhấn giữ phím Giảm âm lượng 1.5 giây hoặc chạm vào nút Mic này để ra lệnh bằng giọng nói mọi lúc, ví dụ: "Mở trang lịch sử", "Về trang chủ", "Mở cài đặt", hay "Tìm kiếm bài học".\n\nChạm vào Nút Mic Vàng để tiếp tục.',
+        targetHint: 'Chạm vào Nút Mic Vàng ở chính giữa đáy màn hình',
         talkBackMessage:
-            'Nút Trợ lý AI Giọng nói. Chạm một lần vào Nút Mic Vàng nổi ở giữa thanh tác vụ bên dưới để tiếp tục.',
+            'Bước 1: Trợ lý Giọng nói AI. Nút Mic Vàng hình tròn nằm ở chính giữa mép dưới cùng màn hình. Bạn có thể nhấn giữ phím Giảm âm lượng 1.5 giây hoặc chạm vào nút Mic để ra lệnh giọng nói mọi lúc như Mở trang lịch sử, Về trang chủ, hoặc Mở cài đặt. Chạm một lần vào nút Mic Vàng để tiếp tục.',
         simulatedView: _SimulatedViewType.homeTab,
         activeTabIndex: 0,
         targetKey: _micButtonKey,
@@ -129,10 +150,10 @@ class _InteractiveOnboardingScreenState
         stepIndex: 2,
         title: '2. Ô Tìm kiếm Bài học',
         description:
-            'Thanh tìm kiếm giúp bạn tìm bài học audio, kênh tác giả hoặc từ khóa học tập. Bạn cũng có thể bấm nút Mic nhỏ ở góc phải ô tìm kiếm để nói từ khóa.',
-        targetHint: 'Chạm một lần vào Ô Tìm kiếm ở trên cùng màn hình Trang chủ',
+            'Thanh tìm kiếm giúp bạn tìm bài học audio, kênh tác giả hoặc từ khóa học tập. Ô tìm kiếm hình chữ nhật nằm ở phần trên cùng màn hình Trang chủ (ngay dưới thanh tiêu đề vàng). Bạn cũng có thể bấm nút Mic nhỏ ở góc phải ô tìm kiếm để nói từ khóa.',
+        targetHint: 'Chạm vào Ô Tìm kiếm ở phần trên cùng màn hình Trang chủ',
         talkBackMessage:
-            'Ô tìm kiếm bài học. Chạm một lần vào ô tìm kiếm ở trên cùng màn hình Trang chủ để tiếp tục.',
+            'Ô tìm kiếm bài học. Nằm ở phần trên cùng màn hình Trang chủ, ngay dưới thanh tiêu đề. Chạm một lần vào ô tìm kiếm để tiếp tục.',
         simulatedView: _SimulatedViewType.homeTab,
         activeTabIndex: 0,
         targetKey: _searchBarKey,
@@ -143,10 +164,10 @@ class _InteractiveOnboardingScreenState
         stepIndex: 3,
         title: '3. Thẻ Bài học Đang nghe dở',
         description:
-            'Thẻ Đang nghe dở tự động lưu vị trí bài giảng bạn vừa nghe gần nhất để tiếp tục học tập mà không bị gián đoạn.',
-        targetHint: 'Chạm một lần vào Thẻ Đang nghe dở "Kỹ năng Định vị & Di chuyển bằng Âm thanh"',
+            'Thẻ Đang nghe dở tự động lưu vị trí bài giảng bạn vừa nghe gần nhất để tiếp tục học tập mà không bị gián đoạn. Thẻ màu trắng lớn này nằm ở giữa màn hình Trang chủ, ngay bên dưới ô tìm kiếm.',
+        targetHint: 'Chạm vào Thẻ Đang nghe dở ở giữa màn hình Trang chủ',
         talkBackMessage:
-            'Thẻ bài học đang nghe dở. Chạm một lần vào thẻ đang nghe dở để tiếp tục.',
+            'Thẻ bài học đang nghe dở. Thẻ màu trắng lớn nằm ở giữa màn hình Trang chủ. Chạm một lần vào thẻ đang nghe dở để tiếp tục.',
         simulatedView: _SimulatedViewType.homeTab,
         activeTabIndex: 0,
         targetKey: _continueListeningCardKey,
@@ -157,10 +178,10 @@ class _InteractiveOnboardingScreenState
         stepIndex: 4,
         title: '4. Mở Phát Bài học Audio',
         description:
-            'Danh sách bài học audio gợi ý. Chạm đúp vào một thẻ bài học để bắt đầu Trình phát âm thanh.',
-        targetHint: 'Chạm một lần vào Thẻ Bài 1: Kỹ năng Định vị & Di chuyển bằng Âm thanh',
+            'Danh sách bài học audio gợi ý nằm ở nửa dưới màn hình. Thẻ bài học số 1 nằm ngay bên dưới phần Đang nghe dở. Chạm đúp vào thẻ bài học này để bắt đầu Trình phát âm thanh.',
+        targetHint: 'Chạm vào Thẻ Bài 1: Kỹ năng Định vị & Di chuyển bằng Âm thanh ở nửa dưới màn hình',
         talkBackMessage:
-            'Thẻ bài học gợi ý. Chạm một lần vào bài học đầu tiên để mở Trình phát âm thanh.',
+            'Thẻ bài học gợi ý. Nằm ở nửa dưới màn hình, ngay dưới mục Đang nghe dở. Chạm một lần vào bài học đầu tiên để mở Trình phát âm thanh.',
         simulatedView: _SimulatedViewType.homeTab,
         activeTabIndex: 0,
         targetKey: _firstLessonCardKey,
@@ -171,10 +192,10 @@ class _InteractiveOnboardingScreenState
         stepIndex: 5,
         title: '5. Màn hình Trình phát Audio',
         description:
-            'Giao diện nghe bài học chứa Nút Tạm dừng/Phát ở giữa, Nút Tua lùi 10s, Tua tiến 10s và Đổi tốc độ đọc.',
-        targetHint: 'Chạm một lần vào Nút Tạm dừng/Phát Vàng ở giữa cụm điều khiển',
+            'Cụm điều khiển nằm ở phần dưới màn hình phát: Nút Tạm dừng/Phát hình tròn màu vàng lớn nhất nằm ở chính giữa; Nút Tua lùi 10 giây nằm bên trái; Nút Tua tiến 10 giây nằm bên phải.',
+        targetHint: 'Chạm vào Nút Tạm dừng/Phát Vàng hình tròn lớn nhất ở chính giữa cụm điều khiển',
         talkBackMessage:
-            'Trình phát Audio bài học. Chạm một lần vào nút Tạm dừng hoặc Phát ở giữa để trải nghiệm điều khiển âm thanh.',
+            'Trình phát Audio bài học. Nút Tạm dừng hoặc Phát màu vàng hình tròn lớn nhất nằm ở chính giữa phần dưới màn hình. Chạm một lần vào nút Tạm dừng hoặc Phát để trải nghiệm điều khiển âm thanh.',
         simulatedView: _SimulatedViewType.audioScreen,
         activeTabIndex: 0,
         targetKey: _playPauseButtonKey,
@@ -185,10 +206,10 @@ class _InteractiveOnboardingScreenState
         stepIndex: 6,
         title: '6. Quay về Trang chính',
         description:
-            'Để thoát Trình phát Audio về Trang chủ, bạn chạm Nút Mũi tên ngược ở góc trên bên trái hoặc vuốt ngang từ trái sang phải trên màn hình.',
-        targetHint: 'Chạm Nút Quay về góc trái HOẶC Vuốt ngang từ trái sang phải',
+            'Để thoát Trình phát Audio về Trang chủ, bạn chạm Nút Mũi tên ngược ở góc trên cùng bên trái màn hình HOẶC vuốt ngang ngón tay từ mép trái sang mép phải màn hình.',
+        targetHint: 'Chạm Nút Mũi tên ở góc trên bên trái HOẶC Vuốt ngang từ trái sang phải',
         talkBackMessage:
-            'Nút quay về trang chủ. Chạm một lần vào nút mũi tên ngược góc trên bên trái hoặc vuốt ngang từ trái sang phải để đóng Trình phát Audio.',
+            'Nút quay về trang chủ. Nằm ở góc trên cùng bên trái màn hình. Chạm một lần vào nút mũi tên hoặc vuốt ngang ngón tay từ mép trái sang phải để đóng Trình phát Audio.',
         simulatedView: _SimulatedViewType.audioScreen,
         activeTabIndex: 0,
         targetKey: _playerBackButtonKey,
@@ -199,10 +220,10 @@ class _InteractiveOnboardingScreenState
         stepIndex: 7,
         title: '7. Mở Tab Cộng Đồng Thi Đua',
         description:
-            'Nơi tham gia các cộng đồng học tập audio, làm bài trắc nghiệm tích lũy điểm XP và thi đua xếp hạng cùng bạn bè.',
-        targetHint: 'Chạm một lần vào Tab Cộng đồng ở thanh tác vụ bên dưới',
+            'Thanh điều hướng đáy màn hình gồm 4 biểu tượng. Tab Cộng đồng nằm ở vị trí thứ hai từ trái sang. Nơi bạn tham gia cộng đồng học tập, làm trắc nghiệm tích lũy XP và thi đua xếp hạng.',
+        targetHint: 'Chạm vào Tab Cộng đồng (vị trí thứ 2 từ trái sang ở thanh đáy màn hình)',
         talkBackMessage:
-            'Tab Cộng đồng thi đua. Chạm một lần vào Tab Cộng đồng ở thanh tác vụ bên dưới để chuyển giao diện.',
+            'Tab Cộng đồng thi đua. Nằm ở vị trí thứ hai từ trái sang trên thanh tác vụ đáy màn hình. Chạm một lần vào Tab Cộng đồng để chuyển giao diện.',
         simulatedView: _SimulatedViewType.homeTab,
         activeTabIndex: 0,
         targetKey: _communityTabKey,
@@ -213,10 +234,10 @@ class _InteractiveOnboardingScreenState
         stepIndex: 8,
         title: '8. Khám phá Cộng đồng Học tập',
         description:
-            'Mỗi cộng đồng học tập sẽ có bảng xếp hạng XP và tiến độ cày điểm học tập hàng ngày. Bạn chạm đúp để xem chi tiết Cộng đồng.',
-        targetHint: 'Chạm một lần vào Thẻ "CLB Định vị & Học tập Audify"',
+            'Mỗi cộng đồng học tập sẽ có bảng xếp hạng XP và tiến độ cày điểm học tập hàng ngày. Thẻ CLB Định vị nằm ở ngay đầu danh sách giữa màn hình Cộng đồng.',
+        targetHint: 'Chạm vào Thẻ "CLB Định vị & Học tập Audify" ở giữa màn hình',
         talkBackMessage:
-            'Khám phá cộng đồng học tập. Chạm một lần vào thẻ CLB Định vị & Học tập Audify để tiếp tục.',
+            'Khám phá cộng đồng học tập. Thẻ câu lạc bộ định vị nằm ở đầu danh sách giữa màn hình. Chạm một lần vào thẻ này để tiếp tục.',
         simulatedView: _SimulatedViewType.communityTab,
         activeTabIndex: 1,
         targetKey: _communityCardKey,
@@ -227,24 +248,24 @@ class _InteractiveOnboardingScreenState
         stepIndex: 9,
         title: '9. Mở Tab Bài học Yêu thích',
         description:
-            'Quản lý danh sách phát cá nhân và bài học bạn yêu thích để mở nghe lại nhanh chóng mà không cần tìm kiếm.',
-        targetHint: 'Chạm một lần vào Tab Yêu thích ở thanh tác vụ bên dưới',
+            'Tab Yêu thích nằm ở vị trí thứ ba từ trái sang trên thanh tác vụ đáy màn hình (ngay bên phải nút Mic vàng). Nơi quản lý danh sách phát và bài học bạn yêu thích.',
+        targetHint: 'Chạm vào Tab Yêu thích (vị trí thứ 3 từ trái sang ở thanh đáy màn hình)',
         talkBackMessage:
-            'Tab bài học Yêu thích. Chạm một lần vào Tab Yêu thích ở thanh tác vụ bên dưới để chuyển giao diện.',
+            'Tab Bài học yêu thích. Nằm ở vị trí thứ ba từ trái sang trên thanh tác vụ đáy màn hình, bên phải nút Mic. Chạm một lần vào Tab Yêu thích để tiếp tục.',
         simulatedView: _SimulatedViewType.communityTab,
         activeTabIndex: 1,
         targetKey: _favoriteTabKey,
       ),
 
-      // BƯỚC 10: TƯƠNG TÁC DANH SÁCH PHÁT CÁ NHÂN
+      // BƯỚC 10: TƯƠNG TÁC DANH SÁCH PHÁT
       _OnboardingStepData(
         stepIndex: 10,
-        title: '10. Mở Danh sách phát Cá nhân',
+        title: '10. Danh sách Phát Audio Yêu thích',
         description:
-            'Bạn có thể tạo nhiều danh sách phát theo chủ đề học tập riêng (ví dụ: Kỹ năng trợ năng, Ngoại ngữ, Truyện nói...).',
-        targetHint: 'Chạm một lần vào Danh sách phát "Kỹ năng Trợ năng & Độc lập"',
+            'Thẻ Danh sách phát màu trắng nằm ở giữa màn hình Yêu thích giúp bạn phát liên tục nhiều bài học đã lưu mà không cần chọn từng bài.',
+        targetHint: 'Chạm vào Thẻ Danh sách phát "Bài học Định vị Âm thanh Cơ bản" ở giữa màn hình',
         talkBackMessage:
-            'Danh sách phát cá nhân. Chạm một lần vào danh sách phát Kỹ năng Trợ năng & Độc lập để trải nghiệm.',
+            'Danh sách phát Audio yêu thích. Thẻ danh sách phát nằm ở giữa màn hình Yêu thích. Chạm một lần vào thẻ này để tiếp tục.',
         simulatedView: _SimulatedViewType.favoriteTab,
         activeTabIndex: 2,
         targetKey: _playlistCardKey,
@@ -255,52 +276,52 @@ class _InteractiveOnboardingScreenState
         stepIndex: 11,
         title: '11. Mở Tab Cài đặt Hệ thống',
         description:
-            'Tùy chỉnh tốc độ phản hồi trợ lý AI, xem các kênh nội dung đang theo dõi và lịch sử bài giảng vừa nghe.',
-        targetHint: 'Chạm một lần vào Tab Cài đặt ở góc phải thanh tác vụ bên dưới',
+            'Tab Cài đặt nằm ở góc ngoài cùng bên phải của thanh tác vụ đáy màn hình. Nơi bạn tùy chỉnh giọng đọc trợ lý, kiểm tra kênh nội dung, lịch sử nghe và phát lại hướng dẫn.',
+        targetHint: 'Chạm vào Tab Cài đặt (góc ngoài cùng bên phải thanh tác vụ đáy màn hình)',
         talkBackMessage:
-            'Tab Cài đặt hệ thống. Chạm một lần vào Tab Cài đặt ở góc phải thanh tác vụ bên dưới để xem thiết lập.',
+            'Tab Cài đặt hệ thống. Nằm ở góc ngoài cùng bên phải của thanh tác vụ đáy màn hình. Chạm một lần vào Tab Cài đặt để tiếp tục.',
         simulatedView: _SimulatedViewType.favoriteTab,
         activeTabIndex: 2,
         targetKey: _settingsTabKey,
       ),
 
-      // BƯỚC 12: KÊNH NỘI DUNG ĐANG THEO DÕI
+      // BƯỚC 12: MỤC KÊNH NỘI DUNG ĐANG THEO DÕI
       _OnboardingStepData(
         stepIndex: 12,
-        title: '12. Kênh Nội dung Đang theo dõi',
+        title: '12. Quản lý Kênh Nội dung',
         description:
-            'Xem và quản lý các kênh tác giả bạn đang theo dõi để cập nhật nhanh chóng các bài học audio mới nhất.',
-        targetHint: 'Chạm một lần vào thẻ "Kênh nội dung"',
+            'Thẻ Kênh nội dung nằm ở hàng đầu tiên trong màn hình Cài đặt. Chạm để xem các tác giả và kênh audio học tập mà bạn đang theo dõi.',
+        targetHint: 'Chạm vào Thẻ "Kênh nội dung đang theo dõi" ở phần trên màn hình Cài đặt',
         talkBackMessage:
-            'Kênh nội dung đang theo dõi. Chạm một lần vào thẻ Kênh nội dung để khám phá.',
+            'Kênh nội dung đang theo dõi. Nằm ở thẻ đầu tiên trong màn hình Cài đặt. Chạm một lần vào mục này để tiếp tục.',
         simulatedView: _SimulatedViewType.settingsTab,
         activeTabIndex: 3,
         targetKey: _settingsChannelsKey,
       ),
 
-      // BƯỚC 13: LỊCH SỬ NGHE BÀI GIẢNG
+      // BƯỚC 13: MỤC LỊCH SỬ NGHE
       _OnboardingStepData(
         stepIndex: 13,
-        title: '13. Lịch sử Nghe Bài giảng',
+        title: '13. Nhật ký & Lịch sử Nghe',
         description:
-            'Xem lại danh sách toàn bộ bài giảng audio bạn đã nghe gần đây để mở lại nghe tiếp bất cứ lúc nào.',
-        targetHint: 'Chạm một lần vào thẻ "Lịch sử nghe"',
+            'Thẻ Lịch sử nghe nằm ngay bên dưới mục Kênh nội dung trong màn hình Cài đặt. Giúp bạn xem lại toàn bộ tiến độ nghe và làm bài trắc nghiệm của các bài học đã nghe.',
+        targetHint: 'Chạm vào Thẻ "Lịch sử nghe & Trắc nghiệm" ở giữa màn hình Cài đặt',
         talkBackMessage:
-            'Lịch sử nghe bài giảng. Chạm một lần vào thẻ Lịch sử nghe để xem bài học vừa nghe gần đây.',
+            'Nhật ký và lịch sử nghe. Nằm ở thẻ thứ hai trong màn hình Cài đặt. Chạm một lần vào mục này để tiếp tục.',
         simulatedView: _SimulatedViewType.settingsTab,
         activeTabIndex: 3,
         targetKey: _settingsHistoryKey,
       ),
 
-      // BƯỚC 14: HOÀN THÀNH HƯỚNG DẪN
-      _OnboardingStepData(
+      // BƯỚC 14: HOÀN TẤT HƯỚNG DẪN
+      const _OnboardingStepData(
         stepIndex: 14,
-        title: '14. Sẵn sàng Học tập cùng Audify!',
+        title: '14. Hoàn tất Hướng dẫn Sử dụng',
         description:
-            'Bạn đã nắm rõ toàn bộ cấu trúc và cách sử dụng ứng dụng. Hãy đăng nhập ngay để bắt đầu hành trình học tập qua âm thanh!',
-        targetHint: 'Chạm một lần nút "Đã hiểu & Bắt đầu Đăng nhập" bên dưới',
+            'Bạn đã nắm vững toàn bộ cách sử dụng ứng dụng! Bấm nút "Đã hiểu & Bắt đầu" màu vàng lớn ở góc dưới màn hình để bắt đầu học tập ngay.',
+        targetHint: 'Chạm vào Nút "Đã hiểu & Bắt đầu" màu vàng lớn ở góc dưới màn hình',
         talkBackMessage:
-            'Chúc mừng bạn đã hoàn thành hướng dẫn. Chạm một lần nút Đã hiểu Bắt đầu Đăng nhập bên dưới để tiến vào màn hình đăng nhập.',
+            'Chúc mừng bạn đã hoàn tất toàn bộ hướng dẫn sử dụng ứng dụng! Hãy chạm vào nút Đã hiểu màu vàng lớn ở góc dưới màn hình để bắt đầu.',
         simulatedView: _SimulatedViewType.settingsTab,
         activeTabIndex: 3,
         targetKey: null,
@@ -318,14 +339,6 @@ class _InteractiveOnboardingScreenState
       return position & size;
     }
     return Rect.zero;
-  }
-
-  @override
-  void dispose() {
-    // Dừng âm thanh TTS ngay khi rời khỏi màn hình hướng dẫn
-    unawaited(SystemSettingsManager.instance.stop());
-    _pulseController.dispose();
-    super.dispose();
   }
 
   void _announceCurrentStep() {
@@ -352,11 +365,21 @@ class _InteractiveOnboardingScreenState
     unawaited(SystemSettingsManager.instance.stop());
     await OnboardingService.markCompleted();
     if (!mounted) return;
-    AppNavigator.replaceWithNamed(context, AppRoutes.login);
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      final user = SupabaseService.currentUser;
+      if (user != null) {
+        AppNavigator.replaceWithNamed(context, AppRoutes.home);
+      } else {
+        AppNavigator.replaceWithNamed(context, AppRoutes.login);
+      }
+    }
   }
 
   void _nextStep() {
     HapticFeedback.mediumImpact();
+
     if (_currentStep == 4) {
       _isPlayingSimulatedAudio = !_isPlayingSimulatedAudio;
     }
@@ -414,13 +437,17 @@ class _InteractiveOnboardingScreenState
             _buildSimulatedAppView(currentStepData),
 
             // 2. LỚP PHỦ CHE MỜ (SPOTLIGHT OVERLAY MASK)
-            GestureDetector(
-              onTap: _handleMissedTap,
-              child: CustomPaint(
-                size: screenSize,
-                painter: _SpotlightOverlayPainter(
-                  targetRect: targetRect,
-                  isCircle: _currentStep == 0 || _currentStep == 4,
+            Semantics(
+              label: 'Màn hình hướng dẫn',
+              hint: currentStepData.targetHint,
+              child: GestureDetector(
+                onTap: _handleMissedTap,
+                child: CustomPaint(
+                  size: screenSize,
+                  painter: _SpotlightOverlayPainter(
+                    targetRect: targetRect,
+                    isCircle: _currentStep == 0 || _currentStep == 4,
+                  ),
                 ),
               ),
             ),
@@ -510,7 +537,7 @@ class _InteractiveOnboardingScreenState
               ),
             ),
 
-            // 6. CARD VĂN BẢN HƯỚNG DẪN MÀU TRẮNG SÁNG (KHÔNG BỊ THỪA KHOẢNG TRỐNG NỘI DUNG)
+            // 6. CARD VĂN BẢN HƯỚNG DẪN MÀU TRẮNG SÁNG
             _buildGuidanceCard(screenSize, topPadding, currentStepData, targetRect),
           ],
         ),
@@ -635,8 +662,8 @@ class _InteractiveOnboardingScreenState
                 height: 48,
                 child: Semantics(
                   button: true,
-                  label: 'Đã hiểu & Bắt đầu Đăng nhập',
-                  hint: 'Chạm một lần để hoàn thành hướng dẫn và tiến vào màn hình đăng nhập',
+                  label: SupabaseService.currentUser != null ? 'Đã hiểu & Hoàn tất hướng dẫn' : 'Đã hiểu & Bắt đầu Đăng nhập',
+                  hint: 'Chạm một lần để hoàn thành hướng dẫn',
                   child: ElevatedButton(
                     onPressed: _finishOnboarding,
                     style: ElevatedButton.styleFrom(
@@ -648,7 +675,7 @@ class _InteractiveOnboardingScreenState
                       ),
                     ),
                     child: Text(
-                      'Đã hiểu & Bắt đầu Đăng nhập',
+                      SupabaseService.currentUser != null ? 'Đã hiểu & Hoàn tất hướng dẫn' : 'Đã hiểu & Bắt đầu Đăng nhập',
                       style: GoogleFonts.inter(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
@@ -1833,90 +1860,102 @@ class _InteractiveOnboardingScreenState
   }
 
   Widget _buildSimulatedLessonCard(String title, String channel, String listens, String likes, String duration, bool isFirst, {GlobalKey? cardKey}) {
-    return Container(
-      key: cardKey,
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: isFirst ? _primaryInk : _cardBorder, width: isFirst ? 1.8 : 1.2),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x06000000),
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(14),
-      child: Row(
-        children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: const Color(0xFFFEF3C7),
-              borderRadius: BorderRadius.circular(12),
+    return Semantics(
+      container: true,
+      button: true,
+      label: 'Bài học: $title, Kênh: $channel, Thời lượng: $duration',
+      hint: 'Chạm để tiếp tục',
+      child: Container(
+        key: cardKey,
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: isFirst ? _primaryInk : _cardBorder, width: isFirst ? 1.8 : 1.2),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x06000000),
+              blurRadius: 8,
+              offset: Offset(0, 2),
             ),
-            child: const Icon(Icons.play_arrow_rounded, color: _amberDark, size: 28),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.bold, color: _textDark),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    const Icon(Icons.record_voice_over_rounded, size: 12, color: Color(0xFF6B7280)),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(channel, style: GoogleFonts.inter(fontSize: 12.5, color: const Color(0xFF6B7280)), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    const Icon(Icons.headphones_rounded, size: 12, color: Color(0xFF6B7280)),
-                    const SizedBox(width: 3),
-                    Text(listens, style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: const Color(0xFF6B7280))),
-                    const SizedBox(width: 10),
-                    const Icon(Icons.favorite_rounded, size: 12, color: Color(0xFFDC2626)),
-                    const SizedBox(width: 3),
-                    Text(likes, style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: const Color(0xFF6B7280))),
-                    const SizedBox(width: 10),
-                    const Icon(Icons.access_time_rounded, size: 12, color: Color(0xFF6B7280)),
-                    const SizedBox(width: 3),
-                    Text(duration, style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: const Color(0xFF6B7280))),
-                  ],
-                ),
-              ],
+          ],
+        ),
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF3C7),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.play_arrow_rounded, color: _amberDark, size: 28),
             ),
-          ),
-        ],
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.bold, color: _textDark),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      const Icon(Icons.record_voice_over_rounded, size: 12, color: Color(0xFF6B7280)),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(channel, style: GoogleFonts.inter(fontSize: 12.5, color: const Color(0xFF6B7280)), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      const Icon(Icons.headphones_rounded, size: 12, color: Color(0xFF6B7280)),
+                      const SizedBox(width: 3),
+                      Text(listens, style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: const Color(0xFF6B7280))),
+                      const SizedBox(width: 10),
+                      const Icon(Icons.favorite_rounded, size: 12, color: Color(0xFFDC2626)),
+                      const SizedBox(width: 3),
+                      Text(likes, style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: const Color(0xFF6B7280))),
+                      const SizedBox(width: 10),
+                      const Icon(Icons.access_time_rounded, size: 12, color: Color(0xFF6B7280)),
+                      const SizedBox(width: 3),
+                      Text(duration, style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: const Color(0xFF6B7280))),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildNavItem(int index, IconData icon, String label, bool isSelected, {GlobalKey? navKey}) {
-    return Container(
-      key: navKey,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            icon,
-            color: isSelected ? _primaryInk : Colors.grey.shade600,
-            size: index == 1 ? 34.0 : 30.0,
-          ),
-        ],
+    return Semantics(
+      container: true,
+      button: true,
+      selected: isSelected,
+      label: 'Tab $label',
+      child: Container(
+        key: navKey,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              color: isSelected ? _primaryInk : Colors.grey.shade600,
+              size: index == 1 ? 34.0 : 30.0,
+            ),
+          ],
+        ),
       ),
     );
   }

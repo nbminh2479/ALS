@@ -1,8 +1,14 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../accessibility/app_context_collector.dart';
 import '../../config/constants/app_constants.dart';
+import '../../presentation/screens/channel/channel_tab.dart';
+import '../../presentation/screens/favorite/favorite_tab.dart';
+import '../../presentation/screens/settings/settings_tab.dart';
+import 'home_data_cache.dart';
 
 /// Service quản lý kết nối Supabase.
 /// Singleton pattern — khởi tạo 1 lần trong main().
@@ -26,6 +32,19 @@ class SupabaseService {
   /// Lắng nghe thay đổi trạng thái đăng nhập (login / logout / token refresh).
   static Stream<AuthState> get onAuthStateChange =>
       auth.onAuthStateChange;
+
+  /// Xóa sạch tất cả bộ nhớ đệm và dữ liệu cá nhân của phiên đăng nhập
+  static Future<void> clearAllUserCaches() async {
+    try {
+      FavoriteTab.clearCache();
+      ChannelTab.clearCache();
+      SettingsTab.clearProfileCache();
+      AppContextCollector.instance.reset();
+      await HomeDataCache.instance.clearUserCache();
+    } catch (e) {
+      debugPrint('[SupabaseService] Lỗi khi dọn dẹp bộ nhớ đệm phiên cũ: $e');
+    }
+  }
 
   /// Đăng nhập Google bằng native sign-in (không mở browser).
   /// Dùng google_sign_in để lấy idToken, sau đó gửi cho Supabase.
@@ -76,6 +95,7 @@ class SupabaseService {
       );
 
       debugPrint('[GoogleAuth] Đăng nhập Supabase thành công! User: ${response.user?.email}');
+      await clearAllUserCaches();
       return response;
     } on SocketException catch (error, stackTrace) {
       debugPrint('[GoogleAuth] LỖI Socket: $error');
@@ -116,6 +136,7 @@ class SupabaseService {
   }
 
   static Future<void> signOut() async {
+    await clearAllUserCaches();
     // Đăng xuất và ngắt kết nối hoàn toàn khỏi Google SDK
     try {
       final googleSignIn = GoogleSignIn(

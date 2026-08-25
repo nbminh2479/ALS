@@ -37,6 +37,7 @@ class ChannelTab extends StatefulWidget {
   static bool isDirty = false;
   static final ValueNotifier<int> refreshNotifier = ValueNotifier<int>(0);
   static List<_FollowedChannelItem>? _cachedChannels;
+  static String? _cachedUserId;
 
   static Function(String channelIdOrName)? activeUnfollowHandler;
   static Function(int index, String? channelName)? activeOpenChannelHandler;
@@ -44,7 +45,14 @@ class ChannelTab extends StatefulWidget {
   static void markDirty() {
     isDirty = true;
     _cachedChannels = null;
+    _cachedUserId = null;
     refreshNotifier.value++;
+  }
+
+  static void clearCache() {
+    isDirty = true;
+    _cachedChannels = null;
+    _cachedUserId = null;
   }
 
   @override
@@ -64,13 +72,28 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
   static const Color _textDark = Color(0xFF111827);
   static const Color _dangerRed = Color(0xFFDC2626);
 
-  bool _isLoading = ChannelTab._cachedChannels == null;
+  bool _isLoading = ChannelTab._cachedChannels == null || ChannelTab._cachedUserId != SupabaseService.currentUserId;
   String? _error;
-  List<_FollowedChannelItem> _channels = ChannelTab._cachedChannels ?? <_FollowedChannelItem>[];
+  List<_FollowedChannelItem> _channels = (ChannelTab._cachedUserId == SupabaseService.currentUserId ? ChannelTab._cachedChannels : null) ?? <_FollowedChannelItem>[];
+
+  void _syncChannelContext(List<_FollowedChannelItem> channels) {
+    AppContextCollector.instance.setCurrentScreen('channel_tab');
+    final mapped = channels.map((c) => {
+      'id': c.id,
+      'name': c.name,
+      'bio': c.bio,
+      'followerCount': c.followerCount,
+      'lessonCount': c.lessonCount,
+    }).toList();
+    AppContextCollector.instance.setFollowedChannels(mapped);
+    AppContextCollector.instance.setVisibleAudioItems([]);
+    AppContextCollector.instance.setVisiblePlaylists([]);
+  }
 
   @override
   void initState() {
     super.initState();
+    _syncChannelContext(_channels);
     ChannelTab.activeUnfollowHandler = (channelIdOrName) {
       if (!mounted || _channels.isEmpty) return;
       _FollowedChannelItem? target;
@@ -120,6 +143,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
     ChannelTab.activeUnfollowHandler = null;
     ChannelTab.activeOpenChannelHandler = null;
     ChannelTab.refreshNotifier.removeListener(_onRefreshSignal);
+    AppContextCollector.instance.resetToCurrentTabScreen();
     super.dispose();
   }
 
@@ -157,20 +181,41 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
   Future<void> _loadFollowedChannels({bool forceFetch = false}) async {
     final userId = SupabaseService.currentUserId;
     if (userId == null) {
-      setState(() {
-        _isLoading = false;
-        _error = 'Vui lòng đăng nhập để xem các kênh đã theo dõi.';
-      });
+      ChannelTab.clearCache();
+      if (mounted) {
+        setState(() {
+          _channels = [];
+          _isLoading = false;
+          _error = 'Vui lòng đăng nhập để xem các kênh đã theo dõi.';
+        });
+      }
       return;
     }
 
-    // Nếu không ép buộc fetch mới (forceFetch == false) và cache chưa dirty -> Dùng cache
-    if (!forceFetch && ChannelTab._cachedChannels != null && !ChannelTab.isDirty) {
+    // Nếu người dùng hiện tại khác với người dùng trong cache -> Xóa sạch cache cũ
+    if (ChannelTab._cachedUserId != userId) {
+      ChannelTab._cachedChannels = null;
+      ChannelTab._cachedUserId = null;
+      ChannelTab.isDirty = true;
+      if (mounted && _channels.isNotEmpty) {
+        setState(() {
+          _channels = [];
+          _isLoading = true;
+        });
+      }
+    }
+
+    // Nếu không ép buộc fetch mới (forceFetch == false) và cache chưa dirty và đúng user -> Dùng cache
+    if (!forceFetch &&
+        ChannelTab._cachedChannels != null &&
+        ChannelTab._cachedUserId == userId &&
+        !ChannelTab.isDirty) {
       if (mounted) {
         setState(() {
           _channels = List.from(ChannelTab._cachedChannels!);
           _isLoading = false;
         });
+        _syncChannelContext(_channels);
       }
       return;
     }
@@ -197,6 +242,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
           _channels = [];
           _isLoading = false;
         });
+        _syncChannelContext([]);
         SemanticsService.announce(
           'Bạn chưa theo dõi kênh nội dung nào.',
           TextDirection.ltr,
@@ -215,6 +261,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
           _channels = [];
           _isLoading = false;
         });
+        _syncChannelContext([]);
         return;
       }
 
@@ -290,21 +337,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
         _isLoading = false;
       });
 
-      AppContextCollector.instance.setFollowedChannels(
-        _channels.map((c) => {
-          'id': c.id,
-          'name': c.name,
-          'bio': c.bio,
-          'followerCount': c.followerCount,
-          'lessonCount': c.lessonCount,
-        }).toList(),
-      );
-      AppContextCollector.instance.setVisibleAudioItems(
-        _channels.map((c) => {
-          'id': c.id,
-          'title': c.name,
-        }).toList(),
-      );
+      _syncChannelContext(_channels);
 
       SemanticsService.announce(
         'Đã tải danh sách ${_channels.length} kênh bạn đang theo dõi.',
@@ -456,6 +489,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    _syncChannelContext(_channels);
     final textTheme = Theme.of(context).textTheme;
 
     return RefreshIndicator(
@@ -572,7 +606,7 @@ class _ChannelTabState extends State<ChannelTab> with AutomaticKeepAliveClientMi
         border: Border.all(color: Colors.grey.shade200),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.04),
+            color: Colors.black.withValues(alpha: 0.04),
             blurRadius: 10,
             offset: const Offset(0, 3),
           ),

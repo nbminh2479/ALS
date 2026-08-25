@@ -25,10 +25,13 @@ class SystemSettingsManager extends ChangeNotifier {
   bool _showFloatingMic = true;
   bool _isNotificationsEnabled = true;
 
+  bool _isSpeaking = false;
+
   double get speechRate => _speechRate;
   bool get isAiVoiceEnabled => _isAiVoiceEnabled;
   bool get showFloatingMic => _showFloatingMic;
   bool get isNotificationsEnabled => _isNotificationsEnabled;
+  bool get isSpeaking => _isSpeaking;
   double get effectiveSpeechRate => (0.5 * _speechRate).clamp(0.1, 1.0);
 
   /// Cấu hình engine TTS và ngôn ngữ Tiếng Việt
@@ -37,14 +40,12 @@ class SystemSettingsManager extends ChangeNotifier {
       if (Platform.isAndroid) {
         final dynamic engines = await _tts.getEngines;
         if (engines is List) {
-          // Trên máy Xiaomi / Android nếu có Google TTS thì ưu tiên để đọc tiếng Việt chuẩn
           if (engines.contains('com.google.android.tts')) {
             await _tts.setEngine('com.google.android.tts');
             debugPrint('[SystemSettingsManager] Selected TTS Engine: com.google.android.tts');
           }
         }
       }
-      // Thiết lập ngôn ngữ tiếng Việt
       try {
         await _tts.setLanguage('vi-VN');
       } catch (_) {
@@ -55,6 +56,22 @@ class SystemSettingsManager extends ChangeNotifier {
         }
       }
       await _tts.setSpeechRate(effectiveSpeechRate);
+      await _tts.setVolume(1.0);
+      try {
+        await _tts.awaitSpeakCompletion(true);
+      } catch (_) {}
+      if (Platform.isIOS) {
+        try {
+          await _tts.setIosAudioCategory(
+            IosTextToSpeechAudioCategory.playback,
+            [
+              IosTextToSpeechAudioCategoryOptions.defaultToSpeaker,
+              IosTextToSpeechAudioCategoryOptions.allowBluetooth,
+            ],
+            IosTextToSpeechAudioMode.defaultMode,
+          );
+        } catch (_) {}
+      }
       _isTtsConfigured = true;
     } catch (e) {
       debugPrint('[SystemSettingsManager] Configure TTS error: $e');
@@ -81,6 +98,7 @@ class SystemSettingsManager extends ChangeNotifier {
     if (text.trim().isEmpty) return;
     if (!_isAiVoiceEnabled && !force) return;
     final session = ++_speechSessionId;
+    _isSpeaking = true;
     try {
       if (!_isTtsConfigured) {
         await _configureTts();
@@ -93,6 +111,10 @@ class SystemSettingsManager extends ChangeNotifier {
       await _tts.speak(text);
     } catch (e) {
       debugPrint('[SystemSettingsManager] speak error: $e');
+    } finally {
+      if (_speechSessionId == session) {
+        _isSpeaking = false;
+      }
     }
   }
 
@@ -101,6 +123,7 @@ class SystemSettingsManager extends ChangeNotifier {
     if (text.trim().isEmpty) return;
     if (!_isAiVoiceEnabled && !force) return;
     final session = ++_speechSessionId;
+    _isSpeaking = true;
     try {
       if (!_isTtsConfigured) {
         await _configureTts();
@@ -112,7 +135,6 @@ class SystemSettingsManager extends ChangeNotifier {
       await _tts.setSpeechRate(effectiveSpeechRate);
       await _tts.speak(text);
 
-      // Đợi ước tính thời gian đọc thực tế qua loa (khoảng 50ms / ký tự dựa theo tốc độ)
       final rateFactor = effectiveSpeechRate > 0 ? effectiveSpeechRate : 0.5;
       final msPerChar = (50 / rateFactor).round();
       final estimatedMs = (text.length * msPerChar).clamp(600, maxWait.inMilliseconds);
@@ -128,11 +150,16 @@ class SystemSettingsManager extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('[SystemSettingsManager] speakAndWait error: $e');
+    } finally {
+      if (_speechSessionId == session) {
+        _isSpeaking = false;
+      }
     }
   }
 
   Future<void> stop() async {
     _speechSessionId++;
+    _isSpeaking = false;
     try {
       await _tts.stop();
     } catch (_) {}

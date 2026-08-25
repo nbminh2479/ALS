@@ -1,6 +1,7 @@
 import 'dart:async';
-
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import 'accessibility/system_settings_manager.dart';
 import 'config/routes/app_routes.dart';
@@ -12,6 +13,7 @@ import 'presentation/screens/auth/login_screen.dart';
 import 'presentation/screens/favorite/favorite_items.dart';
 import 'presentation/screens/history/history_tab.dart';
 import 'presentation/screens/home/home_page.dart';
+import 'presentation/screens/notification/notification_screen.dart';
 import 'presentation/screens/onboarding/interactive_onboarding_screen.dart';
 import 'presentation/widgets/global_voice_wrapper.dart';
 
@@ -33,10 +35,32 @@ Future<void> main() async {
     startupError = error;
   }
 
+  // Tự động đánh thức ngầm (Warmup) máy chủ AI trên Render ngay khi mở app
+  _warmupRenderServer();
+
   runApp(MyApp(
     startupError: startupError,
     hasCompletedOnboarding: hasCompletedOnboarding,
   ));
+}
+
+/// Gửi tín hiệu đánh thức máy chủ AI Render và nạp trước Model ML chạy ngầm không gây nghẽn UI
+void _warmupRenderServer() {
+  const predictUrl = 'https://als-recommendation-api.onrender.com/predict';
+  unawaited(
+    http
+        .post(
+          Uri.parse(predictUrl),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'source_topic_id': 1, 'top_k': 1}),
+        )
+        .then((res) {
+          debugPrint('[Warmup] ✅ Máy chủ AI & Model ML Render đã sẵn sàng! (Status: ${res.statusCode})');
+        })
+        .catchError((e) {
+          debugPrint('[Warmup] Đã gửi tín hiệu đánh thức Render: $e');
+        }),
+  );
 }
 
 class MyApp extends StatelessWidget {
@@ -56,12 +80,13 @@ class MyApp extends StatelessWidget {
         : null;
 
     final hasActiveSession = SupabaseService.currentUser != null;
+    final isGuestMode = HomeDataCache.instance.isGuestMode;
 
     String getInitialRoute() {
       if (!hasCompletedOnboarding) {
         return AppRoutes.onboarding;
       }
-      return hasActiveSession ? AppRoutes.home : AppRoutes.login;
+      return (hasActiveSession || isGuestMode) ? AppRoutes.home : AppRoutes.login;
     }
 
     return MaterialApp(
@@ -88,7 +113,7 @@ class MyApp extends StatelessWidget {
         AppRoutes.settings: (_) => const HomePageWidget(),
         AppRoutes.search: (_) => const HomePageWidget(),
         AppRoutes.playlist: (_) => const HomePageWidget(),
-        AppRoutes.notification: (_) => const HomePageWidget(),
+        AppRoutes.notification: (_) => const NotificationScreen(),
         AppRoutes.history: (_) => const HistoryTabScreen(),
       },
       home: startupHome,

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 class QuizQuestionModel {
   const QuizQuestionModel({
     required this.id,
@@ -15,7 +17,16 @@ class QuizQuestionModel {
     if (rawOptions is List) {
       parsedOptions = rawOptions.map((e) => e.toString()).toList();
     } else if (rawOptions is String) {
-      parsedOptions = [rawOptions];
+      try {
+        final decoded = jsonDecode(rawOptions);
+        if (decoded is List) {
+          parsedOptions = decoded.map((e) => e.toString()).toList();
+        } else {
+          parsedOptions = [rawOptions];
+        }
+      } catch (_) {
+        parsedOptions = [rawOptions];
+      }
     }
 
     return QuizQuestionModel(

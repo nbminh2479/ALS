@@ -13,6 +13,7 @@ import '../audio/audio_screen.dart';
 import '../community/community_detail_screen.dart';
 import '../playlist/playlist_detail_screen.dart';
 import '../../widgets/skeleton_loading.dart';
+import '../../widgets/report_channel_dialog.dart';
 import 'channel_tab.dart';
 
 /// Màn hình Chi tiết Kênh Tác giả — Redesigned với Hallmark Design & Mobile Accessibility
@@ -33,6 +34,19 @@ class CreatorChannelDetailScreen extends StatefulWidget {
   static Function(int tabIndex)? activeSwitchTabHandler;
   static VoidCallback? activeToggleFollowHandler;
   static Function(bool? targetFollow)? activeToggleFollowWithParamHandler;
+  static VoidCallback? activeReportChannelHandler;
+
+  static void clearCache() {
+    _CreatorChannelDetailScreenState._cache.clear();
+  }
+
+  static void markDirty(String? creatorId) {
+    if (creatorId != null) {
+      _CreatorChannelDetailScreenState._cache.remove(creatorId);
+    } else {
+      _CreatorChannelDetailScreenState._cache.clear();
+    }
+  }
 
   @override
   State<CreatorChannelDetailScreen> createState() => _CreatorChannelDetailScreenState();
@@ -62,9 +76,14 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
   CommunityInfo? _community;
   CommunityMemberStatus? _memberStatus;
 
+  final ScrollController _scrollController = ScrollController();
+
+  static final Map<String, _ChannelDataCache> _cache = {};
+
   @override
   void initState() {
     super.initState();
+    AppContextCollector.instance.registerScrollController(_scrollController, screenKey: 'creator_channel');
     CreatorChannelDetailScreen.activeSwitchTabHandler = (index) {
       if (mounted && index >= 0 && index < 2) {
         _tabController.animateTo(index);
@@ -79,6 +98,9 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
     };
     CreatorChannelDetailScreen.activeToggleFollowWithParamHandler = (targetFollow) {
       if (mounted) _toggleFollow(setFollow: targetFollow);
+    };
+    CreatorChannelDetailScreen.activeReportChannelHandler = () {
+      if (mounted) _openReportChannelModal();
     };
 
     AppContextCollector.instance.setCurrentScreen(
@@ -96,7 +118,31 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
         _updateChannelContext();
       }
     });
-    _loadChannelData();
+
+    final cached = _cache[widget.creatorId];
+    if (cached != null) {
+      _channel = cached.channel;
+      _lessons = cached.lessons;
+      _playlists = cached.playlists;
+      _isFollowing = cached.isFollowing;
+      _community = cached.community;
+      _memberStatus = cached.memberStatus;
+      _isLoading = false;
+      _loadChannelData(silent: true);
+    } else {
+      final initialName = widget.creatorName?.trim().isNotEmpty == true
+          ? widget.creatorName!.trim()
+          : 'Tác giả';
+      _channel = _CreatorChannelSummary(
+        id: widget.creatorId,
+        name: initialName,
+        avatarUrl: widget.creatorAvatarUrl,
+        bio: null,
+        followerCount: 0,
+      );
+      _isLoading = true;
+      _loadChannelData(silent: false);
+    }
   }
 
   @override
@@ -104,8 +150,21 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
     CreatorChannelDetailScreen.activeSwitchTabHandler = null;
     CreatorChannelDetailScreen.activeToggleFollowHandler = null;
     CreatorChannelDetailScreen.activeToggleFollowWithParamHandler = null;
+    CreatorChannelDetailScreen.activeReportChannelHandler = null;
+    AppContextCollector.instance.unregisterScrollController(_scrollController, screenKey: 'creator_channel');
+    _scrollController.dispose();
     _tabController.dispose();
     super.dispose();
+  }
+
+  Future<void> _openReportChannelModal() async {
+    HapticFeedback.mediumImpact();
+    await ReportChannelDialog.show(
+      context,
+      creatorId: widget.creatorId,
+      creatorName: _channel?.name ?? widget.creatorName ?? 'Tác giả',
+      creatorAvatarUrl: _channel?.avatarUrl ?? widget.creatorAvatarUrl,
+    );
   }
 
   void _announceTabChange() {
@@ -113,71 +172,133 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
     SemanticsService.announce('Đã chuyển sang tab $tabName', TextDirection.ltr);
   }
 
-  Future<void> _loadChannelData() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
+  Future<void> _loadChannelData({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
 
     try {
       final currentUserId = SupabaseService.currentUserId;
 
-      // 1. Tải Profile tác giả
-      final profileResponse = await SupabaseService.client
-          .from('profiles')
-          .select('full_name, avatar_url, bio')
-          .eq('id', widget.creatorId)
-          .maybeSingle();
+      // ─── TIER 1: Tải song song tất cả các truy vấn độc lập ───
+      final results = await Future.wait<dynamic>([
+        // 0: Profile tác giả
+        SupabaseService.client
+            .from('profiles')
+            .select('full_name, avatar_url, bio')
+            .eq('id', widget.creatorId)
+            .maybeSingle()
+            .then<dynamic>((v) => v, onError: (_) => null),
 
-      // 2. Tải số lượng người theo dõi
-      final followerResponse = await SupabaseService.client
-          .from('follows')
-          .select('id')
-          .eq('following_id', widget.creatorId);
-
-      // 3. Kiểm tra trạng thái Theo dõi của người dùng hiện tại
-      bool isFollowing = false;
-      if (currentUserId != null) {
-        final followCheck = await SupabaseService.client
+        // 1: Số lượng follower
+        SupabaseService.client
             .from('follows')
             .select('id')
-            .eq('follower_id', currentUserId)
             .eq('following_id', widget.creatorId)
-            .maybeSingle();
-        isFollowing = followCheck != null;
-      }
+            .then<dynamic>((v) => v, onError: (_) => <Map<String, dynamic>>[]),
 
-      // 4. Tải các bài Audio đã đăng công khai
-      final lessonsResponse = await SupabaseService.client
-          .from('lessons')
-          .select('id, title, description, duration_seconds, listen_count, created_at, topics(name)')
-          .eq('creator_id', widget.creatorId)
-          .eq('is_approved', true)
-          .eq('is_hidden', false)
-          .order('created_at', ascending: false)
-          .limit(100);
+        // 2: Kiểm tra follow của user hiện tại
+        currentUserId != null
+            ? SupabaseService.client
+                .from('follows')
+                .select('id')
+                .eq('follower_id', currentUserId)
+                .eq('following_id', widget.creatorId)
+                .maybeSingle()
+                .then<dynamic>((v) => v, onError: (_) => null)
+            : Future<dynamic>.value(null),
 
-      // 5. Tải các Danh sách phát công khai
-      final playlistsResponse = await SupabaseService.client
-          .from('playlists')
-          .select('id, name, description, created_at')
-          .eq('owner_id', widget.creatorId)
-          .eq('is_public', true)
-          .order('created_at', ascending: false)
-          .limit(100);
+        // 3: Danh sách bài Audio công khai
+        SupabaseService.client
+            .from('lessons')
+            .select('id, title, description, duration_seconds, listen_count, created_at, topics(name)')
+            .eq('creator_id', widget.creatorId)
+            .eq('is_approved', true)
+            .eq('is_hidden', false)
+            .order('created_at', ascending: false)
+            .limit(50)
+            .then<dynamic>((v) => v, onError: (_) => <Map<String, dynamic>>[]),
 
-      final rawPlaylists = List<Map<String, dynamic>>.from(playlistsResponse as List);
+        // 4: Danh sách phát công khai
+        SupabaseService.client
+            .from('playlists')
+            .select('id, name, description, created_at')
+            .eq('owner_id', widget.creatorId)
+            .eq('is_public', true)
+            .order('created_at', ascending: false)
+            .limit(50)
+            .then<dynamic>((v) => v, onError: (_) => <Map<String, dynamic>>[]),
+
+        // 5: Thông tin Cộng đồng
+        CommunityService.instance
+            .getCommunityByCreator(widget.creatorId)
+            .then<dynamic>((v) => v, onError: (_) => null),
+      ]);
+
+      final profileResponse = results[0];
+      final followerResponse = results[1] as List? ?? [];
+      final followCheck = results[2];
+      final rawLessons = List<Map<String, dynamic>>.from((results[3] as List?) ?? []);
+      final rawPlaylists = List<Map<String, dynamic>>.from((results[4] as List?) ?? []);
+      final community = results[5] as CommunityInfo?;
+
+      final bool isFollowing = followCheck != null;
+      final lessonIds = rawLessons.map((e) => e['id']?.toString() ?? '').where((id) => id.isNotEmpty).toList();
+      final playlistIds = rawPlaylists.map((p) => p['id']?.toString() ?? '').where((id) => id.isNotEmpty).toList();
+
+      // ─── TIER 2: Tải song song các truy vấn phụ thuộc (Batch gom nhóm, 0 query thừa) ───
+      final tier2Results = await Future.wait<dynamic>([
+        // 0: Batch đếm số lượng bài trong mỗi playlist (thay thế hoàn toàn vòng lặp N+1)
+        playlistIds.isNotEmpty
+            ? SupabaseService.client
+                .from('playlist_items')
+                .select('playlist_id')
+                .inFilter('playlist_id', playlistIds)
+                .then<dynamic>((v) => v, onError: (_) => <Map<String, dynamic>>[])
+            : Future<dynamic>.value(<Map<String, dynamic>>[]),
+
+        // 1: Batch đếm like cho từng bài học
+        lessonIds.isNotEmpty
+            ? SupabaseService.client
+                .from('playlist_items')
+                .select('lesson_id, playlists!inner(is_default_favorite)')
+                .inFilter('lesson_id', lessonIds)
+                .eq('playlists.is_default_favorite', true)
+                .then<dynamic>((v) => v, onError: (_) => <Map<String, dynamic>>[])
+            : Future<dynamic>.value(<Map<String, dynamic>>[]),
+
+        // 2: Trạng thái thành viên trong cộng đồng (nếu có cộng đồng)
+        community != null
+            ? CommunityService.instance
+                .getMemberStatus(community.id)
+                .then<dynamic>((v) => v, onError: (_) => null)
+            : Future<dynamic>.value(null),
+      ]);
+
+      // Xử lý playlist item counts
       final playlistCountById = <String, int>{};
-
-      for (final playlist in rawPlaylists) {
-        final playlistId = playlist['id']?.toString() ?? '';
-        if (playlistId.isEmpty) continue;
-        final items = await SupabaseService.client
-            .from('playlist_items')
-            .select('id')
-            .eq('playlist_id', playlistId);
-        playlistCountById[playlistId] = (items as List).length;
+      final rawItems = List<Map<String, dynamic>>.from((tier2Results[0] as List?) ?? []);
+      for (final row in rawItems) {
+        final plId = row['playlist_id']?.toString() ?? '';
+        if (plId.isNotEmpty) {
+          playlistCountById[plId] = (playlistCountById[plId] ?? 0) + 1;
+        }
       }
+
+      // Xử lý like counts
+      final likeCounts = <String, int>{};
+      final rawLikes = List<Map<String, dynamic>>.from((tier2Results[1] as List?) ?? []);
+      for (final row in rawLikes) {
+        final lId = row['lesson_id']?.toString() ?? '';
+        if (lId.isNotEmpty) {
+          likeCounts[lId] = (likeCounts[lId] ?? 0) + 1;
+        }
+      }
+
+      final memberStatus = tier2Results[2] as CommunityMemberStatus?;
 
       final profileMap = profileResponse is Map<String, dynamic>
           ? profileResponse
@@ -198,27 +319,8 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
             ? creatorAvatarUrl
             : widget.creatorAvatarUrl,
         bio: (creatorBio != null && creatorBio.isNotEmpty) ? creatorBio : null,
-        followerCount: (followerResponse as List).length,
+        followerCount: followerResponse.length,
       );
-
-      final rawLessons = List<Map<String, dynamic>>.from(lessonsResponse as List);
-      final lessonIds = rawLessons.map((e) => e['id']?.toString() ?? '').where((id) => id.isNotEmpty).toList();
-      final likeCounts = <String, int>{};
-
-      if (lessonIds.isNotEmpty) {
-        final likeRes = await SupabaseService.client
-            .from('playlist_items')
-            .select('lesson_id, playlists!inner(is_default_favorite)')
-            .inFilter('lesson_id', lessonIds)
-            .eq('playlists.is_default_favorite', true);
-
-        for (final row in List<Map<String, dynamic>>.from(likeRes as List)) {
-          final lId = row['lesson_id']?.toString() ?? '';
-          if (lId.isNotEmpty) {
-            likeCounts[lId] = (likeCounts[lId] ?? 0) + 1;
-          }
-        }
-      }
 
       final lessons = rawLessons
           .map((raw) {
@@ -237,18 +339,16 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
               ))
           .toList();
 
-      // 6. Tải thông tin Cộng đồng thi đua của Tác giả
-      CommunityInfo? community;
-      CommunityMemberStatus? memberStatus;
-
-      try {
-        community = await CommunityService.instance.getCommunityByCreator(widget.creatorId);
-        if (community != null) {
-          memberStatus = await CommunityService.instance.getMemberStatus(community.id);
-        }
-      } catch (commErr) {
-        debugPrint('[CreatorChannelDetailScreen] Error loading community: $commErr');
-      }
+      // Lưu vào cache
+      _cache[widget.creatorId] = _ChannelDataCache(
+        channel: channel,
+        lessons: lessons,
+        playlists: playlists,
+        isFollowing: isFollowing,
+        community: community,
+        memberStatus: memberStatus,
+        timestamp: DateTime.now(),
+      );
 
       if (!mounted) return;
       setState(() {
@@ -271,23 +371,27 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
 
       _updateChannelContext();
 
-      if (community != null && community.isFrozen) {
-        final lockNotice = 'Lưu ý: Cộng đồng thi đua của kênh ${channel.name} hiện đang bị khóa. Lý do: ${community.freezeReason ?? "Vi phạm quy chế"}.';
-        SemanticsService.announce(lockNotice, TextDirection.ltr);
-        SystemSettingsManager.instance.speak(lockNotice);
-      } else {
-        SemanticsService.announce(
-          'Đã tải xong thông tin kênh tác giả ${channel.name}. Có ${_lessons.length} bài audio và ${_playlists.length} danh sách phát.',
-          TextDirection.ltr,
-        );
+      if (!silent) {
+        if (community != null && community.isFrozen) {
+          final lockNotice = 'Lưu ý: Cộng đồng thi đua của kênh ${channel.name} hiện đang bị khóa. Lý do: ${community.freezeReason ?? "Vi phạm quy chế"}.';
+          SemanticsService.announce(lockNotice, TextDirection.ltr);
+          SystemSettingsManager.instance.speak(lockNotice);
+        } else {
+          SemanticsService.announce(
+            'Kênh ${channel.name} có ${lessons.length} bài audio và ${playlists.length} danh sách phát.',
+            TextDirection.ltr,
+          );
+        }
       }
-    } catch (error) {
+    } catch (e) {
+      debugPrint('[CreatorChannelDetailScreen] Lỗi nạp dữ liệu kênh: $e');
       if (!mounted) return;
-      setState(() {
-        _error = 'Không thể tải thông tin kênh tác giả. Vui lòng thử lại sau.';
-        _isLoading = false;
-      });
-      HapticFeedback.vibrate();
+      if (!silent || _channel == null) {
+        setState(() {
+          _isLoading = false;
+          _error = 'Có lỗi xảy ra khi tải dữ liệu kênh tác giả.';
+        });
+      }
     }
   }
 
@@ -372,6 +476,19 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
       });
       _updateChannelContext();
       ChannelTab.markDirty();
+
+      final cached = _cache[widget.creatorId];
+      if (cached != null) {
+        _cache[widget.creatorId] = _ChannelDataCache(
+          channel: _channel!,
+          lessons: cached.lessons,
+          playlists: cached.playlists,
+          isFollowing: targetState,
+          community: cached.community,
+          memberStatus: cached.memberStatus,
+          timestamp: DateTime.now(),
+        );
+      }
 
       final msg = targetState
           ? 'Đã theo dõi thành công kênh ${_channel!.name}.'
@@ -493,6 +610,13 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                 ),
               ),
             ),
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.flag_outlined, color: _textDark, size: 24),
+                tooltip: 'Báo cáo kênh tác giả',
+                onPressed: _openReportChannelModal,
+              ),
+            ],
           ),
         ),
         body: SafeArea(
@@ -506,6 +630,7 @@ class _CreatorChannelDetailScreenState extends State<CreatorChannelDetailScreen>
                           onRefresh: _loadChannelData,
                           color: _yellowPrimary,
                           child: CustomScrollView(
+                            controller: _scrollController,
                             physics: const AlwaysScrollableScrollPhysics(),
                             slivers: [
                               // 1. Profile Header Banner
@@ -1465,4 +1590,26 @@ class _PublicPlaylist {
       itemCount: itemCount,
     );
   }
+}
+
+class _ChannelDataCache {
+  final _CreatorChannelSummary channel;
+  final List<_ChannelLesson> lessons;
+  final List<_PublicPlaylist> playlists;
+  final bool isFollowing;
+  final CommunityInfo? community;
+  final CommunityMemberStatus? memberStatus;
+  final DateTime timestamp;
+
+  const _ChannelDataCache({
+    required this.channel,
+    required this.lessons,
+    required this.playlists,
+    required this.isFollowing,
+    this.community,
+    this.memberStatus,
+    required this.timestamp,
+  });
+
+  bool get isExpired => DateTime.now().difference(timestamp).inMinutes > 3;
 }

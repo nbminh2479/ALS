@@ -82,15 +82,21 @@ class _HistoryTabState extends State<HistoryTab>
   static const Color _textDark = Color(0xFF111827);
   static const Color _authorIndigo = Color(0xFF00897B); // Màu xanh chàm (Teal Blue) hiển thị tên tác giả ở trang chủ
 
-  static const int _historyPageSize = 80;
+  static const int _historyPageSize = 10;
 
   List<_HistoryItem> _items = <_HistoryItem>[];
   bool _isLoading = true;
   String? _error;
 
+  final ScrollController _scrollController = ScrollController();
+  bool _isLoadingMore = false;
+  bool _hasMore = true;
+
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
+    AppContextCollector.instance.registerScrollController(_scrollController, screenKey: 'history_tab');
     HistoryTab.activeClearHistoryHandler = () {
       if (mounted) _clearAllHistory();
     };
@@ -102,10 +108,23 @@ class _HistoryTabState extends State<HistoryTab>
     _loadHistory();
   }
 
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final maxScroll = _scrollController.position.maxScrollExtent;
+    final currentScroll = _scrollController.offset;
+    if (maxScroll - currentScroll <= 250 && !_isLoadingMore && _hasMore && !_isLoading) {
+      _loadMoreHistory();
+    }
+  }
+
   @override
   void dispose() {
     HistoryTab.activeClearHistoryHandler = null;
     HistoryTab.activeRemoveItemHandler = null;
+    _scrollController.removeListener(_onScroll);
+    AppContextCollector.instance.unregisterScrollController(_scrollController, screenKey: 'history_tab');
+    _scrollController.dispose();
+    AppContextCollector.instance.resetToCurrentTabScreen();
     super.dispose();
   }
 
@@ -180,7 +199,7 @@ class _HistoryTabState extends State<HistoryTab>
           .from('listening_history')
           .select(
             'lesson_id, last_position_seconds, listened_at, '
-            'lessons(id, title, description, profiles!lessons_creator_id_fkey(full_name))',
+            'lessons(id, title, description, duration_seconds, profiles!lessons_creator_id_fkey(full_name))',
           )
           .eq('user_id', userId)
           .order('listened_at', ascending: false)
@@ -218,6 +237,7 @@ class _HistoryTabState extends State<HistoryTab>
           channelName: channelName,
           description: (lesson['description'] ?? '').toString(),
           lastPositionSeconds: (raw['last_position_seconds'] as num?)?.toInt() ?? 0,
+          durationSeconds: (lesson['duration_seconds'] as num?)?.toInt(),
           listenedAt: listenedAt,
         );
       }
@@ -225,6 +245,7 @@ class _HistoryTabState extends State<HistoryTab>
       if (!mounted) return;
       setState(() {
         _items = dedup.values.toList();
+        _hasMore = dedup.values.length >= _historyPageSize;
       });
 
       _updateHistoryContext();
@@ -242,6 +263,95 @@ class _HistoryTabState extends State<HistoryTab>
     }
   }
 
+  Future<void> _loadMoreHistory() async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null || _isLoadingMore || !_hasMore || _isLoading) return;
+
+    setState(() {
+      _isLoadingMore = true;
+    });
+
+    try {
+      final from = _items.length;
+      final to = from + _historyPageSize - 1;
+
+      final response = await SupabaseService.client
+          .from('listening_history')
+          .select(
+            'lesson_id, last_position_seconds, listened_at, '
+            'lessons(id, title, description, duration_seconds, profiles!lessons_creator_id_fkey(full_name))',
+          )
+          .eq('user_id', userId)
+          .order('listened_at', ascending: false)
+          .range(from, to);
+
+      final rawList = List<Map<String, dynamic>>.from(response);
+      if (rawList.isEmpty || rawList.length < _historyPageSize) {
+        _hasMore = false;
+      }
+
+      final existingKeys = <String>{};
+      for (final item in _items) {
+        final localDate = item.listenedAt.toLocal();
+        final dateKey = '${localDate.year}-${localDate.month}-${localDate.day}';
+        existingKeys.add('$dateKey-${item.lessonId}');
+      }
+
+      final newItems = <_HistoryItem>[];
+      for (final raw in rawList) {
+        final lesson = raw['lessons'];
+        if (lesson is! Map) continue;
+
+        final lessonId = (raw['lesson_id'] ?? lesson['id']).toString();
+        if (lessonId.isEmpty) continue;
+
+        final listenedAtStr = raw['listened_at']?.toString();
+        DateTime listenedAt = DateTime.now();
+        if (listenedAtStr != null) {
+          listenedAt = DateTime.tryParse(listenedAtStr) ?? DateTime.now();
+        }
+
+        final localDate = listenedAt.toLocal();
+        final dateKey = '${localDate.year}-${localDate.month}-${localDate.day}';
+        final dedupKey = '$dateKey-$lessonId';
+
+        if (existingKeys.contains(dedupKey)) continue;
+        existingKeys.add(dedupKey);
+
+        final profile = lesson['profiles'];
+        String channelName = 'Kênh chưa rõ';
+        if (profile is Map && profile['full_name'] != null) {
+          channelName = profile['full_name'].toString();
+        }
+
+        newItems.add(_HistoryItem(
+          lessonId: lessonId,
+          title: (lesson['title'] ?? 'Không có tiêu đề').toString(),
+          channelName: channelName,
+          description: (lesson['description'] ?? '').toString(),
+          lastPositionSeconds: (raw['last_position_seconds'] as num?)?.toInt() ?? 0,
+          durationSeconds: (lesson['duration_seconds'] as num?)?.toInt(),
+          listenedAt: listenedAt,
+        ));
+      }
+
+      if (newItems.isNotEmpty && mounted) {
+        setState(() {
+          _items.addAll(newItems);
+        });
+        _updateHistoryContext();
+      }
+    } catch (e) {
+      debugPrint('[HistoryTab] Error loading more history: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingMore = false;
+        });
+      }
+    }
+  }
+
   void _updateHistoryContext() {
     final grouped = _groupItemsByDate(_items);
     final historyPayload = grouped.map((dateLabel, items) => MapEntry(
@@ -251,6 +361,10 @@ class _HistoryTabState extends State<HistoryTab>
         'title': item.title,
         'channelName': item.channelName,
         'lastPositionSeconds': item.lastPositionSeconds,
+        'durationSeconds': item.durationSeconds ?? 0,
+        'durationText': (item.durationSeconds != null && item.durationSeconds! > 0)
+            ? _formatPosition(item.durationSeconds!)
+            : _formatPosition(item.lastPositionSeconds),
         'listenedAtHour': _formatExactTime(item.listenedAt),
       }).toList(),
     ));
@@ -267,6 +381,11 @@ class _HistoryTabState extends State<HistoryTab>
         'id': item.lessonId,
         'title': item.title,
         'creatorName': item.channelName,
+        'lastPositionSeconds': item.lastPositionSeconds,
+        'durationSeconds': item.durationSeconds ?? 0,
+        'durationText': (item.durationSeconds != null && item.durationSeconds! > 0)
+            ? _formatPosition(item.durationSeconds!)
+            : _formatPosition(item.lastPositionSeconds),
       }).toList(),
     );
     AppContextCollector.instance.setHistoryGroupedContext(historyPayload);
@@ -321,6 +440,10 @@ class _HistoryTabState extends State<HistoryTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    AppContextCollector.instance.setCurrentScreen('history_tab');
+    if (_items.isNotEmpty) {
+      _updateHistoryContext();
+    }
     final textTheme = Theme.of(context).textTheme;
 
     final groupedItems = _groupItemsByDate(_items);
@@ -352,15 +475,36 @@ class _HistoryTabState extends State<HistoryTab>
                     : Container(
                         color: _surfaceBg,
                         child: ListView.builder(
+                          controller: _scrollController,
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          itemCount: _calculateTotalListLength(groupedItems) + 1, // +1 cho padding đáy 110px
+                          itemCount: _calculateTotalListLength(groupedItems) + 1, // +1 cho padding đáy 110px hoặc spinner
                           itemBuilder: (context, index) {
                             if (index == _calculateTotalListLength(groupedItems)) {
+                              if (_isLoadingMore) {
+                                return const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 20),
+                                  child: Center(
+                                    child: SizedBox(
+                                      width: 26,
+                                      height: 26,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        valueColor: AlwaysStoppedAnimation<Color>(_amberDark),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }
                               // Đệm khoảng trống đáy 110px để không bị nút AI Voice che khuất
                               return const SizedBox(height: 110);
                             }
 
-                            return _buildGroupedRow(groupedItems, index);
+                            final entry = _getItemAtFlatIndex(groupedItems, index);
+                            if (entry.isHeader) {
+                              return _buildDateHeader(entry.dateLabel!, textTheme);
+                            }
+
+                            return _buildHistoryCard(entry.item!, textTheme);
                           },
                         ),
                       ),
@@ -370,83 +514,82 @@ class _HistoryTabState extends State<HistoryTab>
 
   int _calculateTotalListLength(Map<String, List<_HistoryItem>> grouped) {
     int count = 0;
-    for (final entry in grouped.entries) {
-      count += 1; // Section header
-      count += entry.value.length; // Items in section
+    for (final items in grouped.values) {
+      count += 1; // Header ngày
+      count += items.length; // Danh sách bài học trong ngày
     }
     return count;
   }
 
-  Widget _buildGroupedRow(Map<String, List<_HistoryItem>> grouped, int index) {
-    int currentIndex = 0;
-
+  _FlatHistoryEntry _getItemAtFlatIndex(
+      Map<String, List<_HistoryItem>> grouped, int targetIndex) {
+    int current = 0;
     for (final entry in grouped.entries) {
-      final dateLabel = entry.key;
+      if (current == targetIndex) {
+        return _FlatHistoryEntry.header(entry.key);
+      }
+      current++;
+
       final items = entry.value;
-
-      // Render Section Header
-      if (currentIndex == index) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(7),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFEF3C7),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(
-                  Icons.calendar_today_rounded,
-                  size: 16,
-                  color: _amberDark,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                dateLabel,
-                style: GoogleFonts.inter(
-                  fontSize: 16.5,
-                  fontWeight: FontWeight.bold,
-                  color: _textDark,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Divider(
-                  color: _cardBorder,
-                  thickness: 1.2,
-                ),
-              ),
-            ],
-          ),
-        );
+      if (targetIndex < current + items.length) {
+        final itemIndex = targetIndex - current;
+        return _FlatHistoryEntry.item(items[itemIndex]);
       }
-      currentIndex++;
-
-      // Render Items in Section
-      for (final item in items) {
-        if (currentIndex == index) {
-          return _buildHistoryCard(item);
-        }
-        currentIndex++;
-      }
+      current += items.length;
     }
 
-    return const SizedBox.shrink();
+    return _FlatHistoryEntry.header('');
   }
 
-  Widget _buildHistoryCard(_HistoryItem item) {
+  Widget _buildDateHeader(String label, TextTheme textTheme) {
+    return Semantics(
+      header: true,
+      label: 'Mốc thời gian: $label',
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(4, 16, 4, 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.amber.shade100,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.amber.shade300, width: 1),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.calendar_today_rounded, size: 16, color: _amberDark),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: GoogleFonts.lexend(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: _textDark,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHistoryCard(_HistoryItem item, TextTheme textTheme) {
+    final String durationDisplay = (item.durationSeconds != null && item.durationSeconds! > 0)
+        ? _formatPosition(item.durationSeconds!)
+        : _formatPosition(item.lastPositionSeconds);
+
+    final String listenPosText = item.lastPositionSeconds > 0
+        ? 'Đã nghe đến ${_formatPosition(item.lastPositionSeconds)} / $durationDisplay'
+        : 'Thời lượng: $durationDisplay';
+
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: _cardBorder, width: 1.2),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x06000000),
-            blurRadius: 8,
+            color: Color(0x08000000),
+            blurRadius: 10,
             offset: Offset(0, 3),
           ),
         ],
@@ -459,7 +602,7 @@ class _HistoryTabState extends State<HistoryTab>
             container: true,
             button: true,
             label:
-                'Bài học: ${item.title}. Kênh phát: ${item.channelName}. Nghe lúc: ${_formatExactTime(item.listenedAt)}. Vị trí nghe: ${_formatPosition(item.lastPositionSeconds)}. Chạm đúp để phát tiếp.',
+                'Bài học: ${item.title}. Kênh phát: ${item.channelName}. Thời lượng audio: $durationDisplay. $listenPosText. Nghe lúc: ${_formatExactTime(item.listenedAt)}. Chạm đúp để phát tiếp.',
             child: InkWell(
               onTap: () {
                 Navigator.of(context).push(
@@ -533,12 +676,16 @@ class _HistoryTabState extends State<HistoryTab>
                                 color: Colors.grey.shade500,
                               ),
                               const SizedBox(width: 4),
-                              Text(
-                                'Nghe lúc: ${_formatExactTime(item.listenedAt)}',
-                                style: GoogleFonts.inter(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  color: Colors.grey.shade700,
+                              Expanded(
+                                child: Text(
+                                  'Nghe lúc ${_formatExactTime(item.listenedAt)} • $listenPosText',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: Colors.grey.shade700,
+                                  ),
                                 ),
                               ),
                             ],
@@ -574,7 +721,7 @@ class _HistoryTabState extends State<HistoryTab>
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          _formatPosition(item.lastPositionSeconds),
+                          durationDisplay,
                           style: GoogleFonts.inter(
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
@@ -596,7 +743,7 @@ class _HistoryTabState extends State<HistoryTab>
   Widget _buildEmptyState(TextTheme textTheme) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 40),
+        padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -604,8 +751,8 @@ class _HistoryTabState extends State<HistoryTab>
               width: 80,
               height: 80,
               decoration: const BoxDecoration(
-                shape: BoxShape.circle,
                 color: Color(0xFFFEF3C7),
+                shape: BoxShape.circle,
               ),
               child: const Icon(
                 Icons.history_toggle_off_rounded,
@@ -646,6 +793,7 @@ class _HistoryItem {
     required this.channelName,
     required this.description,
     required this.lastPositionSeconds,
+    this.durationSeconds,
     required this.listenedAt,
   });
 
@@ -654,5 +802,20 @@ class _HistoryItem {
   final String channelName;
   final String description;
   final int lastPositionSeconds;
+  final int? durationSeconds;
   final DateTime listenedAt;
+}
+
+class _FlatHistoryEntry {
+  const _FlatHistoryEntry._({this.isHeader = false, this.dateLabel, this.item});
+
+  factory _FlatHistoryEntry.header(String label) =>
+      _FlatHistoryEntry._(isHeader: true, dateLabel: label);
+
+  factory _FlatHistoryEntry.item(_HistoryItem item) =>
+      _FlatHistoryEntry._(isHeader: false, item: item);
+
+  final bool isHeader;
+  final String? dateLabel;
+  final _HistoryItem? item;
 }

@@ -6,8 +6,10 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../config/routes/app_routes.dart';
+import '../../../core/services/home_data_cache.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_navigator.dart';
+import '../settings/settings_tab.dart';
 
 /* Hallmark · screen: LoginScreen · genre: Modern Minimal Accessible · theme: Warm Amber Accent
  * contrast: pass (AAA high-contrast for visually impaired accessibility)
@@ -184,80 +186,158 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  /// Nút Đăng nhập bằng Google ở vị trí trung tâm, sử dụng Logo Google chuẩn 4 màu
+  void _handleGuestLogin() {
+    HapticFeedback.mediumImpact();
+    SettingsTab.clearProfileCache();
+    unawaited(HomeDataCache.instance.setGuestMode(true));
+    SemanticsService.announce(
+      'Đang vào ứng dụng với tư cách Khách. Bạn có thể tự do nghe tất cả bài học audio.',
+      TextDirection.ltr,
+    );
+    AppNavigator.replaceWithNamed<void>(context, AppRoutes.home);
+  }
+
+  /// Nút Đăng nhập bằng Google và Nút Trải nghiệm Khách
   Widget _buildActionSection() {
-    return Semantics(
-      button: true,
-      enabled: !_isLoading,
-      label: 'Đăng nhập bằng tài khoản Google',
-      hint: 'Chạm hai lần để bắt đầu đăng nhập bằng tài khoản Google của bạn',
-      child: Container(
-        width: double.infinity,
-        height: 60,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: _primaryInk.withOpacity(0.4),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
+    return Column(
+      children: [
+        Semantics(
+          button: true,
+          enabled: !_isLoading,
+          label: 'Đăng nhập bằng tài khoản Google',
+          hint: 'Chạm hai lần để bắt đầu đăng nhập bằng tài khoản Google của bạn',
+          child: Container(
+            width: double.infinity,
+            height: 60,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: _primaryInk.withValues(alpha: 0.4),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
             ),
+            child: ElevatedButton(
+              onPressed: _isLoading ? null : _handleGoogleLogin,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _primaryInk,
+                foregroundColor: _textDark,
+                disabledBackgroundColor: _primaryInk,
+                disabledForegroundColor: _textDark,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+              ),
+              child: _isLoading
+                  ? Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: _textDark,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          'Đang đăng nhập...',
+                          style: GoogleFonts.inter(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                            color: _textDark,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _buildGoogleLogoIcon(),
+                        const SizedBox(width: 14),
+                        Text(
+                          'Đăng nhập bằng Google',
+                          style: GoogleFonts.inter(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: _textDark,
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 22),
+
+        // Phân cách HOẶC
+        Row(
+          children: [
+            const Expanded(child: Divider(color: Color(0xFFE2E8F0), thickness: 1)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Text(
+                'HOẶC',
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF94A3B8),
+                  letterSpacing: 1.0,
+                ),
+              ),
+            ),
+            const Expanded(child: Divider(color: Color(0xFFE2E8F0), thickness: 1)),
           ],
         ),
-        child: ElevatedButton(
-          onPressed: _isLoading ? null : _handleGoogleLogin,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: _primaryInk,
-            foregroundColor: _textDark,
-            disabledBackgroundColor: _primaryInk,
-            disabledForegroundColor: _textDark,
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-          ),
-          child: _isLoading
-              ? Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        color: _textDark,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      'Đang đăng nhập...',
-                      style: GoogleFonts.inter(
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                        color: _textDark,
-                      ),
-                    ),
-                  ],
-                )
-              : Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    // Biểu tượng Logo Google chuẩn 4 màu sắc nét
-                    _buildGoogleLogoIcon(),
-                    const SizedBox(width: 14),
-                    Text(
-                      'Đăng nhập bằng Google',
-                      style: GoogleFonts.inter(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: _textDark,
-                      ),
-                    ),
-                  ],
+
+        const SizedBox(height: 22),
+
+        // Nút Trải Nghiệm Khách (Nghe Audio không cần đăng nhập)
+        Semantics(
+          button: true,
+          label: 'Trải nghiệm không cần đăng nhập với tư cách Khách',
+          hint: 'Chạm hai lần để vào nghe toàn bộ bài học audio mà không cần tài khoản',
+          child: SizedBox(
+            width: double.infinity,
+            height: 56,
+            child: OutlinedButton.icon(
+              onPressed: _isLoading ? null : _handleGuestLogin,
+              icon: const Icon(Icons.headphones_rounded, color: Color(0xFF0F172A), size: 22),
+              label: Text(
+                'Nghe Audio với tư cách Khách',
+                style: GoogleFonts.inter(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF0F172A),
                 ),
+              ),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: Colors.white,
+                side: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                elevation: 0,
+              ),
+            ),
+          ),
         ),
-      ),
+
+        const SizedBox(height: 12),
+        Text(
+          '💡 Chế độ Khách cho phép nghe toàn bộ audio bài học.\nCần đăng nhập Google để tham gia Cộng đồng & lưu tiến độ.',
+          textAlign: TextAlign.center,
+          style: GoogleFonts.inter(
+            fontSize: 12,
+            color: const Color(0xFF64748B),
+            height: 1.4,
+          ),
+        ),
+      ],
     );
   }
 

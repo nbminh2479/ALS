@@ -9,6 +9,7 @@ class CommunityMemberStatus {
     this.pointsContributed = 0,
     this.todayXpContributed = 0,
     this.streakCount = 0,
+    this.lastCheckInAt,
     this.joinedAt,
   });
 
@@ -17,7 +18,18 @@ class CommunityMemberStatus {
   final int pointsContributed;
   final int todayXpContributed;
   final int streakCount;
+  final DateTime? lastCheckInAt;
   final DateTime? joinedAt;
+
+  /// Kiểm tra xem người dùng đã điểm danh trong ngày hôm nay chưa (UTC hoặc ngày hiện tại)
+  bool get hasCheckedInToday {
+    if (lastCheckInAt == null) return false;
+    final nowUtc = DateTime.now().toUtc();
+    final checkInUtc = lastCheckInAt!.toUtc();
+    return nowUtc.year == checkInUtc.year &&
+        nowUtc.month == checkInUtc.month &&
+        nowUtc.day == checkInUtc.day;
+  }
 }
 
 /// Model chi tiết Cộng đồng đã gia nhập kèm tiến độ XP
@@ -39,6 +51,9 @@ class CommunityTopMember {
     this.avatarUrl,
     required this.pointsContributed,
     required this.streakCount,
+    this.communityId,
+    this.communityName,
+    this.lastCheckInAt,
   });
 
   final String userId;
@@ -46,6 +61,30 @@ class CommunityTopMember {
   final String? avatarUrl;
   final int pointsContributed;
   final int streakCount;
+  final String? communityId;
+  final String? communityName;
+  final DateTime? lastCheckInAt;
+}
+
+/// Kết quả Thực hiện Điểm Danh Cộng Đồng Hằng Ngày
+class CommunityCheckInResult {
+  CommunityCheckInResult({
+    required this.success,
+    this.xpEarned = 0,
+    this.streakCount = 0,
+    this.alreadyCheckedIn = false,
+    this.isStreakBonus = false,
+    this.message,
+    this.communityName,
+  });
+
+  final bool success;
+  final int xpEarned;
+  final int streakCount;
+  final bool alreadyCheckedIn;
+  final bool isStreakBonus;
+  final String? message;
+  final String? communityName;
 }
 
 /// Model Thông Tin Cộng Đồng
@@ -100,6 +139,36 @@ class AudioXpRecordResult {
   final String? communityName;
 }
 
+/// Model Thông Tin Mùa Giải Thi Đua
+class CommunitySeasonInfo {
+  CommunitySeasonInfo({
+    required this.id,
+    required this.seasonNumber,
+    required this.name,
+    required this.status,
+    this.startDate,
+    this.endDate,
+  });
+
+  final String id;
+  final int seasonNumber;
+  final String name;
+  final String status;
+  final DateTime? startDate;
+  final DateTime? endDate;
+
+  factory CommunitySeasonInfo.fromJson(Map<String, dynamic> json) {
+    return CommunitySeasonInfo(
+      id: json['id']?.toString() ?? '',
+      seasonNumber: json['season_number'] is int ? json['season_number'] as int : 1,
+      name: json['name']?.toString() ?? 'Mùa Giải',
+      status: json['status']?.toString() ?? 'active',
+      startDate: json['start_date'] != null ? DateTime.tryParse(json['start_date'].toString()) : null,
+      endDate: json['end_date'] != null ? DateTime.tryParse(json['end_date'].toString()) : null,
+    );
+  }
+}
+
 /// Service quản lý toàn bộ logic Gia Nhập Cộng Đồng, Tích Lũy XP Bài Học,
 /// và Giới Hạn 15,000 XP/Ngày theo đúng quy chế thi đua ALS.
 class CommunityService {
@@ -107,6 +176,26 @@ class CommunityService {
   static final CommunityService instance = CommunityService._();
 
   static const int maxDailyXpLimit = 15000; // Tối đa 15,000 XP / ngày / Cộng đồng
+
+  /// Lấy Mùa Giải đang diễn ra trực tiếp (Active Season)
+  Future<CommunitySeasonInfo?> getActiveSeason() async {
+    try {
+      final res = await SupabaseService.client
+          .from('community_seasons')
+          .select('*')
+          .eq('status', 'active')
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+
+      if (res != null) {
+        return CommunitySeasonInfo.fromJson(res);
+      }
+    } catch (e) {
+      debugPrint('[CommunityService] Error getting active season: $e');
+    }
+    return null;
+  }
 
   /// Lấy thông tin Cộng đồng của Tác giả (Creator)
   Future<CommunityInfo?> getCommunityByCreator(String creatorId) async {
@@ -300,15 +389,31 @@ class CommunityService {
 
         int todayXp = item['today_xp_contributed'] as int? ?? 0;
         final lastResetStr = item['last_xp_reset_at']?.toString();
+        final nowUtc = DateTime.now().toUtc();
 
         if (lastResetStr != null) {
           final lastReset = DateTime.tryParse(lastResetStr)?.toUtc();
-          final nowUtc = DateTime.now().toUtc();
           if (lastReset != null &&
               (lastReset.year != nowUtc.year ||
                   lastReset.month != nowUtc.month ||
                   lastReset.day != nowUtc.day)) {
             todayXp = 0;
+          }
+        }
+
+        // Tự động đảm bảo todayXp phản ánh điểm thưởng nếu đã điểm danh trong ngày hôm nay
+        final lastCheckInStr = item['last_check_in_at']?.toString();
+        if (lastCheckInStr != null) {
+          final lastCheckIn = DateTime.tryParse(lastCheckInStr)?.toUtc();
+          if (lastCheckIn != null &&
+              lastCheckIn.year == nowUtc.year &&
+              lastCheckIn.month == nowUtc.month &&
+              lastCheckIn.day == nowUtc.day) {
+            final streakCount = item['streak_count'] as int? ?? 1;
+            final minCheckInXp = (streakCount >= 7 && streakCount % 7 == 0) ? 2000 : 1000;
+            if (todayXp < minCheckInXp) {
+              todayXp = minCheckInXp;
+            }
           }
         }
 
@@ -318,6 +423,7 @@ class CommunityService {
           pointsContributed: item['points_contributed'] as int? ?? 0,
           todayXpContributed: todayXp,
           streakCount: item['streak_count'] as int? ?? 0,
+          lastCheckInAt: DateTime.tryParse(item['last_check_in_at']?.toString() ?? ''),
           joinedAt: DateTime.tryParse(item['joined_at']?.toString() ?? ''),
         );
 
@@ -351,16 +457,32 @@ class CommunityService {
 
       int todayXp = res['today_xp_contributed'] as int? ?? 0;
       final lastResetStr = res['last_xp_reset_at']?.toString();
+      final nowUtc = DateTime.now().toUtc();
 
       // Tự động kiểm tra reset XP nếu đã sang ngày mới (UTC)
       if (lastResetStr != null) {
         final lastReset = DateTime.tryParse(lastResetStr)?.toUtc();
-        final nowUtc = DateTime.now().toUtc();
         if (lastReset != null &&
             (lastReset.year != nowUtc.year ||
                 lastReset.month != nowUtc.month ||
                 lastReset.day != nowUtc.day)) {
           todayXp = 0; // Đã sang ngày mới
+        }
+      }
+
+      // Tự động đảm bảo todayXp phản ánh điểm thưởng nếu đã điểm danh trong ngày hôm nay
+      final lastCheckInStr = res['last_check_in_at']?.toString();
+      if (lastCheckInStr != null) {
+        final lastCheckIn = DateTime.tryParse(lastCheckInStr)?.toUtc();
+        if (lastCheckIn != null &&
+            lastCheckIn.year == nowUtc.year &&
+            lastCheckIn.month == nowUtc.month &&
+            lastCheckIn.day == nowUtc.day) {
+          final streakCount = res['streak_count'] as int? ?? 1;
+          final minCheckInXp = (streakCount >= 7 && streakCount % 7 == 0) ? 2000 : 1000;
+          if (todayXp < minCheckInXp) {
+            todayXp = minCheckInXp;
+          }
         }
       }
 
@@ -370,6 +492,7 @@ class CommunityService {
         pointsContributed: res['points_contributed'] as int? ?? 0,
         todayXpContributed: todayXp,
         streakCount: res['streak_count'] as int? ?? 0,
+        lastCheckInAt: DateTime.tryParse(res['last_check_in_at']?.toString() ?? ''),
         joinedAt: DateTime.tryParse(res['joined_at']?.toString() ?? ''),
       );
     } catch (e) {
@@ -417,12 +540,39 @@ class CommunityService {
     }
 
     try {
-      // 0. Kiểm tra xem Cộng đồng có đang bị khóa / tạm vô hiệu hóa không
-      final targetCommData = await SupabaseService.client
-          .from('communities')
-          .select('is_frozen, freeze_reason, name')
-          .eq('id', communityId)
-          .maybeSingle();
+      final nowUtc = DateTime.now().toUtc();
+      final todayStr = nowUtc.toIso8601String().substring(0, 10);
+
+      // Chạy song song tất cả các bước kiểm tra (Target comm, Own comm, Profile, Checkin Log) trong 1 round-trip
+      final checkResults = await Future.wait([
+        SupabaseService.client
+            .from('communities')
+            .select('is_frozen, freeze_reason, name, creator_id')
+            .eq('id', communityId)
+            .maybeSingle(),
+        SupabaseService.client
+            .from('communities')
+            .select('id, name')
+            .eq('creator_id', userId)
+            .maybeSingle(),
+        SupabaseService.client
+            .from('profiles')
+            .select('role')
+            .eq('id', userId)
+            .maybeSingle(),
+        SupabaseService.client
+            .from('community_checkin_logs')
+            .select('created_at')
+            .eq('user_id', userId)
+            .eq('community_id', communityId)
+            .eq('check_in_date', todayStr)
+            .maybeSingle(),
+      ]);
+
+      final targetCommData = checkResults[0];
+      final ownComm = checkResults[1];
+      final profile = checkResults[2];
+      final existingLog = checkResults[3];
 
       if (targetCommData != null && targetCommData['is_frozen'] == true) {
         final reason = targetCommData['freeze_reason']?.toString() ?? 'Vi phạm quy chế thi đua';
@@ -433,12 +583,6 @@ class CommunityService {
       }
 
       // 1. Kiểm tra xem người dùng có phải là Chủ Kênh sở hữu 1 Cộng đồng nào không
-      final ownComm = await SupabaseService.client
-          .from('communities')
-          .select('id, name')
-          .eq('creator_id', userId)
-          .maybeSingle();
-
       if (ownComm != null) {
         if (ownComm['id'].toString() == communityId) {
           return {'success': true, 'message': 'Bạn là Chủ Kênh của Cộng đồng này!'};
@@ -450,21 +594,9 @@ class CommunityService {
       }
 
       // 2. Kiểm tra vai trò profile
-      final profile = await SupabaseService.client
-          .from('profiles')
-          .select('role')
-          .eq('id', userId)
-          .maybeSingle();
-
       if (profile != null &&
           (profile['role'] == 'creator' || profile['role'] == 'content_creator')) {
-        final targetComm = await SupabaseService.client
-            .from('communities')
-            .select('creator_id')
-            .eq('id', communityId)
-            .maybeSingle();
-
-        if (targetComm != null && targetComm['creator_id'].toString() != userId) {
+        if (targetCommData != null && targetCommData['creator_id']?.toString() != userId) {
           return {
             'success': false,
             'error': '🚫 Bạn là Chủ Kênh! Chủ Kênh không được phép gia nhập Cộng đồng của Kênh khác nhằm đảm bảo thi đua công bằng.',
@@ -472,12 +604,22 @@ class CommunityService {
         }
       }
 
-      // 3. Thực hiện Upsert tham gia
-      await SupabaseService.client.from('community_members').upsert({
+      // 3. Thực hiện Upsert tham gia (Bảo tồn last_check_in_at nếu đã điểm danh hôm nay trước khi out)
+      String? preservedLastCheckIn;
+      if (existingLog != null) {
+        preservedLastCheckIn = existingLog['created_at']?.toString() ?? nowUtc.toIso8601String();
+      }
+
+      final upsertPayload = <String, dynamic>{
         'community_id': communityId,
         'user_id': userId,
         'role': 'member',
-      });
+      };
+      if (preservedLastCheckIn != null) {
+        upsertPayload['last_check_in_at'] = preservedLastCheckIn;
+      }
+
+      await SupabaseService.client.from('community_members').upsert(upsertPayload);
 
       return {'success': true, 'message': '🎉 Gia nhập Cộng đồng thành công!'};
     } catch (e) {
@@ -507,15 +649,227 @@ class CommunityService {
     }
   }
 
-  /// Lấy Top 3 Hội Viên Đóng Góp XP Nhiều Nhất Trong Cộng Đồng
-  Future<List<CommunityTopMember>> getTopMembers(String communityId) async {
+  /// Thực hiện Điểm Danh Cộng Đồng Hằng Ngày:
+  /// - Mỗi ngày nhận 1,000 XP
+  /// - Tích đủ chuỗi 7 ngày liên tục x2 XP (nhận 2,000 XP)
+  /// - Tự động phát hiện duy trì chuỗi hoặc đứt chuỗi chuẩn xác.
+  Future<CommunityCheckInResult> checkIn(String communityId) async {
+    final userId = SupabaseService.currentUserId;
+    if (userId == null) {
+      return CommunityCheckInResult(
+        success: false,
+        message: 'Vui lòng đăng nhập để thực hiện điểm danh.',
+      );
+    }
+
     try {
-      final res = await SupabaseService.client
+      // 1. Ưu tiên gọi Stored Procedure Atomic trên Supabase
+      final res = await SupabaseService.client.rpc(
+        'check_in_community',
+        params: {'p_community_id': communityId},
+      );
+
+      if (res is Map<String, dynamic> || res is Map) {
+        final map = Map<String, dynamic>.from(res as Map);
+        final bool isSuccess = map['success'] == true;
+        final bool alreadyCheckedIn = map['already_checked_in'] == true;
+        final int xpEarned = map['xp_earned'] as int? ?? 0;
+        final int streakCount = map['streak_count'] as int? ?? 0;
+        final bool isStreakBonus = map['is_streak_bonus'] == true;
+        final String? msg = map['message']?.toString();
+        final String? commName = map['community_name']?.toString();
+
+        return CommunityCheckInResult(
+          success: isSuccess,
+          xpEarned: xpEarned,
+          streakCount: streakCount,
+          alreadyCheckedIn: alreadyCheckedIn,
+          isStreakBonus: isStreakBonus,
+          message: msg,
+          communityName: commName,
+        );
+      }
+    } catch (rpcErr) {
+      debugPrint('[CommunityService] RPC check_in_community fallback to client query: $rpcErr');
+    }
+
+    // 2. Dự phòng Client query an toàn nếu RPC chưa triển khai trên database
+    try {
+      final comm = await SupabaseService.client
+          .from('communities')
+          .select('id, name, total_points, season_points, is_frozen, freeze_reason')
+          .eq('id', communityId)
+          .maybeSingle();
+
+      if (comm == null) {
+        return CommunityCheckInResult(
+          success: false,
+          message: 'Không tìm thấy thông tin Cộng đồng.',
+        );
+      }
+
+      if (comm['is_frozen'] == true) {
+        return CommunityCheckInResult(
+          success: false,
+          message: '🔒 Cộng đồng "${comm['name']}" hiện đang bị tạm khóa.',
+        );
+      }
+
+      final memberRes = await SupabaseService.client
           .from('community_members')
-          .select('user_id, points_contributed, streak_count, profiles!community_members_user_id_fkey(full_name, avatar_url)')
+          .select('*')
           .eq('community_id', communityId)
-          .order('points_contributed', ascending: false)
-          .limit(3);
+          .eq('user_id', userId)
+          .maybeSingle();
+
+      final nowUtc = DateTime.now().toUtc();
+      final todayDate = DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day);
+      final todayStr = nowUtc.toIso8601String().substring(0, 10);
+      int currentStreak = memberRes != null ? (memberRes['streak_count'] as int? ?? 0) : 0;
+
+      // 2.1 Kiểm tra bảo mật trong bảng community_checkin_logs (chống tái điểm danh khi Out/Re-join)
+      try {
+        final existingLog = await SupabaseService.client
+            .from('community_checkin_logs')
+            .select('id')
+            .eq('user_id', userId)
+            .eq('community_id', communityId)
+            .eq('check_in_date', todayStr)
+            .maybeSingle();
+
+        if (existingLog != null) {
+          return CommunityCheckInResult(
+            success: false,
+            alreadyCheckedIn: true,
+            streakCount: currentStreak > 0 ? currentStreak : 1,
+            message: '✅ Bạn đã điểm danh cộng đồng này trong hôm nay rồi! Ngăn chặn hành vi tái điểm danh.',
+            communityName: comm['name']?.toString(),
+          );
+        }
+      } catch (logErr) {
+        debugPrint('[CommunityService] Log check error: $logErr');
+      }
+
+      final lastCheckInStr = memberRes?['last_check_in_at']?.toString();
+
+      if (lastCheckInStr != null) {
+        final lastCheckIn = DateTime.tryParse(lastCheckInStr)?.toUtc();
+        if (lastCheckIn != null) {
+          final lastDate = DateTime.utc(lastCheckIn.year, lastCheckIn.month, lastCheckIn.day);
+          if (lastDate == todayDate) {
+            return CommunityCheckInResult(
+              success: false,
+              alreadyCheckedIn: true,
+              streakCount: currentStreak > 0 ? currentStreak : 1,
+              message: '✅ Bạn đã điểm danh hôm nay rồi! Hãy quay lại vào ngày mai để duy trì chuỗi ${currentStreak > 0 ? currentStreak : 1} ngày nhé.',
+              communityName: comm['name']?.toString(),
+            );
+          }
+
+          if (todayDate.difference(lastDate).inDays == 1) {
+            currentStreak += 1;
+          } else {
+            currentStreak = 1;
+          }
+        } else {
+          currentStreak = 1;
+        }
+      } else {
+        currentStreak = 1;
+      }
+
+      final bool isStreakBonus = currentStreak >= 7 && (currentStreak % 7 == 0);
+      final int rewardXp = isStreakBonus ? 2000 : 1000;
+      final int currentPoints = memberRes?['points_contributed'] as int? ?? 0;
+
+      // Tính toán today_xp_contributed mới (tối đa 15,000 XP)
+      int currentTodayXp = memberRes?['today_xp_contributed'] as int? ?? 0;
+      final lastResetStr = memberRes?['last_xp_reset_at']?.toString();
+      if (lastResetStr != null) {
+        final lastReset = DateTime.tryParse(lastResetStr)?.toUtc();
+        if (lastReset != null &&
+            (lastReset.year != nowUtc.year ||
+                lastReset.month != nowUtc.month ||
+                lastReset.day != nowUtc.day)) {
+          currentTodayXp = 0;
+        }
+      } else {
+        currentTodayXp = 0;
+      }
+      final int newTodayXp = (currentTodayXp + rewardXp).clamp(0, 15000);
+
+      // Cập nhật bảng community_members
+      await SupabaseService.client.from('community_members').upsert({
+        'community_id': communityId,
+        'user_id': userId,
+        'role': memberRes?['role']?.toString() ?? 'member',
+        'streak_count': currentStreak,
+        'last_check_in_at': nowUtc.toIso8601String(),
+        'last_xp_reset_at': nowUtc.toIso8601String(),
+        'today_xp_contributed': newTodayXp,
+        'points_contributed': currentPoints + rewardXp,
+      });
+
+      // Ghi log bảo mật vào community_checkin_logs
+      try {
+        await SupabaseService.client.from('community_checkin_logs').upsert({
+          'user_id': userId,
+          'community_id': communityId,
+          'check_in_date': todayStr,
+          'xp_earned': rewardXp,
+        }, onConflict: 'user_id,community_id,check_in_date');
+      } catch (logErr) {
+        debugPrint('[CommunityService] Error logging checkin fallback: $logErr');
+      }
+
+      // Cập nhật dồn điểm mùa giải vào communities
+      await SupabaseService.client.from('communities').update({
+        'total_points': (comm['total_points'] as int? ?? 0) + rewardXp,
+        'season_points': (comm['season_points'] as int? ?? 0) + rewardXp,
+        'updated_at': nowUtc.toIso8601String(),
+      }).eq('id', communityId);
+
+      return CommunityCheckInResult(
+        success: true,
+        xpEarned: rewardXp,
+        streakCount: currentStreak,
+        alreadyCheckedIn: false,
+        isStreakBonus: isStreakBonus,
+        message: isStreakBonus
+            ? '🔥 XUẤT SẮC! Đạt chuỗi $currentStreak ngày điểm danh! Bạn nhận được x2 điểm thưởng: +$rewardXp XP!'
+            : '🎉 Điểm danh thành công! Bạn nhận được +$rewardXp XP. Chuỗi hiện tại: $currentStreak ngày!',
+        communityName: comm['name']?.toString(),
+      );
+    } catch (e) {
+      debugPrint('[CommunityService] Check-in error: $e');
+      return CommunityCheckInResult(
+        success: false,
+        message: 'Lỗi khi điểm danh: $e',
+      );
+    }
+  }
+
+  /// Lấy Danh Sách Hội Viên Xếp Hạng Trong Cộng Đồng (Hỗ trợ xếp theo XP hoặc Chuỗi Điểm Danh)
+  Future<List<CommunityTopMember>> getTopMembers(
+    String communityId, {
+    String sortBy = 'points', // 'points' | 'streak'
+    int limit = 20,
+  }) async {
+    try {
+      final baseQuery = SupabaseService.client
+          .from('community_members')
+          .select('user_id, points_contributed, streak_count, last_check_in_at, profiles!community_members_user_id_fkey(full_name, avatar_url)')
+          .eq('community_id', communityId);
+
+      final dynamic res = sortBy == 'streak'
+          ? await baseQuery
+              .order('streak_count', ascending: false)
+              .order('points_contributed', ascending: false)
+              .limit(limit)
+          : await baseQuery
+              .order('points_contributed', ascending: false)
+              .order('streak_count', ascending: false)
+              .limit(limit);
 
       final list = <CommunityTopMember>[];
       for (final item in (res as List)) {
@@ -526,11 +880,48 @@ class CommunityService {
           avatarUrl: profile?['avatar_url']?.toString(),
           pointsContributed: item['points_contributed'] as int? ?? 0,
           streakCount: item['streak_count'] as int? ?? 0,
+          lastCheckInAt: DateTime.tryParse(item['last_check_in_at']?.toString() ?? ''),
+          communityId: communityId,
         ));
       }
       return list;
     } catch (e) {
-      debugPrint('[CommunityService] Error getting top members: $e');
+      debugPrint('[CommunityService] Error getting top members ($sortBy): $e');
+      return <CommunityTopMember>[];
+    }
+  }
+
+  /// Lấy Top Chiến Thần Chuỗi Điểm Danh Toàn Hệ Thống
+  Future<List<CommunityTopMember>> getGlobalStreakLeaderboard({int limit = 10}) async {
+    try {
+      final res = await SupabaseService.client
+          .from('community_members')
+          .select('user_id, points_contributed, streak_count, last_check_in_at, community_id, communities(name, is_frozen), profiles!community_members_user_id_fkey(full_name, avatar_url)')
+          .gt('streak_count', 0)
+          .order('streak_count', ascending: false)
+          .order('points_contributed', ascending: false)
+          .limit(limit);
+
+      final list = <CommunityTopMember>[];
+      for (final item in (res as List)) {
+        final commMap = item['communities'] as Map<String, dynamic>?;
+        if (commMap?['is_frozen'] == true) continue;
+
+        final profile = item['profiles'] as Map<String, dynamic>?;
+        list.add(CommunityTopMember(
+          userId: item['user_id'].toString(),
+          fullName: profile?['full_name']?.toString() ?? 'Hội viên',
+          avatarUrl: profile?['avatar_url']?.toString(),
+          pointsContributed: item['points_contributed'] as int? ?? 0,
+          streakCount: item['streak_count'] as int? ?? 0,
+          communityId: item['community_id']?.toString(),
+          communityName: commMap?['name']?.toString() ?? 'Cộng đồng',
+          lastCheckInAt: DateTime.tryParse(item['last_check_in_at']?.toString() ?? ''),
+        ));
+      }
+      return list;
+    } catch (e) {
+      debugPrint('[CommunityService] Error getting global streak leaderboard: $e');
       return <CommunityTopMember>[];
     }
   }
@@ -651,40 +1042,49 @@ class CommunityService {
       final completedMissionIds = <String>{};
       final completedLessonIds = <String>{};
 
+      final dynamic roadmapsRes;
       if (userId != null) {
-        // 1. Lấy danh sách chặng đã nhận XP từ community_mission_completions
-        final compRes = await SupabaseService.client
-            .from('community_mission_completions')
-            .select('mission_id')
-            .eq('user_id', userId);
+        final queryResults = await Future.wait([
+          SupabaseService.client
+              .from('community_mission_completions')
+              .select('mission_id')
+              .eq('user_id', userId),
+          SupabaseService.client
+              .from('listening_history')
+              .select('lesson_id')
+              .eq('user_id', userId)
+              .eq('completed', true),
+          SupabaseService.client
+              .from('community_roadmaps')
+              .select('*, community_missions(*, lessons(id, title, duration_seconds))')
+              .eq('community_id', communityId)
+              .order('order_index', ascending: true),
+        ]);
 
-        for (final item in (compRes as List)) {
+        final compRes = queryResults[0] as List;
+        final historyRes = queryResults[1] as List;
+        roadmapsRes = queryResults[2];
+
+        for (final item in compRes) {
           final mId = item['mission_id']?.toString();
           if (mId != null && mId.isNotEmpty) {
             completedMissionIds.add(mId);
           }
         }
 
-        // 2. Lấy danh sách bài đã nghe xong từ listening_history
-        final historyRes = await SupabaseService.client
-            .from('listening_history')
-            .select('lesson_id')
-            .eq('user_id', userId)
-            .eq('completed', true);
-
-        for (final item in (historyRes as List)) {
+        for (final item in historyRes) {
           final id = item['lesson_id']?.toString();
           if (id != null && id.isNotEmpty) {
             completedLessonIds.add(id);
           }
         }
+      } else {
+        roadmapsRes = await SupabaseService.client
+            .from('community_roadmaps')
+            .select('*, community_missions(*, lessons(id, title, duration_seconds))')
+            .eq('community_id', communityId)
+            .order('order_index', ascending: true);
       }
-
-      final roadmapsRes = await SupabaseService.client
-          .from('community_roadmaps')
-          .select('*, community_missions(*, lessons(id, title, duration_seconds))')
-          .eq('community_id', communityId)
-          .order('order_index', ascending: true);
 
       final roadmapsList = <CommunityRoadmap>[];
       bool previousRoadmapCompleted = true; // Lộ trình đầu tiên mở mặc định
