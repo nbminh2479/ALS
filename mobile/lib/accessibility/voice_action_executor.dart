@@ -4,11 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../config/routes/app_routes.dart';
 import '../core/services/community_service.dart';
+import '../core/services/notification_service.dart';
 import '../core/services/supabase_service.dart';
 import '../core/services/voice_command_service.dart';
 import '../core/utils/app_navigator.dart';
-import '../core/utils/profanity_filter.dart';
 import '../data/models/lesson_model.dart';
+import '../data/models/notification_model.dart';
 import '../presentation/screens/audio/audio_screen.dart';
 import '../presentation/screens/audio/community_audio_screen.dart';
 import '../presentation/screens/channel/channel_detail_screen.dart';
@@ -18,11 +19,15 @@ import '../presentation/screens/community/community_tab.dart';
 import '../presentation/screens/favorite/favorite_tab.dart';
 import '../presentation/screens/history/history_tab.dart';
 import '../presentation/screens/home/home_tab.dart';
+import '../presentation/screens/notification/notification_screen.dart';
 import '../presentation/screens/playlist/playlist_detail_screen.dart';
 
 import '../presentation/screens/quiz/quiz_screen.dart';
 import '../presentation/screens/settings/settings_tab.dart';
+import '../presentation/screens/onboarding/interactive_onboarding_screen.dart';
 import '../presentation/widgets/interactive_quiz_dialog.dart';
+import '../presentation/widgets/report_audio_dialog.dart';
+import '../presentation/widgets/report_community_dialog.dart';
 import '../presentation/widgets/global_voice_wrapper.dart';
 import 'app_context_collector.dart';
 import 'global_audio_controller.dart';
@@ -46,6 +51,7 @@ class VoiceActionExecutor {
   static final VoiceActionExecutor instance = VoiceActionExecutor._();
 
   VoiceActionDelegate? _delegate;
+  bool _wasAudioPlayingBeforeReport = false;
 
   /// Đăng ký delegate xử lý UI/Audio Player
   void registerDelegate(VoiceActionDelegate delegate) {
@@ -99,7 +105,15 @@ class VoiceActionExecutor {
         intent = 'get_screen_location';
       } else if (normTranscript.contains('lam gi') || normTranscript.contains('dung de') || normTranscript.contains('cong dung') || normTranscript.contains('muc dich')) {
         intent = 'describe_screen_purpose';
-      } else if (normTranscript.contains('hien thi gi') || normTranscript.contains('thong tin man hinh') || normTranscript.contains('man hinh co gi') || normTranscript.contains('doc man hinh') || normTranscript.contains('doc thong tin')) {
+      } else if (normTranscript.contains('hien thi gi') ||
+          normTranscript.contains('thong tin man hinh') ||
+          normTranscript.contains('man hinh co gi') ||
+          normTranscript.contains('doc man hinh') ||
+          normTranscript.contains('doc thong tin') ||
+          normTranscript.contains('doc tung') ||
+          normTranscript.contains('doc noi dung') ||
+          normTranscript.contains('doc danh sach') ||
+          normTranscript.contains('doc bai')) {
         intent = 'read_screen_info';
       } else if (normTranscript.contains('danh sach phat') && (normTranscript.contains('co') || normTranscript.contains('hien co') || normTranscript.contains('doc') || normTranscript.contains('xem') || normTranscript.contains('liet ke') || normTranscript.contains('dang co'))) {
         intent = 'read_playlists';
@@ -110,6 +124,55 @@ class VoiceActionExecutor {
 
     // 2. Thực thi hành động tương ứng với Intent
     switch (intent) {
+      case 'scroll_down':
+        final scrolled = await AppContextCollector.instance.scrollDown();
+        await HapticFeedback.lightImpact();
+        if (!isPartOfMultiAction) {
+          await SystemSettingsManager.instance.speakAndWait(
+            scrolled ? 'Đã cuộn xuống dưới.' : 'Đã ở cuối trang, không thể cuộn thêm.',
+          );
+        }
+        break;
+
+      case 'scroll_up':
+        final scrolled = await AppContextCollector.instance.scrollUp();
+        await HapticFeedback.lightImpact();
+        if (!isPartOfMultiAction) {
+          await SystemSettingsManager.instance.speakAndWait(
+            scrolled ? 'Đã cuộn lên trên.' : 'Đã ở đầu trang, không thể cuộn thêm.',
+          );
+        }
+        break;
+
+      case 'scroll_top':
+        final scrolled = await AppContextCollector.instance.scrollToTop();
+        await HapticFeedback.lightImpact();
+        if (!isPartOfMultiAction) {
+          await SystemSettingsManager.instance.speakAndWait(
+            scrolled ? 'Đã cuộn về đầu trang.' : 'Đang ở ngay đầu trang.',
+          );
+        }
+        break;
+
+      case 'scroll_bottom':
+        final scrolled = await AppContextCollector.instance.scrollToBottom();
+        await HapticFeedback.lightImpact();
+        if (!isPartOfMultiAction) {
+          await SystemSettingsManager.instance.speakAndWait(
+            scrolled ? 'Đã cuộn xuống cuối trang.' : 'Đang ở ngay cuối trang.',
+          );
+        }
+        break;
+
+      case 'read_visible_items':
+      case 'read_visible_lessons':
+      case 'list_lessons':
+        final payload = AppContextCollector.instance.collectPayload();
+        final mode = params['mode']?.toString() ?? 'default';
+        final description = _readVisibleItemsDescription(payload, mode: mode);
+        await SystemSettingsManager.instance.speakAndWait(description);
+        break;
+
       case 'get_screen_location':
       case 'get_screen_state':
         if (result.speechResponse.isNotEmpty) {
@@ -177,6 +240,26 @@ class VoiceActionExecutor {
         }
 
         if (target.isNotEmpty) {
+          if (target == 'onboarding' || target == 'guide' || target == 'huong_dan') {
+            final navState = AppNavigator.navigatorKey.currentState;
+            if (navState != null) {
+              navState.push(
+                MaterialPageRoute(
+                  settings: const RouteSettings(name: AppRoutes.onboarding),
+                  builder: (_) => const InteractiveOnboardingScreen(),
+                ),
+              );
+            }
+            if (!isPartOfMultiAction) {
+              await SystemSettingsManager.instance.speakAndWait(
+                result.speechResponse.isNotEmpty
+                    ? result.speechResponse
+                    : 'Đang mở lại hướng dẫn sử dụng ứng dụng.',
+              );
+            }
+            break;
+          }
+
           if (_delegate != null) {
             _delegate!.onNavigateTo(target);
           } else {
@@ -186,6 +269,27 @@ class VoiceActionExecutor {
                   : 'Đã chuyển đến giao diện ${_getFriendlyScreenName(target)}.',
             );
           }
+        }
+        break;
+
+      case 'open_onboarding':
+      case 'open_guide':
+      case 'replay_onboarding':
+        final navState = AppNavigator.navigatorKey.currentState;
+        if (navState != null) {
+          navState.push(
+            MaterialPageRoute(
+              settings: const RouteSettings(name: AppRoutes.onboarding),
+              builder: (_) => const InteractiveOnboardingScreen(),
+            ),
+          );
+        }
+        if (!isPartOfMultiAction) {
+          await SystemSettingsManager.instance.speakAndWait(
+            result.speechResponse.isNotEmpty
+                ? result.speechResponse
+                : 'Đang mở lại hướng dẫn sử dụng ứng dụng.',
+          );
         }
         break;
 
@@ -345,7 +449,6 @@ class VoiceActionExecutor {
         }
         break;
 
-      case 'play_history_index':
       case 'play_recent_history':
         final currentScreen = AppContextCollector.instance.currentScreen;
         final isCommunityAudio = currentScreen == 'community_audio_screen' || currentScreen == 'community_roadmap_lesson';
@@ -364,6 +467,226 @@ class VoiceActionExecutor {
         await _playHistoryAtIndex(index, customSpeech: result.speechResponse);
         break;
 
+      case 'open_notifications':
+        await HapticFeedback.mediumImpact();
+        final navState = AppNavigator.navigatorKey.currentState;
+        if (navState != null) {
+          navState.push(
+            MaterialPageRoute(
+              builder: (_) => const NotificationScreen(),
+            ),
+          );
+          final unread = NotificationService.instance.unreadCountNotifier.value;
+          final speech = unread > 0
+              ? 'Đang mở danh sách thông báo. Bạn có $unread thông báo chưa đọc.'
+              : 'Đang mở danh sách thông báo. Hiện tại bạn không có thông báo mới.';
+          await SystemSettingsManager.instance.speakAndWait(speech);
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Không thể mở màn hình thông báo lúc này.');
+        }
+        break;
+
+      case 'mark_all_notifications_read':
+      case 'mark_notifications_read':
+        await HapticFeedback.mediumImpact();
+        if (NotificationScreen.activeMarkAllReadHandler != null) {
+          NotificationScreen.activeMarkAllReadHandler!();
+        } else {
+          await NotificationService.instance.markAllAsRead();
+        }
+        await SystemSettingsManager.instance.speakAndWait('Đã đánh dấu tất cả thông báo thành đã đọc.');
+        break;
+
+      case 'read_unread_notifications':
+        await HapticFeedback.mediumImpact();
+        List<NotificationModel>? list;
+        if (NotificationScreen.activeGetNotificationsHandler != null) {
+          list = NotificationScreen.activeGetNotificationsHandler!();
+        } else {
+          list = await NotificationService.instance.fetchNotifications();
+        }
+
+        final unreadList = list.where((n) => !n.isRead).toList();
+        if (unreadList.isEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Bạn không có thông báo mới chưa đọc nào.');
+          break;
+        }
+
+        final sb = StringBuffer('Bạn có ${unreadList.length} thông báo chưa đọc: ');
+        for (int i = 0; i < unreadList.length; i++) {
+          final item = unreadList[i];
+          final bodyText = item.body != null && item.body!.isNotEmpty ? ': ${item.body}' : '';
+          sb.write('Thông báo ${i + 1}: ${item.title}$bodyText. ');
+        }
+        await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        break;
+
+      case 'clear_all_notifications':
+      case 'clear_notifications':
+        await HapticFeedback.mediumImpact();
+        if (NotificationScreen.activeClearAllHandler != null) {
+          await NotificationScreen.activeClearAllHandler!();
+        } else {
+          await NotificationService.instance.clearAllNotifications();
+        }
+        await SystemSettingsManager.instance.speakAndWait('Đã xóa toàn bộ lịch sử thông báo.');
+        break;
+
+      case 'read_notification_index':
+      case 'read_single_notification':
+        await HapticFeedback.mediumImpact();
+        final indexVal = params['index'];
+        int idx = 0;
+        if (indexVal is num) {
+          idx = indexVal.toInt();
+        } else if (indexVal != null) {
+          idx = int.tryParse(indexVal.toString()) ?? 0;
+        }
+
+        List<NotificationModel>? list;
+        if (NotificationScreen.activeGetNotificationsHandler != null) {
+          list = NotificationScreen.activeGetNotificationsHandler!();
+        } else {
+          list = await NotificationService.instance.fetchNotifications();
+        }
+
+        if (list.isEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Danh sách thông báo hiện đang trống.');
+          break;
+        }
+
+        if (idx < 0 || idx >= list.length) {
+          await SystemSettingsManager.instance.speakAndWait(
+            'Bạn hiện có ${list.length} thông báo. Vui lòng chọn vị trí từ 1 đến ${list.length}.',
+          );
+          break;
+        }
+
+        final item = list[idx];
+        final readStatus = item.isRead ? 'Đã đọc' : 'Chưa đọc';
+        final bodyText = item.body != null && item.body!.isNotEmpty ? '. Nội dung: ${item.body}' : '';
+        await SystemSettingsManager.instance.speakAndWait(
+          'Thông báo thứ ${idx + 1}: ${item.title}. Trạng thái: $readStatus$bodyText.',
+        );
+        break;
+
+      case 'read_notifications':
+      case 'get_notifications':
+        await HapticFeedback.mediumImpact();
+        List<NotificationModel>? list;
+        if (NotificationScreen.activeGetNotificationsHandler != null) {
+          list = NotificationScreen.activeGetNotificationsHandler!();
+        } else {
+          list = await NotificationService.instance.fetchNotifications();
+        }
+
+        if (list.isEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Danh sách thông báo của bạn hiện đang trống.');
+          break;
+        }
+
+        final count = math.min(5, list.length);
+        final sb = StringBuffer('Danh sách thông báo gồm ${list.length} mục. Dưới đây là $count thông báo mới nhất: ');
+        for (int i = 0; i < count; i++) {
+          final item = list[i];
+          final readStatus = item.isRead ? '' : 'chưa đọc ';
+          final bodyText = item.body != null && item.body!.isNotEmpty ? ': ${item.body}' : '';
+          sb.write('Thông báo $readStatus${i + 1}: ${item.title}$bodyText. ');
+        }
+        await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        break;
+
+      case 'report_audio':
+        await HapticFeedback.mediumImpact();
+        if (AudioScreenWidget.activeReportAudioHandler == null && CommunityAudioScreenWidget.activeReportAudioHandler == null) {
+          await HapticFeedback.vibrate();
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở giao diện phát bài học audio để thực hiện báo cáo vi phạm.');
+          break;
+        }
+
+        if (GlobalAudioController.instance.isPlaying) {
+          _wasAudioPlayingBeforeReport = true;
+          GlobalAudioController.instance.pause();
+        }
+
+        final reasonIdx = params['index'] is int ? params['index'] as int : int.tryParse(params['index']?.toString() ?? params['reason_index']?.toString() ?? '-1') ?? -1;
+        final reasonTxt = params['reason']?.toString().trim() ?? params['content']?.toString().trim();
+
+        if (ReportAudioDialog.activeSubmitReportHandler != null) {
+          if ((reasonIdx >= 1) || (reasonTxt != null && reasonTxt.isNotEmpty)) {
+            final res = await ReportAudioDialog.activeSubmitReportHandler!(reasonIndex: reasonIdx >= 1 ? reasonIdx : null, reasonText: reasonTxt);
+            if (res['status'] == 'success') {
+              await SystemSettingsManager.instance.speakAndWait('Đã chọn lý do "${res['reason']}" và gửi báo cáo vi phạm bài học thành công! Ban Quản Trị sẽ tiến hành kiểm duyệt.');
+              if (_wasAudioPlayingBeforeReport) {
+                _wasAudioPlayingBeforeReport = false;
+                GlobalAudioController.instance.play();
+              }
+            } else {
+              await SystemSettingsManager.instance.speakAndWait('Không tìm thấy lý do phù hợp. Vui lòng chọn lại.');
+            }
+          } else {
+            final reasons = ReportAudioDialog.activeGetReasonsHandler?.call() ?? [];
+            final sb = StringBuffer('Cửa sổ báo cáo bài học đang mở gồm ${reasons.length} lý do: ');
+            for (int i = 0; i < reasons.length; i++) {
+              sb.write('${i + 1}: ${reasons[i]}. ');
+            }
+            sb.write('Bạn chọn lý do thứ mấy?');
+            await SystemSettingsManager.instance.speakAndWait(sb.toString());
+          }
+          break;
+        }
+
+        final openHandler = AudioScreenWidget.activeReportAudioHandler ?? CommunityAudioScreenWidget.activeReportAudioHandler;
+        final futureRes = openHandler!();
+
+        await Future.delayed(const Duration(milliseconds: 350));
+        if ((reasonIdx >= 1) || (reasonTxt != null && reasonTxt.isNotEmpty)) {
+          if (ReportAudioDialog.activeSubmitReportHandler != null) {
+            final res = await ReportAudioDialog.activeSubmitReportHandler!(reasonIndex: reasonIdx >= 1 ? reasonIdx : null, reasonText: reasonTxt);
+            if (res['status'] == 'success') {
+              await SystemSettingsManager.instance.speakAndWait('Đã chọn lý do "${res['reason']}" và gửi báo cáo vi phạm bài học thành công!');
+              if (_wasAudioPlayingBeforeReport) {
+                _wasAudioPlayingBeforeReport = false;
+                GlobalAudioController.instance.play();
+              }
+              break;
+            }
+          }
+        }
+
+        final reasons = ReportAudioDialog.activeGetReasonsHandler?.call() ?? [];
+        if (reasons.isNotEmpty) {
+          final sb = StringBuffer('Đã mở cửa sổ báo cáo vi phạm bài học. Gồm ${reasons.length} lý do: ');
+          for (int i = 0; i < reasons.length; i++) {
+            sb.write('${i + 1}: ${reasons[i]}. ');
+          }
+          sb.write('Vui lòng đọc số thứ tự hoặc lý do bạn chọn để gửi báo cáo.');
+          await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        } else {
+          final status = await futureRes;
+          if (status == 'already_reported') {
+            await SystemSettingsManager.instance.speakAndWait('Bạn đã gửi báo cáo vi phạm cho bài học này trước đó rồi.');
+          } else if (status == 'unauthenticated') {
+            await SystemSettingsManager.instance.speakAndWait('Vui lòng đăng nhập để gửi báo cáo vi phạm bài học.');
+          }
+          if (_wasAudioPlayingBeforeReport) {
+            _wasAudioPlayingBeforeReport = false;
+            GlobalAudioController.instance.play();
+          }
+        }
+        break;
+
+      case 'report_channel':
+        await HapticFeedback.mediumImpact();
+        if (CreatorChannelDetailScreen.activeReportChannelHandler != null) {
+          CreatorChannelDetailScreen.activeReportChannelHandler!();
+          await SystemSettingsManager.instance.speakAndWait('Đã mở cửa sổ báo cáo vi phạm kênh tác giả.');
+        } else {
+          await HapticFeedback.vibrate();
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở trang chi tiết kênh tác giả để thực hiện báo cáo kênh.');
+        }
+        break;
+
       case 'unsupported_action':
         await SystemSettingsManager.instance.speakAndWait(
           result.speechResponse.isNotEmpty
@@ -380,13 +703,6 @@ class VoiceActionExecutor {
         }
         AppNavigator.switchTab(0);
         GlobalSearchController.instance.performSearch(query);
-        if (!isPartOfMultiAction) {
-          await SystemSettingsManager.instance.speakAndWait(
-            result.speechResponse.isNotEmpty
-                ? result.speechResponse
-                : 'Đang thực hiện tìm kiếm bài học cho từ khóa "$query".',
-          );
-        }
         break;
 
       case 'clear_community_search':
@@ -704,38 +1020,6 @@ class VoiceActionExecutor {
         }
         break;
 
-      case 'read_history_by_date':
-        final dateQuery = params['date_query']?.toString().trim().toLowerCase() ?? 'hôm nay';
-        final payload = AppContextCollector.instance.collectPayload();
-        final historyGrouped = payload['historyGrouped'] as Map?;
-
-        if (historyGrouped == null || historyGrouped.isEmpty) {
-          await SystemSettingsManager.instance.speakAndWait('Lịch sử nghe bài học của bạn hiện đang trống.');
-          return;
-        }
-
-        String targetKey = 'Hôm nay';
-        if (dateQuery.contains('qua') || dateQuery.contains('yesterday')) {
-          targetKey = 'Hôm qua';
-        }
-
-        List? matchedItems;
-        historyGrouped.forEach((key, val) {
-          if (key.toString().toLowerCase().contains(dateQuery) || (targetKey == key.toString())) {
-            if (val is List) matchedItems = val;
-          }
-        });
-
-        if (matchedItems != null && matchedItems!.isNotEmpty) {
-          final titles = matchedItems!.map((item) => item['title']?.toString() ?? '').where((t) => t.isNotEmpty).toList();
-          await SystemSettingsManager.instance.speakAndWait(
-            'Lịch sử nghe phần $targetKey của bạn gồm ${titles.length} bài: ${titles.join(", ")}.',
-          );
-        } else {
-          await SystemSettingsManager.instance.speakAndWait('Không tìm thấy lịch sử nghe nào cho mốc thời gian $dateQuery.');
-        }
-        break;
-
       case 'play_index':
         final index = params['index'] is int
             ? params['index'] as int
@@ -944,10 +1228,18 @@ class VoiceActionExecutor {
       case 'follow_creator':
         if (CreatorChannelDetailScreen.activeToggleFollowWithParamHandler != null) {
           CreatorChannelDetailScreen.activeToggleFollowWithParamHandler!(true);
+          await HapticFeedback.mediumImpact();
+          await SystemSettingsManager.instance.speakAndWait(
+            result.speechResponse.isNotEmpty ? result.speechResponse : 'Đã theo dõi kênh tác giả thành công.',
+          );
           break;
         }
         if (GlobalAudioController.instance.hasDelegate) {
           GlobalAudioController.instance.toggleFollow(follow: true);
+          await HapticFeedback.mediumImpact();
+          await SystemSettingsManager.instance.speakAndWait(
+            result.speechResponse.isNotEmpty ? result.speechResponse : 'Đã theo dõi kênh tác giả thành công.',
+          );
           break;
         }
         await SystemSettingsManager.instance.speakAndWait('Không tìm thấy thông tin kênh tác giả để theo dõi.');
@@ -957,10 +1249,18 @@ class VoiceActionExecutor {
       case 'unfollow_channel':
         if (CreatorChannelDetailScreen.activeToggleFollowWithParamHandler != null) {
           CreatorChannelDetailScreen.activeToggleFollowWithParamHandler!(false);
+          await HapticFeedback.mediumImpact();
+          await SystemSettingsManager.instance.speakAndWait(
+            result.speechResponse.isNotEmpty ? result.speechResponse : 'Đã hủy theo dõi kênh tác giả.',
+          );
           break;
         }
         if (GlobalAudioController.instance.hasDelegate) {
           GlobalAudioController.instance.toggleFollow(follow: false);
+          await HapticFeedback.mediumImpact();
+          await SystemSettingsManager.instance.speakAndWait(
+            result.speechResponse.isNotEmpty ? result.speechResponse : 'Đã hủy theo dõi kênh tác giả.',
+          );
           break;
         }
         final channelName = params['channel_name']?.toString().trim() ?? '';
@@ -1047,6 +1347,21 @@ class VoiceActionExecutor {
                   : 'Bạn chưa có danh sách phát nào.',
             );
             return;
+          }
+        }
+
+        if (playlistId == null && playlistName.isNotEmpty) {
+          final normSearch = _normalizeText(playlistName);
+          for (final pl in visiblePlaylists) {
+            final name = (pl['name'] ?? '').toString();
+            final normName = _normalizeText(name);
+            final isFav = pl['isDefaultFavorite'] == true;
+            if (normName.contains(normSearch) || normSearch.contains(normName) ||
+                (normSearch.contains('yeu thich') && isFav)) {
+              playlistId = pl['id']?.toString();
+              targetTitle = isFav ? 'Yêu thích' : name;
+              break;
+            }
           }
         }
 
@@ -1180,6 +1495,95 @@ class VoiceActionExecutor {
         }
         break;
 
+      case 'read_playlist_items':
+      case 'get_playlist_items':
+      case 'list_playlist_items':
+      case 'read_playlist_lessons':
+        final activePlaylistName = AppContextCollector.instance.activePlaylistName;
+        final activeItems = AppContextCollector.instance.activePlaylistItems;
+        final targetPlaylistName = params['playlist_name']?.toString().trim() ?? activePlaylistName ?? '';
+
+        if (activeItems.isNotEmpty && (targetPlaylistName.isEmpty || _normalizeText(targetPlaylistName) == _normalizeText(activePlaylistName ?? ''))) {
+          final countStr = params['count']?.toString();
+          int limit = activeItems.length;
+          if (countStr != null && int.tryParse(countStr) != null) {
+            limit = math.min(int.parse(countStr), activeItems.length);
+          } else {
+            limit = math.min(5, activeItems.length);
+          }
+          final plName = activePlaylistName ?? 'này';
+          final sb = StringBuffer('Danh sách phát $plName đang có ${activeItems.length} bài học. Dưới đây là $limit bài đầu tiên: ');
+          for (int i = 0; i < limit; i++) {
+            final title = (activeItems[i]['title'] ?? activeItems[i]['name'] ?? '').toString();
+            final creator = activeItems[i]['creatorName']?.toString();
+            if (creator != null && creator.isNotEmpty && creator != 'Tác giả') {
+              sb.write('Bài thứ ${i + 1}: $title của tác giả $creator. ');
+            } else {
+              sb.write('Bài thứ ${i + 1}: $title. ');
+            }
+          }
+          await SystemSettingsManager.instance.speakAndWait(sb.toString());
+          break;
+        }
+
+        if (targetPlaylistName.isNotEmpty) {
+          final userId = SupabaseService.currentUserId;
+          if (userId != null) {
+            try {
+              final plRes = await SupabaseService.client
+                  .from('playlists')
+                  .select('id, name')
+                  .eq('owner_id', userId)
+                  .ilike('name', '%$targetPlaylistName%')
+                  .limit(1)
+                  .maybeSingle();
+
+              if (plRes != null) {
+                final plId = plRes['id'].toString();
+                final plName = plRes['name'].toString();
+
+                final itemsRes = await SupabaseService.client
+                    .from('playlist_items')
+                    .select('lessons(title, profiles!lessons_creator_id_fkey(full_name))')
+                    .eq('playlist_id', plId)
+                    .order('added_at', ascending: false)
+                    .limit(5);
+
+                final fetchedItems = List<Map<String, dynamic>>.from(itemsRes as List);
+                if (fetchedItems.isNotEmpty) {
+                  final sb = StringBuffer('Danh sách phát $plName có ${fetchedItems.length} bài học: ');
+                  for (int i = 0; i < fetchedItems.length; i++) {
+                    final l = fetchedItems[i]['lessons'];
+                    if (l is Map) {
+                      final t = l['title'] ?? '';
+                      final c = l['profiles'] is Map ? l['profiles']['full_name'] : null;
+                      if (c != null) {
+                        sb.write('Bài thứ ${i + 1}: $t của $c. ');
+                      } else {
+                        sb.write('Bài thứ ${i + 1}: $t. ');
+                      }
+                    }
+                  }
+                  await SystemSettingsManager.instance.speakAndWait(sb.toString());
+                  break;
+                } else {
+                  await SystemSettingsManager.instance.speakAndWait('Danh sách phát $plName hiện chưa có bài học nào.');
+                  break;
+                }
+              }
+            } catch (e) {
+              debugPrint('Error reading playlist items by name: $e');
+            }
+          }
+        }
+
+        await SystemSettingsManager.instance.speakAndWait(
+          targetPlaylistName.isNotEmpty
+              ? 'Không tìm thấy bài học trong danh sách phát $targetPlaylistName.'
+              : 'Danh sách phát hiện tại chưa có bài học nào.',
+        );
+        break;
+
       case 'add_playlist':
         final targetName = params['playlist_name']?.toString().trim() ?? '';
         final activeLesson = AppContextCollector.instance.activePlayingLesson;
@@ -1201,20 +1605,40 @@ class VoiceActionExecutor {
           AudioScreenWidget.closePlaylistSheetIfOpen();
           final handled = GlobalAudioController.instance.openPlaylistDialog();
           if (handled) {
-            final visiblePlaylists = AppContextCollector.instance.visiblePlaylists
-                .where((pl) => pl['isDefaultFavorite'] != true && (pl['name'] ?? '').toString().toLowerCase() != 'bài học yêu thích')
-                .toList();
-
-            if (visiblePlaylists.isNotEmpty) {
-              final names = visiblePlaylists.map((p) => (p['name'] ?? '').toString()).where((n) => n.isNotEmpty).toList();
-              await SystemSettingsManager.instance.speakAndWait(
-                'Đã mở cửa sổ chọn danh sách phát. Vui lòng chọn hoặc đọc tên danh sách phát bạn muốn lưu bài học vào. Các danh sách phát hiện có của bạn gồm: ${names.join(", ")}.',
-              );
-            } else {
-              await SystemSettingsManager.instance.speakAndWait(
-                'Đã mở cửa sổ chọn danh sách phát. Bạn chưa có danh sách phát riêng nào. Bạn có thể ra lệnh "tạo danh sách phát mới [tên]" để tạo danh sách phát.',
-              );
+            List<String> playlistNames = [];
+            try {
+              final res = await SupabaseService.client
+                  .from('playlists')
+                  .select('name, is_default_favorite')
+                  .eq('owner_id', userId)
+                  .order('is_default_favorite', ascending: false)
+                  .order('created_at', ascending: false);
+              final list = List<Map<String, dynamic>>.from(res as List);
+              playlistNames = list
+                  .map((p) => p['is_default_favorite'] == true ? 'Yêu thích' : (p['name'] ?? '').toString())
+                  .where((n) => n.isNotEmpty)
+                  .toList();
+            } catch (e) {
+              debugPrint('Error loading playlist names for speech: $e');
             }
+
+            if (playlistNames.isEmpty) {
+              final visible = AppContextCollector.instance.visiblePlaylists;
+              if (visible.isNotEmpty) {
+                playlistNames = visible
+                    .map((p) => p['isDefaultFavorite'] == true ? 'Yêu thích' : (p['name'] ?? '').toString())
+                    .where((n) => n.isNotEmpty)
+                    .toList();
+              }
+            }
+
+            if (playlistNames.isEmpty) {
+              playlistNames = ['Yêu thích'];
+            }
+
+            await SystemSettingsManager.instance.speakAndWait(
+              'Đã mở cửa sổ chọn danh sách phát. Các danh sách phát hiện có của bạn gồm: ${playlistNames.join(", ")}. Bạn có thể chọn trên màn hình hoặc đọc tên danh sách phát để lưu.',
+            );
           } else {
             await SystemSettingsManager.instance.speakAndWait('Vui lòng mở giao diện bài học audio để lưu vào danh sách phát.');
           }
@@ -1230,14 +1654,43 @@ class VoiceActionExecutor {
               .limit(1)
               .maybeSingle();
 
-          if (res != null) {
-            if (res['is_default_favorite'] == true) {
-              await SystemSettingsManager.instance.speakAndWait('Danh sách Bài học yêu thích được tự động lưu khi bấm nút Yêu thích bài học. Vui lòng chọn một danh sách phát cá nhân khác.');
-              return;
-            }
+          Map<String, dynamic>? matchedPlaylist = res != null ? Map<String, dynamic>.from(res) : null;
 
-            final plId = res['id'].toString();
-            final plName = res['name'].toString();
+          if (matchedPlaylist == null) {
+            final visiblePlaylists = AppContextCollector.instance.visiblePlaylists;
+            final normSearch = _normalizeText(targetName);
+            for (final pl in visiblePlaylists) {
+              final name = pl['name']?.toString() ?? '';
+              final normName = _normalizeText(name);
+              final isFav = pl['isDefaultFavorite'] == true;
+              if (normName.contains(normSearch) || normSearch.contains(normName) || (normSearch.contains('yeu thich') && isFav)) {
+                matchedPlaylist = {
+                  'id': pl['id'],
+                  'name': isFav ? 'Yêu thích' : name,
+                  'is_default_favorite': isFav,
+                };
+                break;
+              }
+            }
+          }
+
+          if (matchedPlaylist == null && _normalizeText(targetName).contains('yeu thich')) {
+            final favRes = await SupabaseService.client
+                .from('playlists')
+                .select('id, name, is_default_favorite')
+                .eq('owner_id', userId)
+                .eq('is_default_favorite', true)
+                .limit(1)
+                .maybeSingle();
+            if (favRes != null) {
+              matchedPlaylist = Map<String, dynamic>.from(favRes);
+            }
+          }
+
+          if (matchedPlaylist != null) {
+            final plId = matchedPlaylist['id'].toString();
+            final isFav = matchedPlaylist['is_default_favorite'] == true;
+            final plName = isFav ? 'Yêu thích' : (matchedPlaylist['name']?.toString() ?? 'Yêu thích');
 
             final existing = await SupabaseService.client
                 .from('playlist_items')
@@ -1259,12 +1712,16 @@ class VoiceActionExecutor {
 
             AudioScreenWidget.closePlaylistSheetIfOpen();
             GlobalAudioController.instance.notifyPlaylistSaved(plId);
+            if (isFav) {
+              GlobalAudioController.instance.toggleFavorite(setFavorite: true);
+            }
             FavoriteTab.markDirty();
             await SystemSettingsManager.instance.speakAndWait('Đã lưu bài học vào danh sách phát $plName thành công.');
             return;
           } else {
+            await HapticFeedback.vibrate();
             await SystemSettingsManager.instance.speakAndWait(
-              'Không tìm thấy danh sách phát $targetName trong hệ thống của bạn.'
+              'Không tìm thấy danh sách phát $targetName trong hệ thống của bạn.',
             );
             return;
           }
@@ -1460,9 +1917,11 @@ class VoiceActionExecutor {
 
       case 'read_report_reasons':
       case 'get_report_reasons':
-        final reasons = AudioScreenWidget.activeGetReportReasonsHandler?.call();
+        final reasons = ReportAudioDialog.activeGetReasonsHandler?.call() ??
+            ReportCommunityDialog.activeGetReasonsHandler?.call() ??
+            AudioScreenWidget.activeGetReportReasonsHandler?.call();
         if (reasons != null && reasons.isNotEmpty) {
-          final sb = StringBuffer('Cửa sổ báo cáo gồm ${reasons.length} lý do: ');
+          final sb = StringBuffer('Cửa sổ báo cáo đang mở gồm ${reasons.length} lý do: ');
           for (int i = 0; i < reasons.length; i++) {
             sb.write('${i + 1}: ${reasons[i]}. ');
           }
@@ -1477,7 +1936,40 @@ class VoiceActionExecutor {
       case 'submit_report_reason':
         final index = params['index'] is int ? params['index'] as int : int.tryParse(params['index']?.toString() ?? params['reason_index']?.toString() ?? '-1') ?? -1;
         final reasonText = params['reason']?.toString().trim() ?? params['content']?.toString().trim();
-        if (AudioScreenWidget.activeSubmitActiveReportHandler != null) {
+
+        if (ReportAudioDialog.activeSubmitReportHandler != null) {
+          final res = await ReportAudioDialog.activeSubmitReportHandler!(
+            reasonIndex: index >= 1 ? index : null,
+            reasonText: reasonText,
+          );
+          final status = res['status']?.toString();
+          final reasonName = res['reason'] ?? 'đã chọn';
+          if (status == 'success') {
+            await HapticFeedback.mediumImpact();
+            await SystemSettingsManager.instance.speakAndWait('Đã chọn lý do "$reasonName" và gửi báo cáo vi phạm bài học thành công! Ban Quản Trị sẽ tiến hành kiểm duyệt.');
+            if (_wasAudioPlayingBeforeReport) {
+              _wasAudioPlayingBeforeReport = false;
+              GlobalAudioController.instance.play();
+            }
+          } else {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Không tìm thấy lý do báo cáo bài học phù hợp. Vui lòng chọn lại.');
+          }
+        } else if (ReportCommunityDialog.activeSubmitReportHandler != null) {
+          final res = await ReportCommunityDialog.activeSubmitReportHandler!(
+            reasonIndex: index >= 1 ? index : null,
+            reasonText: reasonText,
+          );
+          final status = res['status']?.toString();
+          final reasonName = res['reason'] ?? 'đã chọn';
+          if (status == 'success') {
+            await HapticFeedback.mediumImpact();
+            await SystemSettingsManager.instance.speakAndWait('Đã chọn lý do "$reasonName" và gửi báo cáo vi phạm cộng đồng thành công! Ban Quản Trị sẽ tiến hành kiểm duyệt.');
+          } else {
+            await HapticFeedback.vibrate();
+            await SystemSettingsManager.instance.speakAndWait('Không tìm thấy lý do báo cáo cộng đồng phù hợp. Vui lòng chọn lại.');
+          }
+        } else if (AudioScreenWidget.activeSubmitActiveReportHandler != null) {
           final res = await AudioScreenWidget.activeSubmitActiveReportHandler!(
             reasonIndex: index >= 1 ? index : null,
             reasonText: reasonText,
@@ -1486,7 +1978,7 @@ class VoiceActionExecutor {
           final reasonName = res['reason'] ?? 'đã chọn';
           if (status == 'success') {
             await HapticFeedback.mediumImpact();
-            await SystemSettingsManager.instance.speakAndWait('Đã chọn lý do "$reasonName" và gửi báo cáo vi phạm thành công!');
+            await SystemSettingsManager.instance.speakAndWait('Đã chọn lý do "$reasonName" và gửi báo cáo vi phạm bình luận thành công!');
           } else if (status == 'already_reported') {
             await HapticFeedback.vibrate();
             await SystemSettingsManager.instance.speakAndWait('Bạn đã báo cáo bình luận này trước đó.');
@@ -1495,7 +1987,7 @@ class VoiceActionExecutor {
             await SystemSettingsManager.instance.speakAndWait('Không thể gửi báo cáo vi phạm. Vui lòng thử lại.');
           }
         } else {
-          await SystemSettingsManager.instance.speakAndWait('Vui lòng chọn nút báo cáo của bình luận để mở cửa sổ lý do.');
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở cửa sổ báo cáo để thực hiện chọn lý do.');
         }
         break;
 
@@ -1541,26 +2033,507 @@ class VoiceActionExecutor {
         }
         break;
 
-      case 'generate_comment':
-      case 'ai_comment':
-      case 'write_comment':
-        final mainIdea = params['content']?.toString().trim() ?? params['comment']?.toString().trim() ?? params['main_idea']?.toString().trim() ?? '';
-        if (mainIdea.isEmpty) {
-          await SystemSettingsManager.instance.speakAndWait('Vui lòng đọc ngắn gọn cảm nghĩ hoặc ý chính bạn muốn bình luận.');
+      case 'read_history_by_date':
+      case 'read_history':
+      case 'get_history':
+        await HapticFeedback.mediumImpact();
+
+        final historyMap = AppContextCollector.instance.collectPayload()['historyGrouped'];
+        final recentHistory = AppContextCollector.instance.recentHistoryList;
+        final dateQuery = params['date_query']?.toString().toLowerCase().trim() ?? '';
+
+        final now = DateTime.now();
+        DateTime? targetDate;
+        String dateLabel = '';
+
+        if (dateQuery.contains('hom nay') || dateQuery == 'hôm nay') {
+          targetDate = now;
+          dateLabel = 'Hôm nay';
+        } else if (dateQuery.contains('hom qua') || dateQuery == 'hôm qua') {
+          targetDate = now.subtract(const Duration(days: 1));
+          dateLabel = 'Hôm qua';
+        } else if (dateQuery.isNotEmpty) {
+          final regex = RegExp(r'(\d{1,2})\s*(?:thang|\/|\-)\s*(\d{1,2})(?:\s*(?:nam|\/|\-)\s*(\d{2,4}))?');
+          final m = regex.firstMatch(dateQuery);
+          if (m != null) {
+            final day = int.tryParse(m.group(1) ?? '');
+            final month = int.tryParse(m.group(2) ?? '');
+            final yearStr = m.group(3);
+            int year = now.year;
+            if (yearStr != null && yearStr.isNotEmpty) {
+              final parsedYr = int.tryParse(yearStr);
+              if (parsedYr != null) {
+                year = parsedYr < 100 ? 2000 + parsedYr : parsedYr;
+              }
+            }
+            if (day != null && month != null && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+              targetDate = DateTime(year, month, day);
+              dateLabel = 'Ngày $day tháng $month';
+            }
+          } else {
+            final singleDayMatch = RegExp(r'(\d{1,2})').firstMatch(dateQuery);
+            if (singleDayMatch != null) {
+              final day = int.tryParse(singleDayMatch.group(1) ?? '');
+              if (day != null && day >= 1 && day <= 31) {
+                targetDate = DateTime(now.year, now.month, day);
+                dateLabel = 'Ngày $day tháng ${now.month}';
+              }
+            }
+          }
+        }
+
+        // 1. Kiểm tra mốc ngày với cache historyMap
+        List<dynamic>? matchedLocalList;
+        if (targetDate != null && historyMap is Map && historyMap.isNotEmpty) {
+          final isTodayTarget = targetDate.year == now.year && targetDate.month == now.month && targetDate.day == now.day;
+          final yesterday = now.subtract(const Duration(days: 1));
+          final isYesterdayTarget = targetDate.year == yesterday.year && targetDate.month == yesterday.month && targetDate.day == yesterday.day;
+
+          if (isTodayTarget && historyMap['Hôm nay'] is List) {
+            matchedLocalList = historyMap['Hôm nay'];
+          } else if (isYesterdayTarget && historyMap['Hôm qua'] is List) {
+            matchedLocalList = historyMap['Hôm qua'];
+          } else {
+            final tDay = targetDate.day.toString().padLeft(2, '0');
+            final tMonth = targetDate.month.toString().padLeft(2, '0');
+            for (final entry in historyMap.entries) {
+              final key = entry.key.toString().toLowerCase();
+              if (key.contains('$tDay/$tMonth') || key.contains('${targetDate.day}/${targetDate.month}')) {
+                if (entry.value is List) {
+                  matchedLocalList = entry.value;
+                  break;
+                }
+              }
+            }
+          }
+        }
+
+        if (matchedLocalList != null && matchedLocalList.isNotEmpty) {
+          final seenTitles = <String>{};
+          final uniqueList = <dynamic>[];
+          for (final item in matchedLocalList) {
+            final t = (item['title'] ?? item['name'] ?? '').toString().trim();
+            if (t.isNotEmpty && !seenTitles.contains(t.toLowerCase())) {
+              seenTitles.add(t.toLowerCase());
+              uniqueList.add(item);
+            }
+          }
+
+          if (uniqueList.isNotEmpty) {
+            final sb = StringBuffer('$dateLabel bạn đã nghe ${uniqueList.length} bài khác nhau gồm: ');
+            final countToRead = math.min(uniqueList.length, 5);
+            for (int i = 0; i < countToRead; i++) {
+              final item = uniqueList[i];
+              final t = (item['title'] ?? item['name'] ?? '').toString();
+              final c = item['channelName'] ?? item['creatorName'];
+              if (c != null && c.toString().isNotEmpty && c.toString() != 'Kênh chưa rõ') {
+                sb.write('Bài ${i + 1}: $t của ${c.toString()}. ');
+              } else {
+                sb.write('Bài ${i + 1}: $t. ');
+              }
+            }
+            if (uniqueList.length > 5) {
+              sb.write('và còn ${uniqueList.length - 5} bài khác trong lịch sử.');
+            }
+            await SystemSettingsManager.instance.speakAndWait(sb.toString());
+            break;
+          }
+        }
+
+        // 2. Nếu cache chưa có, truy vấn Supabase DB bao quát múi giờ local
+        final userId = SupabaseService.currentUserId;
+        if (userId != null && targetDate != null) {
+          try {
+            final startLocal = DateTime(targetDate.year, targetDate.month, targetDate.day, 0, 0, 0);
+            final endLocal = DateTime(targetDate.year, targetDate.month, targetDate.day, 23, 59, 59);
+
+            final startUtc = startLocal.toUtc().toIso8601String();
+            final endUtc = endLocal.add(const Duration(hours: 12)).toUtc().toIso8601String();
+
+            final res = await SupabaseService.client
+                .from('listening_history')
+                .select('listened_at, lessons(id, title, profiles!lessons_creator_id_fkey(full_name))')
+                .eq('user_id', userId)
+                .gte('listened_at', startUtc)
+                .lte('listened_at', endUtc)
+                .order('listened_at', ascending: false)
+                .limit(50);
+
+            final rawList = List<Map<String, dynamic>>.from(res as List);
+            final seenIds = <String>{};
+            final uniqueList = <Map<String, dynamic>>[];
+
+            for (final row in rawList) {
+              final listenedAtStr = row['listened_at']?.toString();
+              if (listenedAtStr != null) {
+                final listenedAt = DateTime.tryParse(listenedAtStr)?.toLocal();
+                if (listenedAt != null &&
+                    listenedAt.year == targetDate.year &&
+                    listenedAt.month == targetDate.month &&
+                    listenedAt.day == targetDate.day) {
+                  final l = row['lessons'];
+                  final id = l is Map ? (l['id']?.toString() ?? l['title']?.toString()) : null;
+                  if (id != null && id.isNotEmpty) {
+                    if (!seenIds.contains(id.toLowerCase())) {
+                      seenIds.add(id.toLowerCase());
+                      uniqueList.add(row);
+                    }
+                  } else {
+                    uniqueList.add(row);
+                  }
+                }
+              }
+            }
+
+            if (uniqueList.isNotEmpty) {
+              final sb = StringBuffer('$dateLabel bạn đã nghe ${uniqueList.length} bài gồm: ');
+              final countToRead = math.min(uniqueList.length, 5);
+              for (int i = 0; i < countToRead; i++) {
+                final l = uniqueList[i]['lessons'];
+                if (l is Map) {
+                  final title = (l['title'] ?? '').toString();
+                  final creator = l['profiles'] is Map ? l['profiles']['full_name'] : null;
+                  if (creator != null && creator.toString().isNotEmpty) {
+                    sb.write('Bài ${i + 1}: $title của $creator. ');
+                  } else {
+                    sb.write('Bài ${i + 1}: $title. ');
+                  }
+                }
+              }
+              if (uniqueList.length > 5) {
+                sb.write('và còn ${uniqueList.length - 5} bài khác.');
+              }
+              await SystemSettingsManager.instance.speakAndWait(sb.toString());
+              break;
+            } else {
+              await SystemSettingsManager.instance.speakAndWait('$dateLabel bạn không nghe bài học nào.');
+              break;
+            }
+          } catch (e) {
+            debugPrint('Error reading history DB by date: $e');
+          }
+        }
+
+        if (result.speechResponse.isNotEmpty) {
+          await SystemSettingsManager.instance.speakAndWait(result.speechResponse);
           break;
         }
-        if (AudioScreenWidget.activeGenerateAiCommentHandler != null) {
-          final generatedText = await AudioScreenWidget.activeGenerateAiCommentHandler!(mainIdea);
-          if (generatedText != null && generatedText.isNotEmpty) {
-            await HapticFeedback.mediumImpact();
-            await SystemSettingsManager.instance.speakAndWait('Tôi đã dùng AI hoàn thiện nội dung bình luận cho bạn: "$generatedText". Bạn chọn bấm gửi ngay hay viết lại?');
-          } else {
-            await HapticFeedback.vibrate();
-            await SystemSettingsManager.instance.speakAndWait('Không thể tạo gợi ý bình luận bằng AI. Vui lòng thử lại.');
+
+        if (targetDate == null && recentHistory.isNotEmpty) {
+          final limit = math.min(10, recentHistory.length);
+          final sb = StringBuffer('Lịch sử nghe gần đây của bạn gồm $limit bài: ');
+          for (int i = 0; i < limit; i++) {
+            final t = (recentHistory[i]['title'] ?? recentHistory[i]['name'] ?? '').toString();
+            final c = recentHistory[i]['creatorName']?.toString();
+            if (c != null && c.isNotEmpty && c != 'Kênh chưa rõ') {
+              sb.write('Bài ${i + 1}: $t của $c. ');
+            } else {
+              sb.write('Bài ${i + 1}: $t. ');
+            }
           }
-        } else {
-          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở bài học audio để tạo gợi ý bình luận bằng AI.');
+          await SystemSettingsManager.instance.speakAndWait(sb.toString());
+          break;
         }
+
+        await SystemSettingsManager.instance.speakAndWait(
+          targetDate != null ? '$dateLabel bạn không nghe bài học nào.' : 'Lịch sử nghe hiện tại chưa có dữ liệu.',
+        );
+        break;
+
+      case 'read_history_item_info':
+      case 'read_item_info':
+      case 'get_lesson_info':
+        await HapticFeedback.mediumImpact();
+
+        final recentHistory = AppContextCollector.instance.recentHistoryList;
+        final indexVal = params['index'];
+        int? idx;
+        if (indexVal is num) {
+          idx = indexVal.toInt();
+        } else if (indexVal != null && indexVal.toString().isNotEmpty) {
+          idx = int.tryParse(indexVal.toString());
+        }
+
+        final lessonName = (params['lesson_name'] ?? params['title'] ?? '').toString().toLowerCase().trim();
+
+        Map<String, dynamic>? foundItem;
+
+        if (idx != null && idx >= 0 && idx < recentHistory.length) {
+          foundItem = recentHistory[idx];
+        } else if (lessonName.isNotEmpty) {
+          for (final item in recentHistory) {
+            final t = (item['title'] ?? item['name'] ?? '').toString().toLowerCase();
+            if (t.contains(lessonName)) {
+              foundItem = item;
+              break;
+            }
+          }
+        } else if (recentHistory.isNotEmpty) {
+          foundItem = recentHistory[0];
+        }
+
+        if (foundItem != null) {
+          final title = (foundItem['title'] ?? foundItem['name'] ?? 'Bài audio').toString();
+          final creator = (foundItem['creatorName'] ?? 'Kênh chưa rõ').toString();
+          final durSecs = (foundItem['durationSeconds'] as num?)?.toInt() ?? (foundItem['lastPositionSeconds'] as num?)?.toInt() ?? 0;
+
+          final mins = durSecs ~/ 60;
+          final secs = durSecs % 60;
+          String durText = '';
+          if (mins > 0 && secs > 0) {
+            durText = '$mins phút $secs giây';
+          } else if (mins > 0) {
+            durText = '$mins phút';
+          } else {
+            durText = '$secs giây';
+          }
+
+          await SystemSettingsManager.instance.speakAndWait(
+            'Thông tin bài học: $title của tác giả $creator. Thời lượng $durText.',
+          );
+          break;
+        }
+
+        final userId = SupabaseService.currentUserId;
+        if (userId != null) {
+          try {
+            final res = await SupabaseService.client
+                .from('listening_history')
+                .select('last_position_seconds, lessons(id, title, description, duration_seconds, profiles!lessons_creator_id_fkey(full_name))')
+                .eq('user_id', userId)
+                .order('listened_at', ascending: false)
+                .limit(10);
+
+            final list = List<Map<String, dynamic>>.from(res as List);
+            if (list.isNotEmpty) {
+              Map<String, dynamic>? dbMatch;
+              if (idx != null && idx >= 0 && idx < list.length) {
+                dbMatch = list[idx];
+              } else if (lessonName.isNotEmpty) {
+                for (final item in list) {
+                  final l = item['lessons'];
+                  if (l is Map) {
+                    final t = (l['title'] ?? '').toString().toLowerCase();
+                    if (t.contains(lessonName)) {
+                      dbMatch = item;
+                      break;
+                    }
+                  }
+                }
+              } else {
+                dbMatch = list[0];
+              }
+
+              if (dbMatch != null && dbMatch['lessons'] is Map) {
+                final lesson = dbMatch['lessons'] as Map;
+                final title = (lesson['title'] ?? 'Bài audio').toString();
+                final creator = (lesson['profiles'] is Map ? lesson['profiles']['full_name'] : 'Kênh chưa rõ') ?? 'Kênh chưa rõ';
+                final durSecs = (lesson['duration_seconds'] as num?)?.toInt() ?? (dbMatch['last_position_seconds'] as num?)?.toInt() ?? 0;
+                final mins = durSecs ~/ 60;
+                final secs = durSecs % 60;
+                String durText = '';
+                if (mins > 0 && secs > 0) {
+                  durText = '$mins phút $secs giây';
+                } else if (mins > 0) {
+                  durText = '$mins phút';
+                } else {
+                  durText = '$secs giây';
+                }
+
+                await SystemSettingsManager.instance.speakAndWait(
+                  'Thông tin bài học: $title của tác giả $creator. Thời lượng $durText.',
+                );
+                break;
+              }
+            }
+          } catch (e) {
+            debugPrint('Error reading history item info DB: $e');
+          }
+        }
+
+        await HapticFeedback.vibrate();
+        await SystemSettingsManager.instance.speakAndWait('Không tìm thấy thông tin bài học chỉ định trong lịch sử nghe.');
+        break;
+
+      case 'play_lesson':
+      case 'play_audio':
+      case 'play_history_index':
+      case 'play_history_item':
+        final indexVal = params['index'];
+        int? idx;
+        if (indexVal is num) {
+          idx = indexVal.toInt();
+        } else if (indexVal != null && indexVal.toString().isNotEmpty) {
+          idx = int.tryParse(indexVal.toString());
+        }
+
+        final lessonName = (params['lesson_name'] ?? params['title'] ?? params['name'] ?? '').toString().trim();
+        final normSearch = _normalizeText(lessonName);
+
+        String? targetLessonId;
+        String? targetTitle;
+
+        // ─── TRƯỜNG HỢP 1: NGƯỜI DÙNG CHỈ ĐỊNH TÊN BÀI HỌC CỤ THỂ ───
+        if (normSearch.isNotEmpty) {
+          // 1. Tìm trong visibleAudioItems (danh sách bài học đang hiển thị trên màn hình hiện tại)
+          final visibleItems = AppContextCollector.instance.visibleAudioItems;
+          for (final item in visibleItems) {
+            final t = (item['title'] ?? item['name'] ?? '').toString();
+            final normTitle = _normalizeText(t);
+            if (normTitle == normSearch || normTitle.contains(normSearch) || normSearch.contains(normTitle)) {
+              targetLessonId = item['id']?.toString();
+              targetTitle = t;
+              break;
+            }
+          }
+
+          // 2. Tìm trực tiếp trong CSDL Supabase (bảng lessons)
+          if (targetLessonId == null) {
+            try {
+              final lessonRes = await SupabaseService.client
+                  .from('lessons')
+                  .select('id, title')
+                  .eq('is_approved', true)
+                  .eq('is_hidden', false)
+                  .ilike('title', '%$lessonName%')
+                  .limit(1)
+                  .maybeSingle();
+
+              if (lessonRes != null) {
+                targetLessonId = lessonRes['id']?.toString();
+                targetTitle = lessonRes['title']?.toString() ?? lessonName;
+              }
+            } catch (e) {
+              debugPrint('Error searching lessons table in Supabase: $e');
+            }
+          }
+
+          // 3. Tìm trong activePlaylistItems (nếu đang ở màn hình playlist)
+          if (targetLessonId == null) {
+            final activePlaylistItems = AppContextCollector.instance.activePlaylistItems;
+            for (final item in activePlaylistItems) {
+              final t = (item['title'] ?? item['name'] ?? '').toString();
+              final normTitle = _normalizeText(t);
+              if (normTitle.contains(normSearch) || normSearch.contains(normTitle)) {
+                targetLessonId = item['id']?.toString();
+                targetTitle = t;
+                break;
+              }
+            }
+          }
+
+          // 4. Tìm trong recentHistoryList (Lịch sử nghe gần đây)
+          if (targetLessonId == null) {
+            final recentHistory = AppContextCollector.instance.recentHistoryList;
+            for (final item in recentHistory) {
+              final t = (item['title'] ?? item['name'] ?? '').toString();
+              final normTitle = _normalizeText(t);
+              if (normTitle.contains(normSearch) || normSearch.contains(normTitle)) {
+                targetLessonId = item['id']?.toString();
+                targetTitle = t;
+                break;
+              }
+            }
+          }
+
+          // 5. Tìm trong database listening_history
+          final userId = SupabaseService.currentUserId;
+          if (targetLessonId == null && userId != null) {
+            try {
+              final res = await SupabaseService.client
+                .from('listening_history')
+                .select('lesson_id, lessons(id, title)')
+                .eq('user_id', userId)
+                .order('listened_at', ascending: false)
+                .limit(20);
+
+              final list = List<Map<String, dynamic>>.from(res as List);
+              for (final item in list) {
+                final l = item['lessons'];
+                if (l is Map) {
+                  final t = (l['title'] ?? '').toString();
+                  final normTitle = _normalizeText(t);
+                  if (normTitle.contains(normSearch) || normSearch.contains(normTitle)) {
+                    targetLessonId = item['lesson_id']?.toString() ?? l['id']?.toString();
+                    targetTitle = t;
+                    break;
+                  }
+                }
+              }
+            } catch (e) {
+              debugPrint('Error searching listening_history: $e');
+            }
+          }
+        }
+        // ─── TRƯỜNG HỢP 2: NGƯỜI DÙNG CHỈ ĐỊNH SỐ THỨ TỰ (ví dụ: "mở bài số 1") ───
+        else if (idx != null && idx >= 0) {
+          final visibleItems = AppContextCollector.instance.visibleAudioItems;
+          if (idx < visibleItems.length) {
+            targetLessonId = visibleItems[idx]['id']?.toString();
+            targetTitle = visibleItems[idx]['title']?.toString();
+          } else {
+            final activePlaylistItems = AppContextCollector.instance.activePlaylistItems;
+            if (idx < activePlaylistItems.length) {
+              targetLessonId = activePlaylistItems[idx]['id']?.toString();
+              targetTitle = activePlaylistItems[idx]['title']?.toString();
+            } else {
+              final recentHistory = AppContextCollector.instance.recentHistoryList;
+              if (idx < recentHistory.length) {
+                targetLessonId = recentHistory[idx]['id']?.toString();
+                targetTitle = recentHistory[idx]['title']?.toString();
+              }
+            }
+          }
+        }
+        // ─── TRƯỜNG HỢP 3: PHÁT TIẾP / PHÁT AUDIO GẦN NHẤT ───
+        else {
+          final recentHistory = AppContextCollector.instance.recentHistoryList;
+          if (recentHistory.isNotEmpty) {
+            targetLessonId = recentHistory.first['id']?.toString();
+            targetTitle = recentHistory.first['title']?.toString();
+          } else {
+            final userId = SupabaseService.currentUserId;
+            if (userId != null) {
+              try {
+                final res = await SupabaseService.client
+                    .from('listening_history')
+                    .select('lesson_id, lessons(id, title)')
+                    .eq('user_id', userId)
+                    .order('listened_at', ascending: false)
+                    .limit(1)
+                    .maybeSingle();
+                if (res != null) {
+                  targetLessonId = res['lesson_id']?.toString();
+                  targetTitle = (res['lessons'] is Map ? res['lessons']['title'] : null)?.toString();
+                }
+              } catch (e) {
+                debugPrint('Error fetching latest history item: $e');
+              }
+            }
+          }
+        }
+
+        if (targetLessonId != null && targetLessonId.isNotEmpty) {
+          final finalTitle = (targetTitle != null && targetTitle.isNotEmpty) ? targetTitle : (lessonName.isNotEmpty ? lessonName : 'Bài học');
+          await HapticFeedback.mediumImpact();
+          await SystemSettingsManager.instance.speakAndWait('Đang mở phát bài học $finalTitle.');
+          final navState = AppNavigator.navigatorKey.currentState;
+          if (navState != null) {
+            navState.push(
+              MaterialPageRoute<void>(
+                builder: (_) => AudioScreenWidget(lessonId: targetLessonId!),
+              ),
+            );
+          }
+          break;
+        }
+
+        await HapticFeedback.vibrate();
+        await SystemSettingsManager.instance.speakAndWait(
+          lessonName.isNotEmpty
+              ? 'Không tìm thấy audio $lessonName để phát.'
+              : 'Không tìm thấy audio để phát.',
+        );
         break;
 
       case 'submit_comment':
@@ -1592,6 +2565,8 @@ class VoiceActionExecutor {
         break;
 
       case 'adjust_setting':
+      case 'toggle_setting':
+      case 'set_setting':
         final setting = params['setting']?.toString() ?? '';
         final value = params['value'];
 
@@ -1666,26 +2641,196 @@ class VoiceActionExecutor {
         }
         break;
 
+      case 'read_account_info':
+      case 'get_account_info':
+      case 'read_profile':
+        final currentUser = SupabaseService.currentUser;
+        final profileName = AppContextCollector.instance.userProfileName ?? currentUser?.userMetadata?['full_name'] ?? currentUser?.email?.split('@')[0] ?? 'Người dùng';
+        final email = currentUser?.email ?? '';
+
+        await HapticFeedback.mediumImpact();
+        if (email.isNotEmpty) {
+          await SystemSettingsManager.instance.speakAndWait(
+            'Thông tin tài khoản của bạn: Tên hiển thị là $profileName, địa chỉ email là $email.',
+          );
+        } else {
+          await SystemSettingsManager.instance.speakAndWait(
+            'Tên tài khoản của bạn là $profileName.',
+          );
+        }
+        break;
+
       case 'rename_account':
       case 'change_name':
         final newName = params['name']?.toString().trim() ?? params['new_name']?.toString().trim() ?? '';
         if (newName.isEmpty) {
+          await HapticFeedback.vibrate();
           await SystemSettingsManager.instance.speakAndWait('Vui lòng đọc rõ tên mới bạn muốn đổi.');
           return;
         }
         final userId = SupabaseService.currentUserId;
         if (userId == null) {
+          await HapticFeedback.vibrate();
           await SystemSettingsManager.instance.speakAndWait('Vui lòng đăng nhập để thực hiện đổi tên.');
           return;
         }
         try {
           await SupabaseService.client.from('profiles').update({'full_name': newName}).eq('id', userId);
           SettingsTab.activeRenameHandler?.call(newName);
+          AppContextCollector.instance.setUserProfileName(newName);
+          await HapticFeedback.mediumImpact();
           await SystemSettingsManager.instance.speakAndWait('Đã đổi tên tài khoản thành "$newName" thành công.');
         } catch (e) {
+          await HapticFeedback.vibrate();
           await SystemSettingsManager.instance.speakAndWait('Không thể đổi tên tài khoản: $e');
         }
         break;
+
+      case 'report_community':
+      case 'report_group':
+        await HapticFeedback.mediumImpact();
+        if (CommunityDetailScreen.activeReportCommunityHandler == null) {
+          await HapticFeedback.vibrate();
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở giao diện xem chi tiết cộng đồng để gửi báo cáo vi phạm.');
+          break;
+        }
+
+        final reasonIdx = params['index'] is int ? params['index'] as int : int.tryParse(params['index']?.toString() ?? params['reason_index']?.toString() ?? '-1') ?? -1;
+        final reasonTxt = params['reason']?.toString().trim() ?? params['content']?.toString().trim();
+
+        if (ReportCommunityDialog.activeSubmitReportHandler != null) {
+          if ((reasonIdx >= 1) || (reasonTxt != null && reasonTxt.isNotEmpty)) {
+            final res = await ReportCommunityDialog.activeSubmitReportHandler!(reasonIndex: reasonIdx >= 1 ? reasonIdx : null, reasonText: reasonTxt);
+            if (res['status'] == 'success') {
+              await SystemSettingsManager.instance.speakAndWait('Đã chọn lý do "${res['reason']}" và gửi báo cáo vi phạm cộng đồng thành công! Ban Quản Trị sẽ tiến hành kiểm duyệt.');
+            } else {
+              await SystemSettingsManager.instance.speakAndWait('Không tìm thấy lý do phù hợp. Vui lòng chọn lại.');
+            }
+          } else {
+            final reasons = ReportCommunityDialog.activeGetReasonsHandler?.call() ?? [];
+            final sb = StringBuffer('Cửa sổ báo cáo cộng đồng đang mở gồm ${reasons.length} lý do: ');
+            for (int i = 0; i < reasons.length; i++) {
+              sb.write('${i + 1}: ${reasons[i]}. ');
+            }
+            sb.write('Bạn chọn lý do thứ mấy?');
+            await SystemSettingsManager.instance.speakAndWait(sb.toString());
+          }
+          break;
+        }
+
+        final futureRes = CommunityDetailScreen.activeReportCommunityHandler!();
+
+        await Future.delayed(const Duration(milliseconds: 350));
+        if ((reasonIdx >= 1) || (reasonTxt != null && reasonTxt.isNotEmpty)) {
+          if (ReportCommunityDialog.activeSubmitReportHandler != null) {
+            final res = await ReportCommunityDialog.activeSubmitReportHandler!(reasonIndex: reasonIdx >= 1 ? reasonIdx : null, reasonText: reasonTxt);
+            if (res['status'] == 'success') {
+              await SystemSettingsManager.instance.speakAndWait('Đã chọn lý do "${res['reason']}" và gửi báo cáo vi phạm cộng đồng thành công!');
+              break;
+            }
+          }
+        }
+
+        final reasons = ReportCommunityDialog.activeGetReasonsHandler?.call() ?? [];
+        if (reasons.isNotEmpty) {
+          final sb = StringBuffer('Đã mở cửa sổ báo cáo vi phạm cộng đồng. Gồm ${reasons.length} lý do: ');
+          for (int i = 0; i < reasons.length; i++) {
+            sb.write('${i + 1}: ${reasons[i]}. ');
+          }
+          sb.write('Vui lòng đọc số thứ tự hoặc lý do bạn chọn để gửi báo cáo.');
+          await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        } else {
+          final res = await futureRes;
+          final status = res['status']?.toString();
+          if (status == 'already_reported') {
+            await SystemSettingsManager.instance.speakAndWait('Bạn đã gửi báo cáo vi phạm cho cộng đồng này trước đó rồi.');
+          } else if (status == 'self_report') {
+            await SystemSettingsManager.instance.speakAndWait('Bạn không thể tự báo cáo cộng đồng do chính mình tạo ra.');
+          } else if (status == 'unauthenticated') {
+            await SystemSettingsManager.instance.speakAndWait('Vui lòng đăng nhập để gửi báo cáo vi phạm cộng đồng.');
+          }
+        }
+        break;
+
+      case 'check_in_community':
+      case 'daily_check_in':
+      case 'check_in':
+      case 'diem_danh':
+      case 'diemdanh':
+        // 1. Ưu tiên màn hình chi tiết cộng đồng hiện tại
+        if (CommunityDetailScreen.activeCheckInHandler != null) {
+          await CommunityDetailScreen.activeCheckInHandler!();
+          break;
+        }
+
+        // 2. Ưu tiên tab cộng đồng
+        if (CommunityTab.activeCheckInHandler != null) {
+          await CommunityTab.activeCheckInHandler!();
+          break;
+        }
+
+        // 3. Fallback xử lý trực tiếp trên cộng đồng đã tham gia
+        final userIdCheckIn = SupabaseService.currentUserId;
+        if (userIdCheckIn == null) {
+          await HapticFeedback.vibrate();
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng đăng nhập để thực hiện điểm danh.');
+          return;
+        }
+
+        final joinedList = await CommunityService.instance.getJoinedCommunitiesWithStatus();
+        if (joinedList.isEmpty) {
+          await HapticFeedback.vibrate();
+          await SystemSettingsManager.instance.speakAndWait(
+            'Bạn chưa gia nhập cộng đồng nào. Hãy gia nhập một cộng đồng để bắt đầu điểm danh nhận thưởng nhé.',
+          );
+          return;
+        }
+
+        final activeJoinedList = joinedList.where((j) => !j.community.isFrozen).toList();
+        if (activeJoinedList.isEmpty) {
+          await HapticFeedback.vibrate();
+          await SystemSettingsManager.instance.speakAndWait(
+            'Tất cả cộng đồng bạn tham gia hiện đang bị tạm khóa nên không thể điểm danh.',
+          );
+          return;
+        }
+
+        final uncheckedList = activeJoinedList.where((j) => !j.memberStatus.hasCheckedInToday).toList();
+        if (uncheckedList.isEmpty) {
+          await HapticFeedback.vibrate();
+          await SystemSettingsManager.instance.speakAndWait('Bạn đã điểm danh hôm nay rồi.');
+          return;
+        }
+
+        int totalXpEarned = 0;
+        int successCount = 0;
+        bool hasStreakBonus = false;
+        String lastMessage = '';
+
+        for (final item in uncheckedList) {
+          final res = await CommunityService.instance.checkIn(item.community.id);
+          if (res.success) {
+            successCount++;
+            totalXpEarned += res.xpEarned;
+            if (res.isStreakBonus) hasStreakBonus = true;
+            lastMessage = res.message ?? '';
+          }
+        }
+
+        if (successCount > 0) {
+          await HapticFeedback.heavyImpact();
+          final msg = successCount == 1 && lastMessage.isNotEmpty
+              ? lastMessage
+              : (hasStreakBonus
+                  ? 'Điểm danh thành công $successCount cộng đồng! Nhận x2 thưởng: +$totalXpEarned XP!'
+                  : 'Điểm danh thành công $successCount cộng đồng! Nhận +$totalXpEarned XP!');
+          await SystemSettingsManager.instance.speakAndWait(msg);
+        } else {
+          await HapticFeedback.vibrate();
+          await SystemSettingsManager.instance.speakAndWait('Không thể điểm danh do các cộng đồng đang bị tạm khóa.');
+        }
+        break;
+
       case 'join_community':
         final commNameJoin = params['community_name']?.toString().trim() ?? params['name']?.toString().trim() ?? '';
         final indexJoin = params['index'] is int ? params['index'] as int : int.tryParse(params['index']?.toString() ?? '-1') ?? -1;
@@ -1747,6 +2892,7 @@ class VoiceActionExecutor {
         if (targetCommIdJoin != null) {
           final result = await CommunityService.instance.joinCommunity(targetCommIdJoin);
           if (result['success'] == true) {
+            await CommunityTab.activeReloadDataHandler?.call();
             await HapticFeedback.mediumImpact();
             await SystemSettingsManager.instance.speakAndWait(
               result['message']?.toString() ?? 'Gia nhập cộng đồng ${targetCommNameJoin ?? commNameJoin} thành công!',
@@ -1776,6 +2922,18 @@ class VoiceActionExecutor {
           await HapticFeedback.vibrate();
           await SystemSettingsManager.instance.speakAndWait('Vui lòng đăng nhập để thực hiện rời khỏi cộng đồng.');
           return;
+        }
+
+        if (CommunityTab.activeLeaveCommunityHandler != null) {
+          final targetQuery = commNameLeave.isNotEmpty ? commNameLeave : indexLeave.toString();
+          final res = await CommunityTab.activeLeaveCommunityHandler!(targetQuery);
+          if (res['success'] == true) {
+            await HapticFeedback.mediumImpact();
+            await SystemSettingsManager.instance.speakAndWait(
+              res['message']?.toString() ?? 'Đã rời khỏi cộng đồng ${commNameLeave.isNotEmpty ? commNameLeave : ""}.',
+            );
+            break;
+          }
         }
 
         String? targetCommIdLeave;
@@ -1830,6 +2988,7 @@ class VoiceActionExecutor {
         if (targetCommIdLeave != null) {
           final result = await CommunityService.instance.leaveCommunity(targetCommIdLeave);
           if (result['success'] == true) {
+            await CommunityTab.activeReloadDataHandler?.call();
             await HapticFeedback.mediumImpact();
             await SystemSettingsManager.instance.speakAndWait(
               'Đã rời khỏi cộng đồng ${targetCommNameLeave ?? commNameLeave}.',
@@ -1850,8 +3009,160 @@ class VoiceActionExecutor {
         }
         break;
 
+      case 'read_discovery_communities':
+      case 'read_discovery':
+        await HapticFeedback.mediumImpact();
+        final list = CommunityTab.activeGetDiscoveryCommunitiesHandler?.call();
+        if (list == null || list.isEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Phần khám phá hiện chưa có cộng đồng nào.');
+          break;
+        }
+        final count = math.min(5, list.length);
+        final sb = StringBuffer('Phần khám phá đang hiển thị ${list.length} cộng đồng. Dưới đây là $count cộng đồng đầu tiên: ');
+        for (int i = 0; i < count; i++) {
+          final c = list[i];
+          final tierStr = c.tier.isNotEmpty ? 'Hạng ${c.tier}, ' : '';
+          sb.write('Cộng đồng ${i + 1}: ${c.name}, $tierStr${c.memberCount} thành viên. ');
+        }
+        await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        break;
+
+      case 'read_community_leaderboard':
+      case 'read_top_communities':
+        await HapticFeedback.mediumImpact();
+        final list = CommunityTab.activeGetTopLeaderboardHandler?.call();
+        if (list == null || list.isEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Bảng xếp hạng top cộng đồng hiện chưa có dữ liệu.');
+          break;
+        }
+        final count = math.min(5, list.length);
+        final sb = StringBuffer('Bảng xếp hạng top cộng đồng gồm ${list.length} nhóm. Dưới đây là top $count dẫn đầu: ');
+        for (int i = 0; i < count; i++) {
+          final c = list[i];
+          sb.write('Vị trí ${i + 1}: ${c.name} với ${c.memberCount} thành viên. ');
+        }
+        await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        break;
+
+      case 'read_streak_leaderboard':
+      case 'read_streak_leaders':
+        await HapticFeedback.mediumImpact();
+        final list = CommunityTab.activeGetStreakLeaderboardHandler?.call();
+        if (list == null || list.isEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Bảng xếp hạng chuỗi ngày điểm danh hiện chưa có dữ liệu.');
+          break;
+        }
+        final count = math.min(5, list.length);
+        final sb = StringBuffer('Bảng xếp hạng chiến thần điểm danh gồm top $count xuất sắc nhất: ');
+        for (int i = 0; i < count; i++) {
+          final leader = list[i];
+          sb.write('Vị trí ${i + 1}: ${leader.fullName} với chuỗi ${leader.streakCount} ngày điểm danh liên tiếp. ');
+        }
+        await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        break;
+
+      case 'read_joined_communities':
+        await HapticFeedback.mediumImpact();
+        final list = CommunityTab.activeGetJoinedCommunitiesHandler?.call();
+        if (list == null || list.isEmpty) {
+          await SystemSettingsManager.instance.speakAndWait('Bạn chưa gia nhập cộng đồng nào.');
+          break;
+        }
+        final sb = StringBuffer('Bạn đã gia nhập ${list.length} cộng đồng gồm: ');
+        for (int i = 0; i < list.length; i++) {
+          final j = list[i];
+          sb.write('Cộng đồng ${i + 1}: ${j.community.name}. ');
+        }
+        await SystemSettingsManager.instance.speakAndWait(sb.toString());
+        break;
+
+      case 'switch_community_tab':
+        await HapticFeedback.mediumImpact();
+        final indexVal = params['tab_index'] ?? params['index'];
+        int idx = 0;
+        if (indexVal is num) {
+          idx = indexVal.toInt();
+        } else if (indexVal != null) {
+          idx = int.tryParse(indexVal.toString()) ?? 0;
+        }
+        if (CommunityDetailScreen.activeSwitchTabHandler != null) {
+          CommunityDetailScreen.activeSwitchTabHandler!(idx);
+          final label = idx == 1 ? 'Đua top hội viên' : 'Lộ trình & Chặng nhiệm vụ';
+          await SystemSettingsManager.instance.speakAndWait('Đã chuyển sang tab $label.');
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở trang chi tiết cộng đồng để chuyển tab.');
+        }
+        break;
+
+      case 'read_current_roadmap':
+        await HapticFeedback.mediumImpact();
+        if (CommunityDetailScreen.activeReadCurrentRoadmapHandler != null) {
+          await CommunityDetailScreen.activeReadCurrentRoadmapHandler!();
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở chi tiết cộng đồng để xem lộ trình đang học.');
+        }
+        break;
+
+      case 'read_current_mission':
+        await HapticFeedback.mediumImpact();
+        if (CommunityDetailScreen.activeReadCurrentMissionHandler != null) {
+          await CommunityDetailScreen.activeReadCurrentMissionHandler!();
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở chi tiết cộng đồng để xem chặng bài học.');
+        }
+        break;
+
+      case 'play_current_mission':
+        await HapticFeedback.mediumImpact();
+        if (CommunityDetailScreen.activePlayMissionHandler != null) {
+          final res = await CommunityDetailScreen.activePlayMissionHandler!();
+          if (res['success'] == true) {
+            await SystemSettingsManager.instance.speakAndWait('Đang mở phát chặng bài học của bạn.');
+          } else {
+            await SystemSettingsManager.instance.speakAndWait(res['error']?.toString() ?? 'Không thể mở chặng bài học.');
+          }
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở chi tiết cộng đồng để phát chặng bài học.');
+        }
+        break;
+
+      case 'read_community_leaderboard_points':
+      case 'read_points_leaderboard':
+        await HapticFeedback.mediumImpact();
+        if (CommunityDetailScreen.activeReadLeaderboardHandler != null) {
+          await CommunityDetailScreen.activeReadLeaderboardHandler!('points');
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở chi tiết cộng đồng để xem bảng đóng góp XP.');
+        }
+        break;
+
+      case 'read_community_leaderboard_streak':
+      case 'read_streak_member_leaderboard':
+        await HapticFeedback.mediumImpact();
+        if (CommunityDetailScreen.activeReadLeaderboardHandler != null) {
+          await CommunityDetailScreen.activeReadLeaderboardHandler!('streak');
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở chi tiết cộng đồng để xem chuỗi điểm danh.');
+        }
+        break;
+
+      case 'check_in_current_community':
+        await HapticFeedback.mediumImpact();
+        if (CommunityDetailScreen.activeCheckInHandler != null) {
+          final res = await CommunityDetailScreen.activeCheckInHandler!();
+          if (res['success'] == true) {
+            await SystemSettingsManager.instance.speakAndWait('Đã điểm danh thành công cho cộng đồng này.');
+          } else {
+            await SystemSettingsManager.instance.speakAndWait(res['error']?.toString() ?? 'Không thể điểm danh lúc này.');
+          }
+        } else if (CommunityTab.activeCheckInHandler != null) {
+          await CommunityTab.activeCheckInHandler!();
+        } else {
+          await SystemSettingsManager.instance.speakAndWait('Vui lòng mở cộng đồng để thực hiện điểm danh.');
+        }
+        break;
+
       case 'filter_community_tier':
-      case 'filter_tier':
         final tier = params['tier']?.toString().trim() ?? 'Tất cả';
         if (CommunityTab.activeFilterTierHandler != null) {
           CommunityTab.activeFilterTierHandler!(tier);
@@ -2096,8 +3407,10 @@ class VoiceActionExecutor {
 
             final playlistLabel = (resolvedPlaylistName != null && resolvedPlaylistName.isNotEmpty) ? ' $resolvedPlaylistName' : '';
             await HapticFeedback.mediumImpact();
-            await SystemSettingsManager.instance.speakAndWait('Đã xóa bài ${targetLessonTitle ?? lessonName} khỏi danh sách phát$playlistLabel thành công.');
+            PlaylistDetailScreen.activeRemoveItemHandler?.call(targetLessonId);
+            PlaylistDetailScreen.activeRefreshHandler?.call();
             FavoriteTab.markDirty();
+            await SystemSettingsManager.instance.speakAndWait('Đã xóa bài ${targetLessonTitle ?? lessonName} khỏi danh sách phát$playlistLabel thành công.');
             return;
           } catch (e) {
             await HapticFeedback.vibrate();
@@ -2321,7 +3634,7 @@ class VoiceActionExecutor {
               return;
             }
           }
-          await SystemSettingsManager.instance.speakAndWait('Bạn chưa có bài học nghe dở nào.');
+          await SystemSettingsManager.instance.speakAndWait('Không tìm thấy audio để phát.');
         }
         break;
 
@@ -2512,52 +3825,107 @@ class VoiceActionExecutor {
 
   String _getScreenLocationDescription(Map<String, dynamic> payload) {
     final screen = payload['currentScreen']?.toString() ?? 'home_tab';
+    String locationText = 'Bạn đang ở Trang chủ.';
 
     if (screen == 'home_topic_modal' || HomeTab.isTopicModalOpen) {
-      return 'Bạn đang ở bảng chọn chủ đề bài học.';
-    }
-    if (screen == 'playlist_detail' || screen == 'playlist_detail_screen') {
+      locationText = 'Bạn đang ở bảng chọn chủ đề bài học.';
+    } else if (screen == 'playlist_detail' || screen == 'playlist_detail_screen') {
       final plName = payload['activePlaylistName']?.toString() ?? 'danh sách phát';
-      return 'Bạn đang ở màn hình chi tiết danh sách phát $plName.';
-    }
-    if (screen == 'favorite_tab' || screen == 'favorite') {
-      return 'Bạn đang ở trang Yêu thích.';
-    }
-    if (screen == 'history_tab' || screen == 'history') {
-      return 'Bạn đang ở trang Lịch sử nghe bài.';
-    }
-    if (screen == 'community_tab' || screen == 'community') {
-      return 'Bạn đang ở trang Cộng đồng.';
-    }
-    if (screen == 'channel_tab' || screen == 'channel' || screen == 'channel_detail_screen' || screen == 'creator_channel') {
+      locationText = 'Bạn đang ở màn hình chi tiết danh sách phát $plName.';
+    } else if (screen == 'favorite_tab' || screen == 'favorite') {
+      locationText = 'Bạn đang ở trang Yêu thích.';
+    } else if (screen == 'history_tab' || screen == 'history') {
+      locationText = 'Bạn đang ở trang Lịch sử nghe bài.';
+    } else if (screen == 'community_tab' || screen == 'community') {
+      locationText = 'Bạn đang ở trang Cộng đồng.';
+    } else if (screen == 'channel_tab' || screen == 'channel' || screen == 'channel_detail_screen' || screen == 'creator_channel') {
       final channelName = payload['channelName']?.toString() ?? 'tác giả';
-      return 'Bạn đang ở trang Kênh tác giả $channelName.';
-    }
-    if (screen == 'settings_tab' || screen == 'settings') {
-      return 'Bạn đang ở trang Cài đặt.';
-    }
-    if (screen == 'audio_screen' || screen == 'lesson_tab' || screen == '/lesson') {
+      locationText = 'Bạn đang ở trang Kênh tác giả $channelName.';
+    } else if (screen == 'settings_tab' || screen == 'settings') {
+      locationText = 'Bạn đang ở trang Cài đặt.';
+    } else if (screen == 'audio_screen' || screen == 'lesson_tab' || screen == '/lesson') {
       final active = payload['activePlayingLesson'];
       if (active is Map && active['title'] != null && active['title'].toString().isNotEmpty) {
-        return 'Bạn đang ở màn hình Đang phát audio bài giảng ${active['title']}.';
+        locationText = 'Bạn đang ở màn hình Đang phát audio bài giảng ${active['title']}.';
+      } else {
+        locationText = 'Bạn đang ở màn hình Đang phát audio bài giảng.';
       }
-      return 'Bạn đang ở màn hình Đang phát audio bài giảng.';
-    }
-    if (screen == 'community_audio_screen' || screen == 'community_roadmap_lesson') {
+    } else if (screen == 'community_audio_screen' || screen == 'community_roadmap_lesson') {
       final active = payload['activePlayingLesson'];
       if (active is Map && active['title'] != null && active['title'].toString().isNotEmpty) {
-        return 'Bạn đang ở màn hình Đang phát audio chặng nhiệm vụ cộng đồng ${active['title']}.';
+        locationText = 'Bạn đang ở màn hình Đang phát audio chặng nhiệm vụ cộng đồng ${active['title']}.';
+      } else {
+        locationText = 'Bạn đang ở màn hình Đang phát audio chặng nhiệm vụ cộng đồng.';
       }
-      return 'Bạn đang ở màn hình Đang phát audio chặng nhiệm vụ cộng đồng.';
-    }
-    if (screen == 'search_tab' || screen == 'search') {
+    } else if (screen == 'search_tab' || screen == 'search') {
       final query = payload['searchQuery']?.toString();
       if (query != null && query.isNotEmpty) {
-        return 'Bạn đang ở trang Kết quả tìm kiếm cho từ khóa "$query".';
+        locationText = 'Bạn đang ở trang Kết quả tìm kiếm cho từ khóa "$query".';
+      } else {
+        locationText = 'Bạn đang ở trang Tìm kiếm bài học.';
       }
-      return 'Bạn đang ở trang Tìm kiếm bài học.';
     }
-    return 'Bạn đang ở Trang chủ.';
+
+    final scrollInfo = AppContextCollector.instance.getScrollPositionDescription();
+    return '$locationText $scrollInfo';
+  }
+
+  /// Đọc chi tiết danh sách tất cả các bài học đang hiển thị trên màn hình
+  String _readVisibleItemsDescription(Map<String, dynamic> payload, {String mode = 'default'}) {
+    final titles = (payload['visibleAudioTitles'] as List?)
+        ?.map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toList() ?? [];
+
+    if (titles.isEmpty) {
+      return 'Hiện tại không có bài học nào đang hiển thị trên màn hình.';
+    }
+
+    final sb = StringBuffer();
+    final total = titles.length;
+
+    // 1. Chế độ đọc tiếp các bài còn lại (Remaining / Next items)
+    if (mode == 'remaining') {
+      final startIndex = AppContextCollector.instance.lastReadAudioIndex;
+      if (startIndex >= total) {
+        return 'Bạn đã nghe hết toàn bộ danh sách $total bài học rồi. Bạn có thể nói "mở bài số 1" đến "mở bài số $total" để phát bài.';
+      }
+
+      final remainingCount = total - startIndex;
+      sb.write('Đọc tiếp $remainingCount bài học còn lại từ bài số ${startIndex + 1}: ');
+      for (int i = startIndex; i < total; i++) {
+        sb.write('Bài số ${i + 1}: ${titles[i]}. ');
+      }
+      AppContextCollector.instance.lastReadAudioIndex = total;
+      return sb.toString();
+    }
+
+    // 2. Chế độ đọc toàn bộ (All items)
+    if (mode == 'all') {
+      sb.write('Danh sách có tất cả $total bài học trên màn hình. ');
+      for (int i = 0; i < total; i++) {
+        sb.write('Bài số ${i + 1}: ${titles[i]}. ');
+      }
+      AppContextCollector.instance.lastReadAudioIndex = total;
+      return sb.toString();
+    }
+
+    // 3. Chế độ mặc định (Default Mode)
+    sb.write('Hiện có tất cả $total bài học trên màn hình. ');
+    if (total <= 8) {
+      for (int i = 0; i < total; i++) {
+        sb.write('Bài số ${i + 1}: ${titles[i]}. ');
+      }
+      AppContextCollector.instance.lastReadAudioIndex = total;
+    } else {
+      for (int i = 0; i < 6; i++) {
+        sb.write('Bài số ${i + 1}: ${titles[i]}. ');
+      }
+      final remaining = total - 6;
+      AppContextCollector.instance.lastReadAudioIndex = 6;
+      sb.write('Và còn $remaining bài học khác bên dưới. Bạn có thể nói "đọc tiếp" để nghe các bài còn lại, hoặc nói "mở bài số 1" đến "mở bài số $total" để nghe.');
+    }
+    return sb.toString();
   }
 
   String _readScreenInfoDescription(Map<String, dynamic> payload) {
@@ -2570,7 +3938,7 @@ class VoiceActionExecutor {
           .map((t) => t['name']?.toString() ?? '')
           .where((n) => n.isNotEmpty && n != 'Tất cả')
           .toList();
-      return 'Bảng chọn chủ đề đang hiển thị các chủ đề gồm: Đề xuất dành cho bạn, ${names.take(5).join(", ")}.';
+      return 'Bảng chọn chủ đề đang hiển thị tổng cộng ${names.length + 1} lựa chọn gồm: Đề xuất dành cho bạn, ${names.join(", ")}.';
     }
 
     if (screen == 'playlist_detail' || screen == 'playlist_detail_screen') {
@@ -2579,15 +3947,19 @@ class VoiceActionExecutor {
       sb.write('Màn hình chi tiết danh sách phát $plName. ');
       if (items != null && items.isNotEmpty) {
         final titles = items.map((i) => (i['title'] ?? i['lesson_title'] ?? i['name'] ?? '').toString()).where((t) => t.isNotEmpty).toList();
-        sb.write('Đang hiển thị tổng cộng ${items.length} bài học gồm: ${titles.take(5).join(", ")}.');
+        if (titles.length <= 6) {
+          sb.write('Đang hiển thị tất cả ${items.length} bài học gồm: ${titles.join(", ")}.');
+        } else {
+          sb.write('Đang hiển thị ${items.length} bài học. 6 bài đầu gồm: ${titles.take(6).join(", ")}, và còn ${titles.length - 6} bài học khác bên dưới.');
+        }
       } else {
         sb.write('Danh sách phát này hiện chưa có bài học nào.');
       }
       return sb.toString();
     }
 
-    if (screen == 'favorite_tab' || screen == 'favorite') {
-      sb.write('Giao diện Yêu thích. ');
+    if (screen == 'favorite_tab' || screen == 'favorite' || screen == 'playlist_tab') {
+      sb.write('Giao diện Yêu thích và Danh sách phát. ');
       final customPlaylists = (payload['visiblePlaylists'] as List?)
           ?.where((p) => p['isDefaultFavorite'] != true && (p['name'] ?? '').toString().toLowerCase() != 'bài học yêu thích')
           .map((p) => (p['name'] ?? '').toString())
@@ -2595,9 +3967,9 @@ class VoiceActionExecutor {
           .toList() ?? [];
 
       if (customPlaylists.isNotEmpty) {
-        sb.write('Hiện đang hiển thị ${customPlaylists.length} danh sách phát gồm: ${customPlaylists.join(", ")}.');
+        sb.write('Hiện đang hiển thị danh sách phát Yêu thích mặc định và ${customPlaylists.length} danh sách phát riêng gồm: ${customPlaylists.join(", ")}.');
       } else {
-        sb.write('Bạn chưa có danh sách phát riêng nào.');
+        sb.write('Hiện đang hiển thị danh sách phát Yêu thích mặc định. Bạn có thể ra lệnh "tạo danh sách phát mới [tên]" để tạo thêm.');
       }
       return sb.toString();
     }
@@ -2607,7 +3979,11 @@ class VoiceActionExecutor {
       final history = payload['recentHistory'] as List?;
       if (history != null && history.isNotEmpty) {
         final titles = history.map((h) => (h['title'] ?? '').toString()).where((t) => t.isNotEmpty).toList();
-        sb.write(' Hiện đang hiển thị ${history.length} bài đã nghe. Bài mới nhất là "${titles.first}". Các bài tiếp theo gồm: ${titles.skip(1).take(4).join(", ")}.');
+        if (titles.length <= 6) {
+          sb.write(' Hiện đang hiển thị tất cả ${history.length} bài đã nghe gồm: ${titles.join(", ")}.');
+        } else {
+          sb.write(' Hiện đang hiển thị ${history.length} bài đã nghe. Bài mới nhất là "${titles.first}". 5 bài tiếp theo gồm: ${titles.skip(1).take(5).join(", ")}, và còn ${titles.length - 6} bài cũ hơn bên dưới.');
+        }
       } else {
         sb.write(' Lịch sử nghe của bạn hiện đang trống.');
       }
@@ -2618,7 +3994,11 @@ class VoiceActionExecutor {
       sb.write('Giao diện Cộng đồng. ');
       final titles = payload['visibleAudioTitles'] as List?;
       if (titles != null && titles.isNotEmpty) {
-        sb.write('Các nhóm cộng đồng thi đua đang hiển thị gồm: ${titles.take(4).join(", ")}.');
+        if (titles.length <= 6) {
+          sb.write('Các nhóm cộng đồng thi đua đang hiển thị gồm: ${titles.join(", ")}.');
+        } else {
+          sb.write('Đang hiển thị ${titles.length} cộng đồng thi đua. 6 nhóm đầu gồm: ${titles.take(6).join(", ")}, và còn ${titles.length - 6} nhóm khác bên dưới.');
+        }
       } else {
         sb.write('Chưa có danh sách cộng đồng nào hiển thị.');
       }
@@ -2656,7 +4036,11 @@ class VoiceActionExecutor {
         sb.write('Giao diện Kết quả tìm kiếm cho từ khóa "$query": ');
         final titles = payload['visibleAudioTitles'] as List?;
         if (titles != null && titles.isNotEmpty) {
-          sb.write('Các bài giảng audio hiển thị gồm: ${titles.take(4).join(", ")}.');
+          if (titles.length <= 6) {
+            sb.write('Các bài giảng audio hiển thị gồm: ${titles.join(", ")}.');
+          } else {
+            sb.write('Đang hiển thị ${titles.length} bài giảng audio. 6 bài đầu gồm: ${titles.take(6).join(", ")}, và còn ${titles.length - 6} bài khác bên dưới.');
+          }
         } else {
           sb.write('Không có bài giảng audio nào phù hợp.');
         }
@@ -2683,9 +4067,17 @@ class VoiceActionExecutor {
       sb.write('$itemIdx. Thẻ Bài học đang nghe dở bài "${activeLesson['title']}". ');
       itemIdx++;
     }
-    final titles = payload['visibleAudioTitles'] as List?;
-    if (titles != null && titles.isNotEmpty) {
-      sb.write('$itemIdx. Các thẻ bài học gợi ý đang hiển thị trên màn hình gồm: ${titles.take(4).join(", ")}.');
+    final titles = (payload['visibleAudioTitles'] as List?)
+        ?.map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toList() ?? [];
+
+    if (titles.isNotEmpty) {
+      if (titles.length <= 5) {
+        sb.write('$itemIdx. Danh sách gồm ${titles.length} bài học: ${titles.map((t) => '"$t"').join(", ")}.');
+      } else {
+        sb.write('$itemIdx. Danh sách hiện có ${titles.length} bài học. 5 bài đầu gồm: ${titles.take(5).map((t) => '"$t"').join(", ")}, và còn ${titles.length - 5} bài khác bên dưới.');
+      }
     } else {
       sb.write('$itemIdx. Danh sách các bài học gợi ý.');
     }

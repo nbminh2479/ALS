@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:als_mobile/accessibility/app_context_collector.dart';
 import '../../../config/routes/app_routes.dart';
@@ -13,11 +12,19 @@ import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_navigator.dart';
 import '../channel/channel_tab.dart';
 import '../history/history_tab.dart';
+import '../onboarding/interactive_onboarding_screen.dart';
 
 import '../../../accessibility/system_settings_manager.dart';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
+
+  static void clearProfileCache() {
+    _SettingsTabState._cachedFullName = null;
+    _SettingsTabState._cachedEmail = null;
+    _SettingsTabState._cachedAvatarUrl = null;
+    _SettingsTabState._cachedUserId = null;
+  }
 
   static void Function(String newName)? activeRenameHandler;
 
@@ -37,17 +44,15 @@ class _SettingsTabState extends State<SettingsTab>
   static const Color _cardBorder = Color(0xFFE5E3ED);
   static const Color _textDark = Color(0xFF111827);
 
-  static const String _prefSpeechRateKey = 'pref_ai_speech_rate';
-  static const String _prefAiVoiceEnabledKey = 'pref_ai_voice_enabled';
-
   static String? _cachedFullName;
   static String? _cachedEmail;
   static String? _cachedAvatarUrl;
+  static String? _cachedUserId;
 
-  String _fullName = _cachedFullName ?? 'Người dùng';
-  String _email = _cachedEmail ?? '';
-  String? _avatarUrl = _cachedAvatarUrl;
-  bool _isProfileLoading = _cachedFullName == null;
+  String _fullName = (_cachedUserId == SupabaseService.currentUserId ? _cachedFullName : null) ?? 'Người dùng';
+  String _email = (_cachedUserId == SupabaseService.currentUserId ? _cachedEmail : null) ?? '';
+  String? _avatarUrl = _cachedUserId == SupabaseService.currentUserId ? _cachedAvatarUrl : null;
+  bool _isProfileLoading = _cachedFullName == null || _cachedUserId != SupabaseService.currentUserId;
 
   bool _isAiVoiceEnabled = SystemSettingsManager.instance.isAiVoiceEnabled;
   bool _showFloatingMic = SystemSettingsManager.instance.showFloatingMic;
@@ -56,15 +61,26 @@ class _SettingsTabState extends State<SettingsTab>
 
   final List<double> _speechRateOptions = [0.75, 1.0, 1.25, 1.5, 2.0];
 
+  void _syncSettingsContext() {
+    AppContextCollector.instance.setCurrentTabScreen('settings_tab');
+    AppContextCollector.instance.setVisiblePlaylists([]);
+    AppContextCollector.instance.setVisibleAudioItems([]);
+    if (_fullName.isNotEmpty) {
+      AppContextCollector.instance.setUserProfileName(_fullName);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _syncSettingsContext();
     SettingsTab.activeRenameHandler = (newName) {
       _cachedFullName = newName;
       if (mounted) {
         setState(() {
           _fullName = newName;
         });
+        _syncSettingsContext();
       }
     };
     SystemSettingsManager.instance.addListener(_onSettingsManagerChanged);
@@ -148,8 +164,14 @@ class _SettingsTabState extends State<SettingsTab>
   Future<void> _loadUserProfile() async {
     final userId = SupabaseService.currentUserId;
     if (userId == null) {
+      _cachedFullName = null;
+      _cachedEmail = null;
+      _cachedAvatarUrl = null;
       if (mounted) {
         setState(() {
+          _fullName = 'Khách vãng lai';
+          _email = 'Chế độ nghe tự do (Chưa đăng nhập)';
+          _avatarUrl = null;
           _isProfileLoading = false;
         });
       }
@@ -178,6 +200,7 @@ class _SettingsTabState extends State<SettingsTab>
         _cachedFullName = _fullName;
         _cachedEmail = _email;
         _cachedAvatarUrl = _avatarUrl;
+        _cachedUserId = userId;
         _isProfileLoading = false;
         AppContextCollector.instance.setUserProfileName(_fullName);
       });
@@ -387,9 +410,19 @@ class _SettingsTabState extends State<SettingsTab>
     );
   }
 
+  void _openOnboarding() {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const InteractiveOnboardingScreen(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    _syncSettingsContext();
 
     return Scaffold(
       backgroundColor: _surfaceBg,
@@ -445,32 +478,62 @@ class _SettingsTabState extends State<SettingsTab>
                                       ),
                                     ),
                                     const SizedBox(width: 8),
-                                    Semantics(
-                                      button: true,
-                                      label: 'Đổi tên tài khoản',
-                                      hint: 'Chạm đúp để chỉnh sửa tên hiển thị',
-                                      child: OutlinedButton.icon(
-                                        onPressed: _showRenameDialog,
-                                        icon: const Icon(Icons.edit_rounded, size: 16, color: _textDark),
-                                        label: Text(
-                                          'Đổi tên',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.bold,
-                                            color: _textDark,
+                                    if (SupabaseService.currentUserId == null)
+                                      Semantics(
+                                        button: true,
+                                        label: 'Đăng nhập tài khoản Google',
+                                        hint: 'Chạm hai lần để đăng nhập',
+                                        child: ElevatedButton.icon(
+                                          onPressed: () => Navigator.of(context).pushNamed(AppRoutes.login),
+                                          icon: const Icon(Icons.login_rounded, size: 16, color: _textDark),
+                                          label: Text(
+                                            'Đăng nhập',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.bold,
+                                              color: _textDark,
+                                            ),
+                                          ),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: const Color(0xFFFACC15),
+                                            foregroundColor: _textDark,
+                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                            minimumSize: Size.zero,
+                                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                            elevation: 0,
                                           ),
                                         ),
-                                        style: OutlinedButton.styleFrom(
-                                          side: const BorderSide(color: _cardBorder),
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                          minimumSize: Size.zero,
-                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(10),
+                                      )
+                                    else
+                                      Semantics(
+                                        button: true,
+                                        label: 'Đổi tên tài khoản',
+                                        hint: 'Chạm đúp để chỉnh sửa tên hiển thị',
+                                        child: OutlinedButton.icon(
+                                          onPressed: _showRenameDialog,
+                                          icon: const Icon(Icons.edit_rounded, size: 16, color: _textDark),
+                                          label: Text(
+                                            'Đổi tên',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.bold,
+                                              color: _textDark,
+                                            ),
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            side: const BorderSide(color: _cardBorder),
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                            minimumSize: Size.zero,
+                                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
                                   ],
                                 ),
                                 const SizedBox(height: 6),
@@ -592,6 +655,64 @@ class _SettingsTabState extends State<SettingsTab>
                                 const SizedBox(height: 2),
                                 Text(
                                   'Xem lại các bài giảng đã nghe gần đây',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    color: Colors.grey.shade600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(Icons.chevron_right_rounded, size: 24, color: Colors.grey.shade400),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // CARD: Hướng dẫn sử dụng ứng dụng (Phát lại hướng dẫn tương tác lần đầu)
+              _buildCardContainer(
+                child: Semantics(
+                  button: true,
+                  label: 'Hướng dẫn sử dụng ứng dụng',
+                  hint: 'Chạm hai lần để phát lại toàn bộ hướng dẫn tương tác cho người mới bắt đầu',
+                  child: InkWell(
+                    onTap: _openOnboarding,
+                    borderRadius: BorderRadius.circular(14),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF0FDF4),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.auto_stories_rounded,
+                              color: Color(0xFF16A34A),
+                              size: 26,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Hướng dẫn sử dụng',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: _textDark,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Phát lại hướng dẫn tương tác cho người mới',
                                   style: GoogleFonts.inter(
                                     fontSize: 13,
                                     color: Colors.grey.shade600,
@@ -770,13 +891,16 @@ class _SettingsTabState extends State<SettingsTab>
               const SizedBox(height: 12),
 
               // CARD 4: Đăng xuất An toàn
+              // CARD CUỐI: Đăng xuất tài khoản hoặc Đăng nhập Google (nếu là Khách)
               _buildCardContainer(
                 child: Semantics(
                   button: true,
-                  label: 'Đăng xuất tài khoản',
-                  hint: 'Chạm đúp để đăng xuất khỏi ứng dụng',
+                  label: SupabaseService.currentUserId == null ? 'Đăng nhập tài khoản Google' : 'Đăng xuất tài khoản',
+                  hint: SupabaseService.currentUserId == null ? 'Chạm đúp để đăng nhập' : 'Chạm đúp để đăng xuất khỏi ứng dụng',
                   child: InkWell(
-                    onTap: _confirmLogout,
+                    onTap: SupabaseService.currentUserId == null
+                        ? () => Navigator.of(context).pushNamed(AppRoutes.login)
+                        : _confirmLogout,
                     borderRadius: BorderRadius.circular(14),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -785,30 +909,30 @@ class _SettingsTabState extends State<SettingsTab>
                           Container(
                             padding: const EdgeInsets.all(11),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFFEE2E2),
+                              color: SupabaseService.currentUserId == null ? const Color(0xFFFEF3C7) : const Color(0xFFFEE2E2),
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            child: const Icon(
-                              Icons.logout_rounded,
-                              color: Color(0xFFDC2626),
+                            child: Icon(
+                              SupabaseService.currentUserId == null ? Icons.login_rounded : Icons.logout_rounded,
+                              color: SupabaseService.currentUserId == null ? const Color(0xFFD97706) : const Color(0xFFDC2626),
                               size: 26,
                             ),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Text(
-                              'Đăng xuất tài khoản',
+                              SupabaseService.currentUserId == null ? 'Đăng nhập tài khoản Google' : 'Đăng xuất tài khoản',
                               style: GoogleFonts.inter(
                                 fontSize: 17,
                                 fontWeight: FontWeight.bold,
-                                color: const Color(0xFFDC2626),
+                                color: SupabaseService.currentUserId == null ? const Color(0xFFD97706) : const Color(0xFFDC2626),
                               ),
                             ),
                           ),
-                          const Icon(
+                          Icon(
                             Icons.arrow_forward_ios_rounded,
                             size: 18,
-                            color: Color(0xFFDC2626),
+                            color: SupabaseService.currentUserId == null ? const Color(0xFFD97706) : const Color(0xFFDC2626),
                           ),
                         ],
                       ),

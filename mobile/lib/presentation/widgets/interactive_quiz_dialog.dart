@@ -36,9 +36,6 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
   bool _isAnswered = false;
   bool _isCorrect = false;
 
-  Timer? _autoSkipTimer;
-  int _autoSkipCountdown = 30;
-
   static const Color _yellowAccent = Color(0xFFFACC15);
   static const Color _amberDark = Color(0xFFD97706);
   static const Color _textDark = Color(0xFF111827);
@@ -62,7 +59,11 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
       }
     };
     _syncQuizContext();
-    _loadSettingsAndSpeak();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _loadSettingsAndSpeak();
+      }
+    });
   }
 
   void _syncQuizContext() {
@@ -80,7 +81,6 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
       'questionText': widget.question.questionText,
       'options': optionsList,
       'allowSkip': widget.allowSkip,
-      'autoSkipCountdown': _autoSkipCountdown,
       'isAnswered': _isAnswered,
       'isCorrect': _isCorrect,
     });
@@ -92,69 +92,45 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
     InteractiveQuizDialog.activeQuizReadHandler = null;
     InteractiveQuizDialog.activeQuizSkipHandler = null;
     AppContextCollector.instance.setActiveQuiz(null);
-    _autoSkipTimer?.cancel();
-    SystemSettingsManager.instance.stop();
+    if (!_isAnswered) {
+      SystemSettingsManager.instance.stop();
+    }
     super.dispose();
   }
 
   Future<void> _loadSettingsAndSpeak() async {
     if (SystemSettingsManager.instance.isAiVoiceEnabled) {
       final StringBuffer sb = StringBuffer();
-      sb.write('Câu hỏi: ${widget.question.questionText}. Các đáp án: ');
+      if (widget.allowSkip) {
+        sb.write('Câu hỏi này có thể bỏ qua, bấm dấu X để bỏ qua. ');
+      } else {
+        sb.write('Đây là câu hỏi bắt buộc, vui lòng chọn đáp án đúng để tiếp tục nghe bài học. ');
+      }
+
+      sb.write('Nội dung câu hỏi: ${widget.question.questionText}. Các đáp án: ');
       final prefixLabels = ['A', 'B', 'C', 'D', 'E', 'F'];
       for (int i = 0; i < widget.question.options.length; i++) {
         final prefix = i < prefixLabels.length ? prefixLabels[i] : '${i + 1}';
         sb.write('Đáp án $prefix: ${widget.question.options[i]}. ');
       }
 
-      if (widget.allowSkip) {
-        sb.write('Bạn có thể chọn 1 đáp án hoặc nhấn bỏ qua.');
-      } else {
-        sb.write('Đây là câu hỏi bắt buộc, vui lòng chọn 1 đáp án để tiếp tục nghe bài học.');
-      }
-
       await SystemSettingsManager.instance.speak(sb.toString());
     } else {
       // Nếu tắt giọng đọc AI riêng, sử dụng thông báo Semantics trợ năng mặc định
-      final skipHint = widget.allowSkip
-          ? 'Bạn có thể chọn 1 đáp án hoặc bấm bỏ qua.'
-          : 'Đây là câu hỏi bắt buộc, vui lòng chọn 1 đáp án để tiếp tục nghe bài học.';
+      final prefixIntro = widget.allowSkip
+          ? 'Câu hỏi này có thể bỏ qua, bấm dấu X để bỏ qua. '
+          : 'Đây là câu hỏi bắt buộc. ';
 
       SemanticsService.announce(
-        'Có câu hỏi kiểm tra: ${widget.question.questionText}. $skipHint',
+        '$prefixIntro Nội dung câu hỏi: ${widget.question.questionText}.',
         TextDirection.ltr,
       );
     }
-
-    // Bắt đầu đếm ngược tự động bỏ qua sau 30s nếu allowSkip = true
-    if (widget.allowSkip) {
-      _startAutoSkipTimer();
-    }
-  }
-
-  void _startAutoSkipTimer() {
-    _autoSkipTimer?.cancel();
-    _autoSkipCountdown = 30;
-    _autoSkipTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted) return;
-      if (_isAnswered) {
-        timer.cancel();
-        return;
-      }
-      setState(() {
-        _autoSkipCountdown--;
-      });
-      if (_autoSkipCountdown <= 0) {
-        timer.cancel();
-        _handleSkip();
-      }
-    });
   }
 
   void _handleOptionTap(int index) async {
     if (_isAnswered) return;
 
-    _autoSkipTimer?.cancel();
     final correctIdx = widget.question.correctOptionIndex;
     final isCorrect = index == correctIdx;
 
@@ -172,12 +148,6 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
         ? 'Chính xác!'
         : 'Chưa chính xác. Đáp án đúng là $correctText.';
 
-    if (SystemSettingsManager.instance.isAiVoiceEnabled) {
-      await SystemSettingsManager.instance.speak(resultSpeech);
-    } else {
-      SemanticsService.announce(resultSpeech, TextDirection.ltr);
-    }
-
     if (isCorrect) {
       HapticFeedback.mediumImpact();
     } else {
@@ -186,18 +156,21 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
 
     widget.onSubmitted(index, isCorrect);
 
-    // Chờ 1.5 giây để học viên nghe xong phản hồi rồi chuyển tiếp
-    Timer(const Duration(milliseconds: 1500), () {
-      if (mounted) {
-        Navigator.of(context).pop();
-      }
-    });
+    if (SystemSettingsManager.instance.isAiVoiceEnabled) {
+      await SystemSettingsManager.instance.speakAndWait(resultSpeech);
+    } else {
+      SemanticsService.announce(resultSpeech, TextDirection.ltr);
+      await Future.delayed(const Duration(milliseconds: 1500));
+    }
+
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
   }
 
   void _handleSkip() async {
     if (!widget.allowSkip) return;
 
-    _autoSkipTimer?.cancel();
     HapticFeedback.mediumImpact();
 
     if (SystemSettingsManager.instance.isAiVoiceEnabled) {
@@ -241,44 +214,116 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Header: Tiêu đề & Nút Bỏ qua (chỉ khi allowSkip = true)
+              // Header: Tiêu đề, Trạng thái & Nút Dấu X Bỏ qua
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Semantics(
-                    header: true,
-                    container: true,
-                    label: 'Câu hỏi kiểm tra bài học: ${widget.question.questionText}',
-                    hint: widget.allowSkip ? 'Có thể bỏ qua câu hỏi này' : 'Đây là câu hỏi bắt buộc',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.help_outline_rounded, color: _amberDark, size: 24),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Câu hỏi kiểm tra',
-                          style: GoogleFonts.inter(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
-                            color: _amberDark,
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      container: true,
+                      label: 'Câu hỏi kiểm tra bài học: ${widget.question.questionText}',
+                      hint: widget.allowSkip ? 'Có thể bỏ qua câu hỏi này' : 'Đây là câu hỏi bắt buộc',
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(Icons.help_outline_rounded, color: _amberDark, size: 22),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Câu hỏi kiểm tra',
+                                  style: GoogleFonts.inter(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                    color: _amberDark,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                if (widget.allowSkip)
+                                  Text(
+                                    '⚡ Bấm dấu X để bỏ qua',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: const Color(0xFF059669),
+                                    ),
+                                  )
+                                else
+                                  Text(
+                                    '⚠️ Bắt buộc chọn đáp án',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.red.shade700,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   if (widget.allowSkip)
                     Semantics(
                       button: true,
-                      label: 'Bỏ qua câu hỏi ($_autoSkipCountdown giây)',
-                      child: TextButton.icon(
-                        onPressed: _handleSkip,
-                        icon: const Icon(Icons.close_rounded, color: Colors.grey, size: 20),
-                        label: Text(
-                          'Bỏ qua ($_autoSkipCountdown s)',
-                          style: GoogleFonts.inter(
-                            fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade700,
-                            fontSize: 13,
+                      label: 'Dấu X: Bỏ qua câu hỏi ngay lập tức',
+                      hint: 'Chạm để đóng và bỏ qua câu hỏi này',
+                      child: Material(
+                        color: Colors.grey.shade100,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: _handleSkip,
+                          child: Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.grey.shade300, width: 1),
+                            ),
+                            child: const Icon(
+                              Icons.close_rounded,
+                              color: Colors.black87,
+                              size: 22,
+                            ),
                           ),
+                        ),
+                      ),
+                    )
+                  else
+                    Semantics(
+                      label: 'Khóa: Đây là câu hỏi bắt buộc trả lời',
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF1F2),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFFECDD3)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.lock_rounded, size: 14, color: Color(0xFFBE123C)),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Bắt buộc',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: const Color(0xFFBE123C),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -351,7 +396,7 @@ class _InteractiveQuizDialogState extends State<InteractiveQuizDialog> {
                           boxShadow: [
                             if (isSelected)
                               BoxShadow(
-                                color: borderColor.withOpacity(0.2),
+                                color: borderColor.withValues(alpha: 0.2),
                                 blurRadius: 6,
                                 offset: const Offset(0, 2),
                               ),

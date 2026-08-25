@@ -1,12 +1,11 @@
 import 'package:flutter/foundation.dart';
 import '../core/services/voice_command_service.dart';
-import 'app_context_collector.dart';
 
-/// Bộ xử lý phân tích và khớp luật lệnh giọng nói ngoại tuyến siêu tốc (Edge / On-Device Rule Matcher).
+/// Bộ xử lý phân tích và khớp luật lệnh giọng nói đơn giản (Mở các giao diện ứng dụng & Điều khiển cơ bản).
 ///
-/// Xử lý ngay lập tức trên máy các câu lệnh phổ biến (tìm kiếm, mở tab, điều khiển phát audio, phát lại bài cũ,
-/// tua, tăng/giảm tốc độ, chọn đáp án trắc nghiệm, kênh theo dõi, bình luận, gợi ý, playlist) với độ trễ <1ms.
-/// Nếu câu nói mang tính phức tạp, hỏi đáp (QA) hoặc cần hiểu ngữ cảnh sâu thì trả về `null` để gửi sang LLM.
+/// Chỉ xử lý cục bộ trên thiết bị các lệnh điều hướng/mở giao diện, điều khiển phát cơ bản và cuộn trang với độ trễ <1ms.
+/// Tất cả các câu lệnh phức tạp, tua thời gian, đổi tốc độ, đọc nội dung, làm trắc nghiệm, tìm kiếm chi tiết hoặc hỏi đáp
+/// sẽ trả về `null` để chuyển sang Gemini AI Agent Server xử lý linh hoạt và chính xác.
 class LocalVoiceRuleMatcher {
   LocalVoiceRuleMatcher._();
 
@@ -38,8 +37,8 @@ class LocalVoiceRuleMatcher {
     return str.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
-  /// Khớp câu lệnh văn bản với các luật cứng trên máy.
-  /// Trả về [VoiceAssistantResult] nếu khớp luật, hoặc `null` nếu cần gửi lên Gemini LLM.
+  /// Khớp câu lệnh đơn giản (Mở giao diện & Điều khiển cơ bản).
+  /// Trả về [VoiceAssistantResult] nếu là lệnh hợp lệ, hoặc `null` để gửi sang Gemini LLM.
   static VoiceAssistantResult? match(
     String rawText, {
     Map<String, dynamic>? contextPayload,
@@ -47,57 +46,67 @@ class LocalVoiceRuleMatcher {
     final norm = normalize(rawText);
     if (norm.isEmpty) return null;
 
-    debugPrint('⚡ [LocalVoiceRuleMatcher] Evaluating: "$norm" (raw: "$rawText")');
+    debugPrint('⚡ [LocalVoiceRuleMatcher] Evaluating simple command: "$norm" (raw: "$rawText")');
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 0. TÌM KIẾM BÀI HỌC (SEARCH INTENT - ƯU TIÊN HÀNG ĐẦU ĐỂ KHÔNG BỊ TRÙNG TỪ CỦA LUẬT KHÁC)
+    // 0. TÌM KIẾM CỤC BỘ (LOCAL SEARCH - Xử lý trực tiếp trên máy <1ms không qua AI)
     // ─────────────────────────────────────────────────────────────────────────
+    if (_matchesExact(norm, [
+      'xoa tim kiem', 'huy tim kiem', 'bo tim kiem', 'xoa tim', 'huy tim',
+      'dong tim kiem', 'thoat tim kiem', 'xoa bo loc', 'huy bo loc',
+    ])) {
+      return _buildResult(
+        intent: 'clear_search',
+        parameters: {},
+        speechResponse: 'Đã xóa từ khóa tìm kiếm và quay về trang chủ.',
+        transcript: rawText,
+      );
+    }
 
-    final searchMatch = RegExp(
-      r'^(toi muon tim kiem|toi muon tim|tim kiem cho toi|tim cho toi|tim kiem giup toi|tim giup toi|tim kiem bai hoc|tim kiem bai|tim kiem audio|tim kiem|tim bai hoc|tim bai|tim audio|tra cuu|search|tim)\s+(.+)$',
-    ).firstMatch(norm);
+    if (norm.startsWith('tim kiem') ||
+        norm.startsWith('tim bai') ||
+        norm.startsWith('tim chu de') ||
+        norm.startsWith('tim kenh') ||
+        norm.startsWith('tim audio') ||
+        norm.startsWith('toi muon tim') ||
+        norm.startsWith('cho toi tim') ||
+        norm.startsWith('hay tim') ||
+        norm.startsWith('giup toi tim') ||
+        norm.startsWith('search') ||
+        norm.startsWith('tra cuu') ||
+        (norm.startsWith('tim ') && !norm.startsWith('tim hieu') && !norm.startsWith('tim thay') && !norm.startsWith('tim toi'))) {
+      final cleanNorm = norm
+          .replaceFirst(RegExp(r'^(toi muon |cho toi |hay |giup toi )?'), '')
+          .replaceFirst(RegExp(r'^(tim kiem |tim |search |tra cuu )'), '')
+          .replaceFirst(RegExp(r'^(bai hoc |bai |chu de |kenh |audio |tac gia |ve )'), '')
+          .trim();
 
-    if (searchMatch != null) {
-      final matchedPrefix = searchMatch.group(1)!;
-      final normQuery = searchMatch.group(2)?.trim() ?? '';
+      if (cleanNorm.isNotEmpty) {
+        String finalQuery = cleanNorm;
+        final rawMatch = RegExp(
+          r'^(?:tôi muốn\s+|cho tôi\s+|hãy\s+|giúp tôi\s+)?(?:tìm kiếm\s+|tìm\s+|search\s+|tra cứu\s+)(?:bài học\s+|bài\s+|chủ đề\s+|kênh\s+|audio\s+|tác giả\s+|về\s+)?(.*)$',
+          caseSensitive: false,
+        ).firstMatch(rawText.trim());
 
-      // Bóc tách query nguyên bản có dấu tiếng Việt từ câu nói gốc của người dùng
-      final prefixWordCount = matchedPrefix.trim().split(RegExp(r'\s+')).length;
-      final rawWords = rawText.trim().split(RegExp(r'\s+'));
-      String rawQuery = '';
-      if (rawWords.length > prefixWordCount) {
-        rawQuery = rawWords.sublist(prefixWordCount).join(' ').trim();
-      } else {
-        rawQuery = normQuery;
-      }
+        final extractedRaw = rawMatch?.group(1)?.trim();
+        if (extractedRaw != null && extractedRaw.isNotEmpty) {
+          finalQuery = extractedRaw;
+        }
 
-      // Loại trừ các trường hợp tìm kiếm từ khóa hệ thống tab (ví dụ: 'tìm kiếm chủ đề', 'tìm cài đặt')
-      if (normQuery.isNotEmpty &&
-          ![
-            'chu de',
-            'cong dong',
-            'yeu thich',
-            'lich su',
-            'cai dat',
-            'thong bao',
-            'ho so',
-            'tai khoan',
-          ].contains(normQuery)) {
-        final displayQuery = rawQuery.isNotEmpty ? rawQuery : normQuery;
         return _buildResult(
           intent: 'search',
-          parameters: {'query': displayQuery},
-          speechResponse: 'Đang tìm kiếm bài học "$displayQuery".',
+          parameters: {'query': finalQuery},
+          speechResponse: 'Đang tìm kiếm bài học "$finalQuery".',
           transcript: rawText,
         );
       }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 1. ĐIỀU HƯỚNG TAB CHÍNH VÀ MÀN HÌNH HỆ THỐNG
+    // 1. MỞ CÁC TAB VÀ MÀN HÌNH CHÍNH (SCREEN NAVIGATION)
     // ─────────────────────────────────────────────────────────────────────────
 
-    // 1.1 Về Trang chủ
+    // 1.1 Mở Trang chủ
     if (_matchesPhrase(norm, [
       'trang chu', 've trang chu', 'mo trang chu', 'vao trang chu',
       'quay ve trang chu', 'chuyen den trang chu', 'chuyen sang trang chu',
@@ -112,30 +121,338 @@ class LocalVoiceRuleMatcher {
       );
     }
 
-    // 1.2 Mở Cộng đồng
-    if (_matchesPhrase(norm, [
-      'cong dong', 'mo cong dong', 'vao cong dong', 'chuyen den cong dong',
-      'chuyen sang cong dong', 'tab cong dong', 'trang cong dong',
-      'kham pha cong dong', 'hoi vien', 'mo hoi vien', 'vao hoi vien',
-    ]) || _matchesExact(norm, ['mo cong', 'vao cong', 'sang cong', 'cong dong'])) {
-      return _buildResult(
-        intent: 'navigate',
-        parameters: {'target': 'community_tab'},
-        speechResponse: 'Đã chuyển đến trang cộng đồng.',
-        transcript: rawText,
-      );
-    }
-
-    // 1.3 Mở Danh sách Yêu thích
-    if (_matchesPhrase(norm, [
-      'yeu thich', 'mo yeu thich', 'vao yeu thich', 'danh sach yeu thich',
-      'bai hoc yeu thich', 'tab yeu thich', 'bai da thich', 'mo danh sach yeu thich',
-      'chuyen den yeu thich', 'xem yeu thich',
-    ]) || _matchesExact(norm, ['mo yeu', 'vao yeu', 'danh sach yeu', 'yeu thich'])) {
+    // 1.2 Mở Bài học yêu thích (Chỉ khớp khi yêu cầu mở màn hình/tab Yêu thích)
+    if (!norm.startsWith('an ') &&
+        !norm.startsWith('bam ') &&
+        !norm.startsWith('bo ') &&
+        !norm.startsWith('huy ') &&
+        !norm.startsWith('them ') &&
+        !norm.startsWith('luu ') &&
+        !norm.startsWith('xoa ') &&
+        !norm.contains('bai nay') &&
+        !norm.contains('bai hoc nay') &&
+        !norm.contains('audio nay') &&
+        !norm.contains('khoi yeu thich') &&
+        !norm.contains('vao yeu thich') &&
+        (_matchesPhrase(norm, [
+          'mo trang yeu thich', 'vao trang yeu thich', 'chuyen sang yeu thich',
+          'chuyen sang trang yeu thich', 'chuyen sang tab yeu thich',
+          'chuyen den yeu thich', 'chuyen den trang yeu thich', 'chuyen den tab yeu thich',
+          'mo tab yeu thich', 'vao tab yeu thich', 'xem trang yeu thich',
+          'mo danh sach yeu thich', 'xem danh sach yeu thich', 'danh sach bai hoc yeu thich',
+          'tab yeu thich', 'trang yeu thich', 'mo bai hoc yeu thich',
+        ]) || _matchesExact(norm, ['mo yeu thich', 'vao yeu thich', 'xem yeu thich', 'mo yeu', 'vao yeu', 'danh sach yeu']))) {
       return _buildResult(
         intent: 'navigate',
         parameters: {'target': 'favorite_tab'},
         speechResponse: 'Đã chuyển đến danh sách yêu thích.',
+        transcript: rawText,
+      );
+    }
+
+    // 1.2.1 Thêm / Bật Yêu thích bài học đang phát (Thích bài học, Thả tim)
+    if (_matchesPhrase(norm, [
+      'an yeu thich', 'bam yeu thich', 'them vao yeu thich', 'them vao danh sach yeu thich',
+      'them vao bai hoc yeu thich', 'them yeu thich', 'yeu thich bai nay', 'yeu thich bai hoc nay',
+      'yeu thich audio nay', 'yeu thich bai', 'thich bai nay', 'thich bai hoc nay',
+      'thich audio nay', 'thich bai', 'tha tim', 'an tim', 'bam tim', 'tim bai nay',
+      'an nut yeu thich', 'bam nut yeu thich', 'cho vao yeu thich', 'yeu thich'
+    ]) && !norm.startsWith('bo ') && !norm.startsWith('huy ') && !norm.startsWith('xoa ') &&
+       !_matchesPhrase(norm, ['mo ', 'vao ', 'xem ', 'chuyen den', 'chuyen sang', 'trang yeu thich', 'tab yeu thich', 'danh sach yeu thich'])) {
+      return _buildResult(
+        intent: 'add_favorite',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.2.2 Bỏ / Hủy Yêu thích bài học đang phát (Bỏ thích, Bỏ tim)
+    if (_matchesPhrase(norm, [
+      'bo yeu thich', 'huy yeu thich', 'xoa khoi yeu thich', 'bo yeu thich bai nay',
+      'bo yeu thich bai hoc nay', 'bo thich', 'huy thich', 'bo thich bai nay',
+      'bo thich bai hoc nay', 'bo tim', 'huy tim', 'xoa tim', 'bo yeu thich audio',
+      'khong thich', 'bo tim bai nay', 'an bo yeu thich', 'bam bo yeu thich'
+    ])) {
+      return _buildResult(
+        intent: 'remove_favorite',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.1 Ấn / mở một cộng đồng cụ thể (ƯU TIÊN XỬ LÝ TRƯỚC LỆNH CHUYỂN TRANG CHUNG)
+    if ((norm.startsWith('mo cong dong') || norm.startsWith('vao cong dong') || norm.startsWith('an vao cong dong') || norm.startsWith('an cong dong') || norm.startsWith('xem cong dong') || norm.startsWith('mo nhom') || norm.startsWith('vao nhom')) &&
+        !norm.contains('cai dat') && !norm.contains('thiet lap') &&
+        (RegExp(r'(\d+|nhat|hai|ba|tu|nam|sau|bay|tam|chin|muoi|dau tien|da tham gia|kham pha)').hasMatch(norm) || norm.split(' ').length > 3)) {
+      final onlyJoined = norm.contains('da tham gia') || norm.contains('cua toi');
+      final matchIndex = RegExp(r'(cong dong|nhom)?\s*(thu|so)?\s*(\d+|nhat|hai|ba|tu|nam|sau|bay|tam|chin|muoi|dau tien)').firstMatch(norm);
+      int? idx;
+      if (matchIndex != null) {
+        idx = _parseIndexFromWord(matchIndex.group(3) ?? '1');
+      }
+      String commName = norm
+          .replaceAll('mo cong dong da tham gia', '')
+          .replaceAll('mo cong dong trong phan kham pha', '')
+          .replaceAll('mo cong dong kham pha', '')
+          .replaceAll('mo cong dong', '')
+          .replaceAll('vao cong dong da tham gia', '')
+          .replaceAll('vao cong dong kham pha', '')
+          .replaceAll('vao cong dong', '')
+          .replaceAll('an vao cong dong da tham gia', '')
+          .replaceAll('an vao cong dong kham pha', '')
+          .replaceAll('an vao cong dong', '')
+          .replaceAll('an cong dong', '')
+          .replaceAll('xem cong dong', '')
+          .replaceAll('da tham gia', '')
+          .replaceAll('kham pha', '')
+          .trim();
+      return _buildResult(
+        intent: 'open_community',
+        parameters: {
+          if (idx != null && idx >= 0) 'index': idx,
+          if (commName.isNotEmpty) 'name': commName,
+          'only_joined': onlyJoined,
+        },
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.2 Gia nhập cộng đồng thi đua
+    if (norm.startsWith('gia nhap') || norm.startsWith('tham gia') || norm.contains('gia nhap cong dong') || norm.contains('tham gia cong dong')) {
+      final matchIndex = RegExp(r'(cong dong|nhom)?\s*(thu|so)?\s*(\d+|nhat|hai|ba|tu|nam)').firstMatch(norm);
+      int? idx;
+      if (matchIndex != null) {
+        idx = _parseIndexFromWord(matchIndex.group(3) ?? '1');
+      }
+      String commName = norm
+          .replaceAll('gia nhap cong dong', '')
+          .replaceAll('gia nhap nhom', '')
+          .replaceAll('gia nhap', '')
+          .replaceAll('tham gia cong dong', '')
+          .replaceAll('tham gia nhom', '')
+          .replaceAll('tham gia', '')
+          .trim();
+      return _buildResult(
+        intent: 'join_community',
+        parameters: {
+          if (idx != null && idx >= 0) 'index': idx,
+          if (commName.isNotEmpty) 'community_name': commName,
+        },
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.3 Rời khỏi cộng đồng thi đua
+    if (norm.startsWith('roi khoi') || norm.startsWith('roi cong dong') || norm.startsWith('thoat khoi cong dong') || norm.startsWith('roi nhom')) {
+      final matchIndex = RegExp(r'(cong dong|nhom)?\s*(thu|so)?\s*(\d+|nhat|hai|ba|tu|nam)').firstMatch(norm);
+      int? idx;
+      if (matchIndex != null) {
+        idx = _parseIndexFromWord(matchIndex.group(3) ?? '1');
+      }
+      String commName = norm
+          .replaceAll('roi khoi cong dong', '')
+          .replaceAll('roi khoi nhom', '')
+          .replaceAll('roi khoi', '')
+          .replaceAll('roi cong dong', '')
+          .replaceAll('roi nhom', '')
+          .replaceAll('roi', '')
+          .trim();
+      return _buildResult(
+        intent: 'leave_community',
+        parameters: {
+          if (idx != null && idx >= 0) 'index': idx,
+          if (commName.isNotEmpty) 'community_name': commName,
+        },
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.4 Điểm danh cộng đồng
+    if (norm.contains('diem danh trong cong dong') || norm.contains('diem danh cong dong nay') || norm.contains('an diem danh trong cong dong')) {
+      return _buildResult(
+        intent: 'check_in_current_community',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+    if (norm.contains('diem danh') || norm.contains('diemdanh') || norm.contains('an diem') || norm.contains('bam diem') || norm.contains('nhan diem')) {
+      return _buildResult(
+        intent: 'check_in_community',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.4.1 Chuyển tab Lộ trình vs Đua top hội viên
+    if (norm.contains('lo trinh') && (norm.contains('chuyen') || norm.contains('mo') || norm.contains('tab') || norm.contains('xem'))) {
+      return _buildResult(
+        intent: 'switch_community_tab',
+        parameters: {'tab_index': 0},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+    if ((norm.contains('dua top') || norm.contains('top hoi vien')) && (norm.contains('chuyen') || norm.contains('mo') || norm.contains('tab') || norm.contains('xem'))) {
+      return _buildResult(
+        intent: 'switch_community_tab',
+        parameters: {'tab_index': 1},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.4.2 Đọc lộ trình / chặng đang học
+    if (norm.contains('lo trinh') && (norm.contains('dang hoc') || norm.contains('toi dang hoc')) && (norm.contains('doc') || norm.contains('xem'))) {
+      return _buildResult(
+        intent: 'read_current_roadmap',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+    if ((norm.contains('bai') || norm.contains('chang')) && (norm.contains('dang hoc') || norm.contains('toi dang hoc')) && (norm.contains('doc') || norm.contains('xem'))) {
+      return _buildResult(
+        intent: 'read_current_mission',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.4.3 Phát / Học tiếp chặng đang học trong cộng đồng
+    if ((norm.contains('phat') || norm.contains('an vao') || norm.contains('tiep tuc') || norm.contains('hoc tiep')) &&
+        (norm.contains('chang dang hoc') || norm.contains('bai dang hoc') || norm.contains('chang') || norm.contains('nhiem vu'))) {
+      return _buildResult(
+        intent: 'play_current_mission',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.4.4 Đọc BXH Đóng góp XP vs Chuỗi điểm danh trong chi tiết cộng đồng
+    if (norm.contains('dong gop') || norm.contains('dong gop xp')) {
+      return _buildResult(
+        intent: 'read_community_leaderboard_points',
+        parameters: {'sort_by': 'points'},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+    if (norm.contains('chuoi diem danh') || norm.contains('chuoi ngay')) {
+      return _buildResult(
+        intent: 'read_community_leaderboard_streak',
+        parameters: {'sort_by': 'streak'},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.4.5 Báo cáo bài học audio
+    if (norm.contains('bao cao') && (norm.contains('bai hoc') || norm.contains('audio') || norm.contains('bai nghe'))) {
+      final matchIndex = RegExp(r'\b(ly do|thu|so)\s*(\d+|nhat|hai|ba|tu|bon|nam|sau|bay)\b').firstMatch(norm);
+      int? idx;
+      if (matchIndex != null) {
+        idx = _parse1BasedIndexFromWord(matchIndex.group(2) ?? '1');
+      }
+      return _buildResult(
+        intent: 'report_audio',
+        parameters: {
+          if (idx != null && idx >= 1) 'index': idx,
+        },
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.4.6 Báo cáo cộng đồng
+    if (norm.contains('bao cao') && (norm.contains('cong dong') || norm.contains('nhom'))) {
+      final matchIndex = RegExp(r'\b(ly do|thu|so)\s*(\d+|nhat|hai|ba|tu|bon|nam|sau|bay)\b').firstMatch(norm);
+      int? idx;
+      if (matchIndex != null) {
+        idx = _parse1BasedIndexFromWord(matchIndex.group(2) ?? '1');
+      }
+      return _buildResult(
+        intent: 'report_community',
+        parameters: {
+          if (idx != null && idx >= 1) 'index': idx,
+        },
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.4.7 Chọn / gửi lý do báo cáo (Bài học, Cộng đồng, Bình luận)
+    if (norm.startsWith('chon ly do') || norm.startsWith('ly do ') || norm.startsWith('bao cao ly do') || norm.contains('chon ly do thu')) {
+      final matchIndex = RegExp(r'\b(ly do|thu|so)?\s*(\d+|nhat|hai|ba|tu|bon|nam|sau|bay)\b').firstMatch(norm);
+      int? idx;
+      if (matchIndex != null) {
+        idx = _parse1BasedIndexFromWord(matchIndex.group(2) ?? '1');
+      }
+      String reasonText = norm
+          .replaceAll('chon ly do thu', '')
+          .replaceAll('chon ly do so', '')
+          .replaceAll('chon ly do', '')
+          .replaceAll('bao cao ly do', '')
+          .replaceAll('ly do', '')
+          .trim();
+      return _buildResult(
+        intent: 'select_report_reason',
+        parameters: {
+          if (idx != null && idx >= 1) 'index': idx,
+          if (reasonText.isNotEmpty) 'reason': reasonText,
+        },
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.5 Đọc danh sách cộng đồng phần khám phá
+    if ((norm.contains('kham pha') || norm.contains('dang hien thi')) && (norm.contains('doc') || norm.contains('xem')) && norm.contains('cong dong')) {
+      return _buildResult(
+        intent: 'read_discovery_communities',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.6 Đọc BXH top cộng đồng
+    if ((norm.contains('bxh') || norm.contains('bang xep hang') || norm.contains('top')) && norm.contains('cong dong')) {
+      return _buildResult(
+        intent: 'read_community_leaderboard',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3.7 Đọc BXH chuỗi ngày (Streak)
+    if ((norm.contains('bxh') || norm.contains('bang xep hang') || norm.contains('top')) && (norm.contains('chuoi') || norm.contains('streak') || norm.contains('diem danh'))) {
+      return _buildResult(
+        intent: 'read_streak_leaderboard',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.3 Mở Trang Cộng đồng (CHỈ KHỚP LỆNH MỞ TAB/CHUYỂN MÀN HÌNH TỔNG QUÁT)
+    if (_matchesPhrase(norm, [
+      'mo trang cong dong', 'chuyen den cong dong', 'chuyen sang cong dong',
+      'mo tab cong dong', 'quay ve cong dong', 've trang cong dong',
+    ]) || _matchesExact(norm, ['mo cong dong', 'vao cong dong', 'tab cong dong', 'trang cong dong', 'mo hoi vien', 'vao hoi vien', 'mo cong', 'vao cong', 'sang cong', 'cong dong'])) {
+      return _buildResult(
+        intent: 'navigate',
+        parameters: {'target': 'community_tab'},
+        speechResponse: 'Đã chuyển đến trang cộng đồng.',
         transcript: rawText,
       );
     }
@@ -153,12 +470,38 @@ class LocalVoiceRuleMatcher {
       );
     }
 
-    // 1.5 Mở Lịch sử nghe
+    // 1.4.1 Mở / Phát lại Hướng dẫn sử dụng tương tác (Interactive Onboarding)
     if (_matchesPhrase(norm, [
-      'lich su', 'lich su nghe', 'mo lich su', 'xem lich su',
-      'nhat ky nghe', 'mo nhat ky nghe', 'cac bai da nghe', 'bai da nghe',
-      'chuyen den lich su',
-    ]) || _matchesExact(norm, ['mo lich', 'xem lich', 'lich su'])) {
+      'huong dan', 'huong dan su dung', 'phat huong dan', 'mo huong dan',
+      'mo huong dan su dung', 'xem huong dan', 'xem huong dan su dung',
+      'huong dan lan dau', 'phat lai huong dan', 'mo lai huong dan',
+      'xem lai huong dan', 'bat huong dan', 'bat lai huong dan',
+      'huong dan app', 'huong dan ung dung', 'cach dung app', 'cach su dung app',
+      'cach su dung ung dung', 'tro giup su dung', 'onboarding', 'huong dan tuong tac',
+    ]) || _matchesExact(norm, [
+      'huong dan', 'mo huong dan', 'xem huong dan', 'huong dan su dung', 'cach dung app',
+    ])) {
+      return _buildResult(
+        intent: 'open_onboarding',
+        parameters: {'target': 'onboarding'},
+        speechResponse: 'Đang mở lại hướng dẫn sử dụng ứng dụng.',
+        transcript: rawText,
+      );
+    }
+
+    // 1.5 Mở Lịch sử nghe (ƯU TIÊN LỆNH MỞ / CHUYỂN TRANG / XEM LỊCH SỬ)
+    if (_matchesPhrase(norm, [
+      'mo lich su', 'mo trang lich su', 'mo tab lich su', 'mo nhat ky', 'mo nhat ky nghe',
+      'vao lich su', 'vao trang lich su', 'vao tab lich su', 'vao nhat ky', 'vao nhat ky nghe',
+      'xem lich su', 'xem trang lich su', 'xem tab lich su', 'xem nhat ky', 'xem nhat ky nghe',
+      'chuyen sang lich su', 'chuyen sang trang lich su', 'chuyen sang tab lich su',
+      'chuyen den lich su', 'chuyen den trang lich su', 'chuyen den tab lich su',
+      'chuyen toi lich su', 'chuyen toi trang lich su', 'chuyen toi tab lich su',
+      've trang lich su', 've tab lich su', 'quay ve lich su',
+      'trang lich su', 'tab lich su', 'trang lich su nghe', 'tab lich su nghe',
+    ]) || _matchesExact(norm, [
+      'mo lich', 'xem lich', 'vao lich', 'lich su', 'lich su nghe', 'nhat ky nghe', 'nhat ky',
+    ])) {
       return _buildResult(
         intent: 'navigate',
         parameters: {'target': 'history_tab'},
@@ -167,49 +510,125 @@ class LocalVoiceRuleMatcher {
       );
     }
 
-    // 1.6 Mở Thông báo
-    if (_matchesPhrase(norm, [
-      'thong bao', 'mo thong bao', 'xem thong bao', 'hop thu thong bao',
-      'danh sach thong bao',
-    ])) {
+    // 1.5.0 Đọc thông tin bài học [tên / thứ tự] trong lịch sử nghe hoặc trên màn hình
+    if ((norm.startsWith('doc thong tin') || norm.startsWith('xem thong tin') || norm.contains('thong tin bai')) &&
+        !norm.contains('tai khoan') && !norm.contains('ca nhan')) {
+      final matchIndex = RegExp(r'(bai|bai hoc|bai thu|bai so)?\s*(\d+|nhat|hai|ba|tu|nam|cuoi)').firstMatch(norm);
+      int? idx;
+      if (matchIndex != null) {
+        idx = _parseIndexFromWord(matchIndex.group(2) ?? '1');
+      }
+      String lessonName = '';
+      final nameMatch = RegExp(r'(?:bai|bai hoc|audio)\s*(.*)$').firstMatch(norm);
+      if (nameMatch != null) {
+        lessonName = nameMatch.group(1)?.replaceAll('trong lich su', '').replaceAll('nghe', '').trim() ?? '';
+      }
+
       return _buildResult(
-        intent: 'navigate',
-        parameters: {'target': 'notification_tab'},
-        speechResponse: 'Đã mở trang thông báo.',
+        intent: 'read_history_item_info',
+        parameters: {
+          if (idx != null) 'index': idx >= 0 ? idx : 0,
+          if (lessonName.isNotEmpty) 'lesson_name': lessonName,
+        },
+        speechResponse: '',
         transcript: rawText,
       );
     }
 
-    // 1.7 Mở Hồ sơ / Tài khoản cá nhân
-    if (_matchesPhrase(norm, [
-      'ho so', 'tai khoan', 'trang ca nhan', 'thong tin ca nhan',
-      'mo ho so', 'mo tai khoan', 'xem tai khoan', 'xem ho so',
-      'mo trang ca nhan',
-    ])) {
+    // 1.5.1 Phát bài học Audio [tên bài / số thứ tự] (Ưu tiên phát bài học theo tên hoặc số thứ tự)
+    if ((norm.startsWith('phat ') || norm.startsWith('bat ') || norm.startsWith('nghe bai ') || norm.startsWith('mo bai ') ||
+        norm.startsWith('nghe ') || norm.startsWith('cho nghe ') ||
+        (norm.contains('lich su') && (norm.contains('bai thu') || norm.contains('bai so') || norm.contains('bai dau') || norm.contains('bai cuoi') || norm.contains('bai vua nghe')))) &&
+        !norm.startsWith('doc ') && !norm.startsWith('xoa ') &&
+        !norm.contains('thong bao') &&
+        !norm.contains('giong ai') &&
+        !norm.contains('phan hoi') &&
+        !norm.contains('mic') &&
+        !norm.contains('cai dat') &&
+        !norm.contains('lo trinh') &&
+        !norm.contains('giong doc') &&
+        !norm.contains('giong noi') &&
+        !norm.contains('huong dan') &&
+        !norm.contains('danh sach phat') &&
+        !norm.contains('playlist') &&
+        !norm.contains('kenh') &&
+        !_matchesPhrase(norm, ['mo trang', 'mo tab', 'vao trang', 'vao tab', 'mo ung dung'])) {
+      
+      // Kiểm tra xem có phải lệnh chọn số thứ tự rõ ràng không (ví dụ: "mở bài số 1", "phát bài thứ 2", "nghe bài 3")
+      final explicitIndexMatch = RegExp(r'^(?:phat|bat|nghe bai|mo bai|nghe|cho nghe)\s*(?:bai hoc|bai|audio)?\s*(?:so|thu)\s*(\d+|nhat|hai|ba|tu|bon|nam|sau|bay|tam|chin|muoi|dau|cuoi)$').firstMatch(norm) ??
+          RegExp(r'^(?:phat|bat|nghe bai|mo bai|nghe|cho nghe)\s*(?:bai hoc|bai|audio)\s*(\d+)$').firstMatch(norm);
+
+      int? idx;
+      if (explicitIndexMatch != null) {
+        idx = _parseIndexFromWord(explicitIndexMatch.group(1) ?? '1');
+      }
+
+      String lessonName = '';
+      if (idx == null) {
+        final nameMatch = RegExp(r'^(?:phat|bat|nghe bai|mo bai|nghe|cho nghe)\s*(?:bai hoc|bai|audio)?\s*(.*)$').firstMatch(norm);
+        if (nameMatch != null) {
+          lessonName = nameMatch.group(1)?.replaceAll('trong lich su', '').replaceAll('nghe', '').trim() ?? '';
+        }
+      }
+
+      String rawLessonName = lessonName;
+      if (idx == null && lessonName.isNotEmpty) {
+        final rawNameMatch = RegExp(r'^(?:phát|bật|nghe bài|mở bài|nghe|cho nghe)\s*(?:bài học|bài|audio)?\s*(.*)$', caseSensitive: false).firstMatch(rawText.trim());
+        if (rawNameMatch != null) {
+          final extracted = rawNameMatch.group(1)?.trim();
+          if (extracted != null && extracted.isNotEmpty) {
+            rawLessonName = extracted;
+          }
+        }
+      }
+
+      // Nếu không có tên bài và không có index (ví dụ chỉ nói "phát", "nghe"), bỏ qua để các rule khác xử lý
+      if (idx == null && rawLessonName.isEmpty) {
+        return null;
+      }
+
       return _buildResult(
-        intent: 'navigate',
-        parameters: {'target': 'profile_tab'},
-        speechResponse: 'Đã mở trang hồ sơ cá nhân.',
+        intent: 'play_lesson',
+        parameters: {
+          if (idx != null) 'index': idx >= 0 ? idx : 0,
+          if (rawLessonName.isNotEmpty) 'lesson_name': rawLessonName,
+        },
+        speechResponse: '',
         transcript: rawText,
       );
     }
 
-    // 1.8 Quay lại / Trở về trước / Đóng trang
-    if (_matchesPhrase(norm, [
-      'quay lai', 'tro ve', 'quay ra', 'tro lai', 'dong lai',
-      'dong man hinh', 'dong trang', 'thoat trang', 'quay ve truoc',
-      'lui lai', 'quay lai trang truoc', 'tro ve truoc', 'quay ve',
-      'dong tab',
-    ]) || _matchesExact(norm, ['quay lai', 'tro ve', 'dong', 'quay ra', 'lui'])) {
+    // 1.5.2 Đọc danh sách lịch sử nghe theo mốc ngày / gần đây
+    if ((norm.startsWith('doc lich su') || norm.startsWith('doc danh sach lich su') || norm.contains('da nghe gi') || norm.contains('da nghe nhung gi') ||
+        ((norm.contains('lich su') || norm.contains('da nghe') || norm.contains('nhat ky')) && (norm.contains('hom nay') || norm.contains('hom qua') || norm.contains('ngay')))) &&
+        !norm.contains('thong tin bai') && !norm.contains('bai thu') && !norm.contains('bai so') &&
+        !norm.startsWith('phat ') && !norm.startsWith('bat ') && !norm.startsWith('xoa ')) {
+      String dateQuery = '';
+      if (norm.contains('hom nay')) {
+        dateQuery = 'hôm nay';
+      } else if (norm.contains('hom qua')) {
+        dateQuery = 'hôm qua';
+      } else {
+        final dateMatch = RegExp(r'(\d{1,2}\s*(thang|\/|\-)\s*\d{1,2}(\s*(nam|\/|\-)\s*\d{2,4})?|\d{1,2}\s*thang\s*\d{1,2})').firstMatch(norm);
+        if (dateMatch != null) {
+          dateQuery = dateMatch.group(0) ?? '';
+        } else {
+          final singleNumMatch = RegExp(r'ngay\s*(\d{1,2})').firstMatch(norm);
+          if (singleNumMatch != null) {
+            dateQuery = singleNumMatch.group(0) ?? '';
+          }
+        }
+      }
+
       return _buildResult(
-        intent: 'go_back',
-        parameters: {'target': 'back'},
-        speechResponse: 'Đã quay về giao diện trước.',
+        intent: 'read_history_by_date',
+        parameters: {'date_query': dateQuery},
+        speechResponse: '',
         transcript: rawText,
       );
     }
 
-    // 1.9 Mở Kênh theo dõi / Kênh nội dung / Kênh yêu thích
+    // 1.6 Mở Kênh theo dõi / Kênh nội dung
     if (_matchesPhrase(norm, [
       'kenh theo doi', 'mo kenh theo doi', 'vao kenh theo doi', 'xem kenh theo doi',
       'danh sach kenh theo doi', 'cac kenh theo doi', 'kenh yeu thich', 'mo kenh yeu thich',
@@ -227,12 +646,453 @@ class LocalVoiceRuleMatcher {
       );
     }
 
-    // 1.10 Mở Danh sách phát (Playlist)
-    if (_matchesPhrase(norm, [
-      'danh sach phat', 'mo danh sach phat', 'vao danh sach phat', 'xem danh sach phat',
-      'danh sach phat cua toi', 'cac danh sach phat', 'playlist', 'mo playlist',
-      'xem playlist', 'vao playlist',
+    // 1.7 Mở Hồ sơ / Cài đặt / Trang cá nhân (CHỈ KHỚP LỆNH MỞ/CHUYỂN TRANG)
+    if (_matchesExact(norm, [
+      'mo ho so', 'mo tai khoan', 'xem tai khoan', 'xem ho so',
+      'mo trang ca nhan', 'den trang ca nhan', 'mo cai dat', 'chuyen sang cai dat',
+      'trang ca nhan', 'tab ca nhan', 'mo tab ca nhan',
     ])) {
+      return _buildResult(
+        intent: 'navigate',
+        parameters: {'target': 'profile_tab'},
+        speechResponse: 'Đã mở trang hồ sơ cá nhân.',
+        transcript: rawText,
+      );
+    }
+
+    // 1.7.1 Đọc thông tin tài khoản
+    if (_matchesPhrase(norm, [
+      'doc thong tin tai khoan', 'doc thong tin ca nhan', 'thong tin tai khoan',
+      'thong tin ca nhan', 'doc ho so', 'thong tin tai khoan cua toi',
+      'ho so cua toi', 'doc ten tai khoan', 'doc email tai khoan',
+    ])) {
+      return _buildResult(
+        intent: 'read_account_info',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.7.2 Đổi tên tài khoản
+    if (norm.startsWith('doi ten') || norm.startsWith('doi ten tai khoan') || norm.startsWith('doi ten nguoi dung')) {
+      final match = RegExp(r'^(doi ten|doi ten tai khoan|doi ten nguoi dung)\s*(thanh)?\s*(.*)$').firstMatch(norm);
+      if (match != null) {
+        final normName = match.group(3)?.trim() ?? '';
+        String rawName = '';
+        if (normName.isNotEmpty) {
+          final rawWords = rawText.trim().split(RegExp(r'\s+'));
+          final thanhIdx = rawWords.indexWhere((w) => normalize(w) == 'thanh');
+          if (thanhIdx >= 0 && thanhIdx < rawWords.length - 1) {
+            rawName = rawWords.sublist(thanhIdx + 1).join(' ').trim();
+          } else {
+            final tenIdx = rawWords.indexWhere((w) => normalize(w) == 'ten');
+            if (tenIdx >= 0 && tenIdx < rawWords.length - 1) {
+              rawName = rawWords.sublist(tenIdx + 1).join(' ').trim();
+            } else {
+              rawName = normName;
+            }
+          }
+        }
+        return _buildResult(
+          intent: 'rename_account',
+          parameters: {'name': rawName.isNotEmpty ? rawName : normName},
+          speechResponse: '',
+          transcript: rawText,
+        );
+      }
+    }
+
+    // 1.7.3 Đăng xuất tài khoản
+    if (_matchesPhrase(norm, [
+      'dang xuat tai khoan', 'dang xuat', 'thoat tai khoan',
+      'dang xuat khoi ung dung', 'thoat khoi ung dung', 'dang xuat nick',
+    ])) {
+      return _buildResult(
+        intent: 'logout',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.8 Cài đặt ứng dụng: Bật / Tắt thông báo bài học & lộ trình, Giọng AI, Mic AI
+    if (_matchesPhrase(norm, [
+      'bat thong bao bai hoc va lo trinh', 'bat thong bao va lo trinh', 'bat phan hoi thong bao va lo trinh',
+      'bat phan hoi thong bao', 'bat hoi thong bao va lo trinh', 'bat hoi thong bao',
+      'bat thong bao bai hoc', 'bat thong bao lo trinh', 'bat thong bao',
+      'mo thong bao va lo trinh', 'mo thong bao bai hoc va lo trinh', 'mo thong bao bai hoc',
+      'mo thong bao lo trinh', 'mo thong bao ung dung', 'bat thong bao ung dung',
+    ])) {
+      return _buildResult(
+        intent: 'adjust_setting',
+        parameters: {'setting': 'notifications', 'value': true},
+        speechResponse: 'Đã bật thông báo bài học và lộ trình.',
+        transcript: rawText,
+      );
+    }
+    if (_matchesPhrase(norm, [
+      'tat thong bao bai hoc va lo trinh', 'tat thong bao va lo trinh', 'tat phan hoi thong bao va lo trinh',
+      'tat phan hoi thong bao', 'tat hoi thong bao va lo trinh', 'tat hoi thong bao',
+      'tat thong bao bai hoc', 'tat thong bao lo trinh', 'tat thong bao',
+      'dong thong bao va lo trinh', 'dong thong bao bai hoc va lo trinh', 'dong thong bao bai hoc',
+      'dong thong bao lo trinh', 'dong thong bao', 'dong thong bao ung dung', 'tat thong bao ung dung',
+    ])) {
+      return _buildResult(
+        intent: 'adjust_setting',
+        parameters: {'setting': 'notifications', 'value': false},
+        speechResponse: 'Đã tắt thông báo bài học và lộ trình.',
+        transcript: rawText,
+      );
+    }
+
+    if (_matchesPhrase(norm, [
+      'bat giong ai phan hoi', 'bat phan hoi bang giong ai', 'bat phan hoi giong ai', 'bat phan hoi giong',
+      'bat giong ai', 'bat phan hoi ai', 'bat giong doc ai', 'bat giong noi ai',
+      'mo phan hoi giong ai', 'mo phan hoi ai', 'mo giong ai', 'bat am thanh ai',
+      'mo giong doc ai', 'mo giong noi ai', 'bat giong doc', 'bat giong noi',
+    ])) {
+      return _buildResult(
+        intent: 'adjust_setting',
+        parameters: {'setting': 'ai_voice', 'value': true},
+        speechResponse: 'Đã bật phản hồi bằng giọng AI.',
+        transcript: rawText,
+      );
+    }
+    if (_matchesPhrase(norm, [
+      'tat giong ai phan hoi', 'tat phan hoi bang giong ai', 'tat phan hoi giong ai', 'tat phan hoi giong',
+      'tat giong ai', 'tat phan hoi ai', 'tat giong doc ai', 'tat giong noi ai',
+      'dong phan hoi giong ai', 'dong phan hoi ai', 'dong giong ai', 'tat am thanh ai',
+      'dong giong doc ai', 'dong giong noi ai', 'tat giong doc', 'tat giong noi',
+    ])) {
+      return _buildResult(
+        intent: 'adjust_setting',
+        parameters: {'setting': 'ai_voice', 'value': false},
+        speechResponse: 'Đã tắt phản hồi bằng giọng AI.',
+        transcript: rawText,
+      );
+    }
+
+    if (_matchesPhrase(norm, [
+      'bat nut mic ai', 'bat nut mic', 'bat mic noi', 'bat mic ai', 'bat mic',
+      'mo nut mic ai', 'mo nut mic', 'mo mic ai', 'mo mic', 'mo mic noi',
+    ])) {
+      return _buildResult(
+        intent: 'adjust_setting',
+        parameters: {'setting': 'floating_mic', 'value': true},
+        speechResponse: 'Đã bật nút Mic AI trên thanh điều hướng.',
+        transcript: rawText,
+      );
+    }
+    if (_matchesPhrase(norm, [
+      'tat nut mic ai', 'tat nut mic', 'tat mic noi', 'tat mic ai', 'tat mic',
+      'dong nut mic ai', 'dong nut mic', 'dong mic ai', 'dong mic', 'an nut mic', 'an mic',
+    ])) {
+      return _buildResult(
+        intent: 'adjust_setting',
+        parameters: {'setting': 'floating_mic', 'value': false},
+        speechResponse: 'Đã tắt nút Mic AI trên thanh điều hướng.',
+        transcript: rawText,
+      );
+    }
+
+    // 1.8.1 Đọc tất cả thông báo chưa đọc
+    if ((norm.contains('thong bao') || norm.contains('doc ')) && norm.contains('chua doc')) {
+      return _buildResult(
+        intent: 'read_unread_notifications',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.8.2 Đánh dấu tất cả thông báo thành đã đọc
+    if (norm.contains('danh dau') && (norm.contains('da doc') || norm.contains('thong bao'))) {
+      return _buildResult(
+        intent: 'mark_all_notifications_read',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.8.3 Xóa tất cả thông báo
+    if ((norm.startsWith('xoa ') || norm.contains('xoa tat ca') || norm.contains('xoa het') || norm.contains('xoa sach')) && norm.contains('thong bao')) {
+      return _buildResult(
+        intent: 'clear_all_notifications',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.8.4 Đọc thông báo thứ N / đầu tiên / thứ hai / thứ ba
+    if (norm.contains('thong bao') &&
+        (norm.startsWith('doc ') || norm.startsWith('xem ') || norm.contains('dau tien') || norm.contains('thu ') || norm.contains('so ')) &&
+        RegExp(r'(dau tien|thu nhat|thu hai|thu ba|thu tu|thu nam|thu \d+|so \d+|\d+)').hasMatch(norm)) {
+      final matchIndex = RegExp(r'(thong bao thu|thong bao so|thong bao)?\s*(\d+|dau tien|nhat|hai|ba|tu|nam)').firstMatch(norm);
+      int idx = 0;
+      if (matchIndex != null) {
+        idx = _parseIndexFromWord(matchIndex.group(2) ?? '1');
+      }
+      return _buildResult(
+        intent: 'read_notification_index',
+        parameters: {'index': idx >= 0 ? idx : 0},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.8.5 Đọc danh sách thông báo
+    if ((norm.startsWith('doc tat ca thong bao') || norm.startsWith('doc danh sach thong bao') || norm.startsWith('doc thong bao') || norm.contains('danh sach thong bao')) &&
+        !norm.startsWith('bat ') && !norm.startsWith('tat ') && !norm.startsWith('mo ')) {
+      return _buildResult(
+        intent: 'read_notifications',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.9 Mở Trang Thông báo (CHỈ KHỚP KHI MỞ TRANG THÔNG BÁO, KHÔNG KHỚP BẬT/TẮT THÔNG BÁO HOẶC LỆNH ĐỌC/XÓA)
+    if (!norm.startsWith('bat ') &&
+        !norm.startsWith('tat ') &&
+        !norm.startsWith('doc ') &&
+        !norm.startsWith('xoa ') &&
+        !norm.contains('danh dau') &&
+        !norm.contains('lo trinh') &&
+        !norm.contains('bai hoc') &&
+        !norm.contains('va lo trinh') &&
+        !norm.contains('phan hoi') &&
+        !norm.contains('cai dat') &&
+        (_matchesPhrase(norm, [
+          'mo trang thong bao', 'vao trang thong bao', 'xem trang thong bao',
+          'hop thu thong bao', 'mo hop thu', 'xem hop thu', 'danh sach thong bao',
+          'mo danh sach thong bao', 'chuyen sang thong bao', 'chuyen den thong bao',
+        ]) || _matchesExact(norm, ['mo thong bao', 'xem thong bao', 'hop thu', 'thong bao']))) {
+      return _buildResult(
+        intent: 'navigate',
+        parameters: {'target': 'notification_tab'},
+        speechResponse: 'Đã mở trang thông báo.',
+        transcript: rawText,
+      );
+    }
+
+    // 1.9 Mở Tìm kiếm
+    if (_matchesExact(norm, ['mo tim kiem', 'tim kiem', 'trang tim kiem', 'tab tim kiem', 'mo search'])) {
+      return _buildResult(
+        intent: 'navigate',
+        parameters: {'target': 'search_tab'},
+        speechResponse: 'Đã mở trang tìm kiếm.',
+        transcript: rawText,
+      );
+    }
+
+    // =========================================================================
+    // 1.10 QUẢN LÝ DANH SÁCH PHÁT (PLAYLIST)
+    // =========================================================================
+
+    // 1.10.1 Xóa 1 bài học khỏi danh sách phát (delete_playlist_item)
+    if (norm.startsWith('xoa bai') ||
+        norm.startsWith('xoa 1 bai') ||
+        norm.startsWith('xoa mot bai') ||
+        norm.startsWith('xoa audio') ||
+        norm.startsWith('bo bai') ||
+        norm.startsWith('bo 1 bai') ||
+        norm.startsWith('bo audio') ||
+        ((norm.startsWith('xoa ') || norm.startsWith('bo ')) && (norm.contains('khoi danh sach phat') || norm.contains('khoi playlist') || norm.contains('trong danh sach phat') || norm.contains('trong playlist')))) {
+      
+      final matchIndex = RegExp(r'(?:bai|audio)?\s*(?:thu|so)?\s*(\d+|nhat|hai|ba|tu|nam|cuoi|dau tien)').firstMatch(norm);
+      int? idx;
+      if (matchIndex != null) {
+        idx = _parseIndexFromWord(matchIndex.group(1) ?? '1');
+      }
+
+      String lessonName = '';
+      String playlistName = '';
+
+      final itemMatch = RegExp(r'(?:xoa|bo)\s*(?:1 bai|mot bai|bai hoc|bai|audio)?\s*(.*?)(?:\s+(?:khoi|trong|o)\s+(?:danh sach phat|playlist)\s*(.*))?$').firstMatch(norm);
+      if (itemMatch != null) {
+        final rawItem = itemMatch.group(1)?.trim() ?? '';
+        final rawPl = itemMatch.group(2)?.trim() ?? '';
+        if (rawItem.isNotEmpty && !rawItem.startsWith('thu') && !rawItem.startsWith('so') && !RegExp(r'^\d+$').hasMatch(rawItem)) {
+          lessonName = rawItem;
+        }
+        if (rawPl.isNotEmpty) {
+          playlistName = rawPl;
+        }
+      }
+
+      return _buildResult(
+        intent: 'delete_playlist_item',
+        parameters: {
+          if (idx != null && idx >= 0) 'index': idx,
+          if (lessonName.isNotEmpty) 'lesson_name': lessonName,
+          if (playlistName.isNotEmpty) 'playlist_name': playlistName,
+        },
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.10.2 Xóa cả Danh sách phát (delete_playlist)
+    if (norm.startsWith('xoa danh sach phat') ||
+        norm.startsWith('xoa playlist') ||
+        norm.startsWith('huy danh sach phat') ||
+        norm.startsWith('huy playlist') ||
+        norm == 'xoa danh sach phat nay' ||
+        norm == 'xoa playlist nay' ||
+        norm == 'xoa danh sach phat hien tai' ||
+        norm == 'xoa playlist hien tai' ||
+        norm == 'xoa danh sach phat' ||
+        norm == 'xoa playlist') {
+      
+      final matchIndex = RegExp(r'(?:danh sach phat|playlist)?\s*(?:thu|so)?\s*(\d+|nhat|hai|ba|tu|nam|cuoi|dau tien)').firstMatch(norm);
+      int? idx;
+      if (matchIndex != null) {
+        idx = _parseIndexFromWord(matchIndex.group(1) ?? '1');
+      }
+
+      String playlistName = '';
+      final plMatch = RegExp(r'^(?:xoa|huy)\s*(?:danh sach phat|playlist)\s*(.*)$').firstMatch(norm);
+      if (plMatch != null) {
+        final rawPl = plMatch.group(1)?.trim() ?? '';
+        if (rawPl.isNotEmpty &&
+            rawPl != 'nay' &&
+            rawPl != 'hien tai' &&
+            !rawPl.startsWith('thu') &&
+            !rawPl.startsWith('so') &&
+            !RegExp(r'^\d+$').hasMatch(rawPl)) {
+          playlistName = rawPl;
+        }
+      }
+
+      return _buildResult(
+        intent: 'delete_playlist',
+        parameters: {
+          if (idx != null && idx >= 0) 'index': idx,
+          if (playlistName.isNotEmpty) 'playlist_name': playlistName,
+        },
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.10.3 Đọc tên các danh sách phát / Liệt kê danh sách phát (read_playlists)
+    if (_matchesPhrase(norm, [
+      'doc ten cac danh sach phat', 'doc cac danh sach phat', 'doc danh sach phat cua toi',
+      'doc danh sach phat', 'doc ten danh sach phat', 'doc danh sach cac playlist',
+      'doc cac playlist', 'doc ten playlist', 'doc playlist', 'liet ke danh sach phat',
+      'liet ke cac danh sach phat', 'danh sach phat co nhung gi', 'co nhung danh sach phat nao',
+      'toi co nhung danh sach phat nao', 'danh sach phat cua toi gom nhung gi', 'doc danh sach cac danh sach phat',
+    ])) {
+      return _buildResult(
+        intent: 'read_playlists',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.10.4 Đọc các bài học trong danh sách phát (read_playlist_items)
+    if (_matchesPhrase(norm, [
+      'doc cac bai trong danh sach phat nay', 'doc cac bai co trong danh sach phat nay',
+      'danh sach phat nay co nhung bai nao', 'doc bai hoc trong danh sach phat nay',
+      'doc cac bai trong playlist nay', 'playlist nay co nhung bai nao',
+      'doc danh sach bai hoc trong danh sach phat', 'doc cac bai trong playlist',
+      'playlist nay co nhung bai gi', 'danh sach phat nay co nhung bai gi',
+      'doc thong tin danh sach phat nay', 'doc thong tin playlist nay',
+      'doc thong tin danh sach phat', 'doc thong tin playlist',
+    ])) {
+      String playlistName = '';
+      final plMatch = RegExp(r'(?:trong|cua)\s*(?:danh sach phat|playlist)\s*(.*)$').firstMatch(norm);
+      if (plMatch != null) {
+        playlistName = plMatch.group(1)?.trim() ?? '';
+      }
+      return _buildResult(
+        intent: 'read_playlist_items',
+        parameters: {'playlist_name': playlistName},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.10.5 Tạo Danh sách phát mới (create_playlist)
+    if (norm.startsWith('tao danh sach phat') ||
+        norm.startsWith('tao playlist') ||
+        norm.startsWith('them danh sach phat moi') ||
+        norm.startsWith('tao danh sach phat moi') ||
+        norm.startsWith('tao playlist moi')) {
+      
+      String plName = norm
+          .replaceAll('tao danh sach phat moi', '')
+          .replaceAll('tao danh sach phat', '')
+          .replaceAll('them danh sach phat moi', '')
+          .replaceAll('tao playlist moi', '')
+          .replaceAll('tao playlist', '')
+          .replaceAll('ten la', '')
+          .replaceAll('co ten la', '')
+          .replaceAll('co ten', '')
+          .trim();
+
+      return _buildResult(
+        intent: 'create_playlist',
+        parameters: {'name': plName},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.10.6 Mở Danh sách phát cụ thể theo Tên hoặc Số thứ tự (open_playlist)
+    if ((norm.startsWith('mo danh sach phat') ||
+         norm.startsWith('vao danh sach phat') ||
+         norm.startsWith('xem danh sach phat') ||
+         norm.startsWith('mo playlist') ||
+         norm.startsWith('vao playlist') ||
+         norm.startsWith('xem playlist')) &&
+        (RegExp(r'(\d+|nhat|hai|ba|tu|nam|sau|bay|tam|chin|muoi|dau tien|yeu thich)').hasMatch(norm) || norm.split(' ').length > 4)) {
+      
+      final matchIndex = RegExp(r'(?:danh sach phat|playlist)?\s*(?:thu|so)?\s*(\d+|nhat|hai|ba|tu|nam|sau|bay|tam|chin|muoi|dau tien)').firstMatch(norm);
+      int? idx;
+      if (matchIndex != null) {
+        idx = _parseIndexFromWord(matchIndex.group(1) ?? '1');
+      }
+
+      String plName = norm
+          .replaceAll('mo danh sach phat', '')
+          .replaceAll('vao danh sach phat', '')
+          .replaceAll('xem danh sach phat', '')
+          .replaceAll('mo playlist', '')
+          .replaceAll('vao playlist', '')
+          .replaceAll('xem playlist', '')
+          .trim();
+
+      return _buildResult(
+        intent: 'open_playlist',
+        parameters: {
+          if (idx != null && idx >= 0) 'index': idx,
+          if (plName.isNotEmpty) 'playlist_name': plName,
+        },
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 1.10.7 Mở Tab / Màn hình Danh sách phát chung (navigate -> playlist_tab)
+    if ((_matchesPhrase(norm, [
+          'mo trang danh sach phat', 'vao trang danh sach phat', 'xem trang danh sach phat',
+          'mo tab danh sach phat', 'vao tab danh sach phat', 'trang danh sach phat', 'tab danh sach phat',
+          'mo trang playlist', 'vao trang playlist', 'trang playlist', 'tab playlist',
+          'danh sach phat cua toi', 'cac danh sach phat',
+        ]) ||
+        _matchesExact(norm, ['mo danh sach phat', 'vao danh sach phat', 'xem danh sach phat', 'mo playlist', 'vao playlist', 'xem playlist', 'danh sach phat', 'playlist'])) &&
+        !norm.contains('them') &&
+        !norm.contains('luu') &&
+        !norm.contains('tao') &&
+        !norm.contains('xoa') &&
+        !norm.contains('huy') &&
+        !norm.contains('doc') &&
+        !norm.contains('khoi')) {
       return _buildResult(
         intent: 'navigate',
         parameters: {'target': 'playlist_tab'},
@@ -241,59 +1101,160 @@ class LocalVoiceRuleMatcher {
       );
     }
 
-    // 1.11 Mở Bình luận bài học (Comments Tab / Screen)
+    // 1.10.8 Thêm / Lưu bài học vào danh sách phát (add_playlist)
+    if (norm.startsWith('them ') ||
+        norm.startsWith('luu ') ||
+        norm.startsWith('an them') ||
+        norm.startsWith('an luu') ||
+        norm.startsWith('bam them') ||
+        norm.startsWith('bam luu') ||
+        norm == 'them' ||
+        norm == 'luu' ||
+        norm == 'an them' ||
+        norm == 'an luu' ||
+        norm == 'bam them' ||
+        norm == 'bam luu' ||
+        norm == 'them bai' ||
+        norm == 'luu bai' ||
+        norm == 'them bai nay' ||
+        norm == 'luu bai nay' ||
+        norm == 'them bai hoc' ||
+        norm == 'luu bai hoc' ||
+        norm == 'them audio' ||
+        norm == 'luu audio' ||
+        norm == 'them vao danh sach phat' ||
+        norm == 'luu vao danh sach phat' ||
+        norm == 'them vao playlist' ||
+        norm == 'luu vao playlist' ||
+        norm == 'them vao danh sach' ||
+        norm == 'luu vao danh sach') {
+      if (!norm.contains('tai khoan') && !norm.contains('ban be') && !norm.contains('thanh vien') && !norm.contains('yeu thich')) {
+        String playlistName = '';
+        final match = RegExp(r'^(?:them|luu|an them|an luu|bam them|bam luu)\s*(?:bai nay|bai hoc nay|bai|audio)?\s*(?:vao)?\s*(?:danh sach phat|playlist|danh sach)?\s*(.*)$').firstMatch(norm);
+        if (match != null) {
+          final normName = match.group(1)?.trim() ?? '';
+          if (normName.isNotEmpty &&
+              !normName.startsWith('bai') &&
+              !normName.startsWith('audio') &&
+              !normName.startsWith('vao') &&
+              !normName.startsWith('nay')) {
+            playlistName = normName;
+          }
+        }
+        return _buildResult(
+          intent: 'add_playlist',
+          parameters: {'playlist_name': playlistName},
+          speechResponse: '',
+          transcript: rawText,
+        );
+      }
+    }
+
+    // 1.11 Mở Hướng dẫn sử dụng / Onboarding
     if (_matchesPhrase(norm, [
-      'mo binh luan', 'xem binh luan', 'doc binh luan', 'phan binh luan',
-      'muc binh luan', 'viet binh luan', 'danh sach binh luan', 'tab binh luan',
-    ])) {
+      'huong dan', 'mo huong dan', 'huong dan su dung', 'huong dan dung mic',
+      'huong dan mic', 'huong dan giong noi', 'huong dan nguoi khiem thi',
+      'xem huong dan', 'mo trang huong dan', 'huong dan app', 'cach dung app',
+      'cach su dung', 'chi cach dung', 'huong dan thao tac', 'tro giup',
+      'huong dan tap', 'mo huong dan su dung',
+    ]) || _matchesExact(norm, ['huong dan', 'tro giup', 'cach dung', 'mo huong dan'])) {
       return _buildResult(
-        intent: 'switch_audio_tab',
-        parameters: {'tab': '0'},
-        speechResponse: 'Đã chuyển sang tab bình luận bài học.',
+        intent: 'navigate',
+        parameters: {'target': 'onboarding'},
+        speechResponse: 'Đang mở giao diện hướng dẫn sử dụng ứng dụng.',
         transcript: rawText,
       );
     }
 
-    // 1.12 Mở Bài học liên quan / Gợi ý (Related Audios)
+    // 1.12 Quay lại / Trở về trước / Đóng trang
     if (_matchesPhrase(norm, [
-      'mo bai hoc lien quan', 'bai hoc lien quan', 'cac bai lien quan', 'audio lien quan',
-      'bai goi y', 'audio goi y', 'danh sach lien quan', 'danh sach goi y',
-      'mo audio lien quan', 'tab lien quan', 'tab goi y',
-    ])) {
+      'quay lai', 'tro ve', 'quay ra', 'tro lai', 'dong lai',
+      'dong man hinh', 'dong trang', 'thoat trang', 'quay ve truoc',
+      'lui lai', 'quay lai trang truoc', 'tro ve truoc', 'quay ve',
+      'dong tab',
+    ]) || _matchesExact(norm, ['quay lai', 'tro ve', 'dong', 'quay ra', 'lui'])) {
       return _buildResult(
-        intent: 'switch_audio_tab',
-        parameters: {'tab': '1'},
-        speechResponse: 'Đã chuyển sang tab audio gợi ý liên quan.',
+        intent: 'go_back',
+        parameters: {'target': 'back'},
+        speechResponse: 'Đã quay về giao diện trước.',
         transcript: rawText,
       );
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 2. ĐIỀU KHIỂN PHÁT AUDIO (PLAYBACK CONTROLS) & NGHE LẠI AUDIO CŨ
+    // 2. ĐIỀU KHIỂN PHÁT AUDIO / VIDEO BÀI HỌC (PLAYBACK CONTROLS)
     // ─────────────────────────────────────────────────────────────────────────
 
-    // 2.1 Phát bài học / bài hát / video tiếp theo / Mở audio tiếp theo / Chuyển bài sau (Ưu tiên kiểm tra trước Play thông thường)
+    // 2.0 Phát tiếp bài học / video gần nhất (Tiếp tục nghe / Continue Listening)
     if (_matchesPhrase(norm, [
-      'mo audio tiep theo', 'phat audio tiep theo', 'bat audio tiep theo', 'nghe audio tiep theo',
-      'mo video tiep theo', 'phat video tiep theo', 'bat video tiep theo', 'nghe video tiep theo', 'xem video tiep theo',
-      'mo bai hat tiep theo', 'phat bai hat tiep theo', 'bat bai hat tiep theo', 'nghe bai hat tiep theo',
-      'mo audio ke tiep', 'phat audio ke tiep', 'bat audio ke tiep', 'nghe audio ke tiep',
-      'mo video ke tiep', 'phat video ke tiep', 'bat video ke tiep', 'xem video ke tiep',
-      'mo bai hat ke tiep', 'phat bai hat ke tiep', 'bat bai hat ke tiep',
-      'mo audio sau', 'phat audio sau', 'bat audio sau', 'nghe audio sau',
-      'mo video sau', 'phat video sau', 'xem video sau', 'mo bai hat sau', 'phat bai hat sau',
-      'mo bai tiep theo', 'phat bai tiep theo', 'bat bai tiep theo', 'nghe bai tiep theo', 'chuyen bai tiep theo',
-      'mo bai ke tiep', 'phat bai ke tiep', 'bat bai ke tiep', 'nghe bai ke tiep', 'chuyen bai ke tiep',
-      'mo bai sau', 'phat bai sau', 'bat bai sau', 'nghe bai sau', 'chuyen bai sau',
-      'mo bai hoc tiep theo', 'phat bai hoc tiep theo', 'bat bai hoc tiep theo', 'nghe bai hoc tiep theo',
-      'chuyen sang bai tiep theo', 'chuyen sang bai ke tiep', 'chuyen sang bai sau',
-      'chuyen bai hat tiep theo', 'chuyen video tiep theo', 'chuyen bai hat', 'chuyen video',
-      'chuyen bai', 'doi bai', 'qua bai', 'sang bai tiep theo', 'sang bai sau', 'sang bai khac',
-      'bai tiep theo', 'bai ke tiep', 'bai tiep', 'bai sau', 'bai ke', 'bai khac',
-      'audio tiep theo', 'audio ke tiep', 'audio sau',
-      'video tiep theo', 'video ke tiep', 'video sau',
-      'bai hat tiep theo', 'bai hat ke tiep', 'bai hat sau',
-    ]) || _matchesExact(norm, ['next', 'tiep', 'ke tiep', 'bai tiep', 'chuyen bai'])) {
+      'mo video gan nhat', 'nghe video gan nhat', 'phat video gan nhat',
+      'mo video vua nghe', 'mo video dang nghe do', 'mo video dang nghe',
+      'nghe tiep video', 'phat tiep video', 'tiep tuc phat video', 'tiep tuc nghe video',
+      'mo bai gan nhat', 'nghe bai gan nhat', 'phat bai gan nhat',
+      'mo audio gan nhat', 'nghe audio gan nhat', 'phat audio gan nhat',
+      'mo bai vua nghe', 'nghe bai vua nghe', 'phat bai vua nghe',
+      'mo bai dang nghe do', 'mo bai nghe do', 'nghe tiep bai nghe do',
+      'mo audio vua nghe', 'mo audio dang nghe do', 'nghe tiep audio',
+      'bai vua nghe', 'video vua nghe', 'audio vua nghe', 'bai gan nhat', 'video gan nhat',
+      'mo gan nhat', 'nghe gan nhat', 'phat gan nhat',
+      'tiep tuc nghe', 'tiep tuc phat',
+    ]) || _matchesExact(norm, [
+      'nghe tiep', 'phat tiep', 'tiep tuc', 'bai gan nhat', 'video gan nhat',
+      'mo gan nhat', 'nghe gan nhat', 'phat gan nhat', 'mo video gan nhat',
+    ])) {
+      return _buildResult(
+        intent: 'play_continue_listening',
+        parameters: {},
+        speechResponse: '',
+        transcript: rawText,
+      );
+    }
+
+    // 2.0.1 Mở bài học / video theo số thứ tự (ví dụ: "mở bài số 1", "mở video 2")
+    final playIndexMatch = RegExp(
+      r'^(?:mo|nghe|phat|bat)\s*(?:bai|bai hoc|video|audio|clip|tap)?\s*(?:so|thu)?\s*(\d+|nhat|hai|ba|tu|bon|nam|sau|bay|tam|chin|muoi|dau tien)$',
+    ).firstMatch(norm);
+    if (playIndexMatch != null) {
+      final indexWord = playIndexMatch.group(1) ?? '1';
+      final idx = _parseIndexFromWord(indexWord);
+      return _buildResult(
+        intent: 'play_index',
+        parameters: {'index': idx},
+        speechResponse: 'Đang mở phát bài số ${idx + 1}.',
+        transcript: rawText,
+      );
+    }
+
+    // 2.1 Tạm dừng phát
+    if (_matchesPhrase(norm, [
+      'tam dung', 'dung lai', 'tat nhac', 'ngung phat', 'dung phat', 'tam ngung',
+    ]) || _matchesExact(norm, ['pause', 'dung', 'tat', 'ngung'])) {
+      return _buildResult(
+        intent: 'control_player',
+        parameters: {'action': 'pause'},
+        speechResponse: 'Đã tạm dừng bài học.',
+        transcript: rawText,
+      );
+    }
+
+    // 2.2 Tiếp tục phát / Bật nhạc
+    if (_matchesPhrase(norm, [
+      'tiep tuc', 'phat tiep', 'tiep tuc phat', 'bat nhac', 'mo tiep', 'nghe tiep',
+      'phat lai', 'mo lai', 'nghe lai',
+    ]) || _matchesExact(norm, ['play', 'bat', 'mo', 'tiep'])) {
+      return _buildResult(
+        intent: 'control_player',
+        parameters: {'action': 'play'},
+        speechResponse: 'Đang phát tiếp bài học.',
+        transcript: rawText,
+      );
+    }
+
+    // 2.3 Bài tiếp theo / Chuyển bài
+    if (_matchesPhrase(norm, [
+      'bai tiep theo', 'bai sau', 'chuyen bai', 'bai ke tiep', 'mo bai tiep theo',
+      'mo bai sau', 'sang bai sau', 'qua bai', 'doi bai', 'sang bai khac',
+    ]) || _matchesExact(norm, ['next', 'chuyen bai', 'bai sau', 'tiep theo'])) {
       return _buildResult(
         intent: 'control_player',
         parameters: {'action': 'next'},
@@ -302,18 +1263,10 @@ class LocalVoiceRuleMatcher {
       );
     }
 
-    // 2.2 Phát bài trước / Quay lại bài trước (Bài học / Bài hát / Video)
+    // 2.4 Quay lại bài trước
     if (_matchesPhrase(norm, [
-      'phat bai hoc truoc', 'bat bai hoc truoc', 'nghe bai hoc truoc', 'mo bai hoc truoc',
-      'phat bai truoc', 'bat bai truoc', 'nghe bai truoc', 'mo bai truoc', 'chuyen ve bai truoc',
-      'phat audio truoc', 'bat audio truoc', 'nghe audio truoc', 'mo audio truoc',
-      'phat video truoc', 'bat video truoc', 'nghe video truoc', 'mo video truoc', 'xem video truoc',
-      'phat bai hat truoc', 'bat bai hat truoc', 'nghe bai hat truoc', 'mo bai hat truoc',
-      'quay lai bai truoc', 'nghe lai bai truoc', 'lui ve bai truoc', 'tro ve bai truoc',
-      'quay lai video truoc', 'quay lai bai hat truoc',
-      'chuyen sang bai truoc',
-      'bai truoc do', 'nghe lai bai truoc do', 'bai o truoc', 'bai truoc day',
-      'bai truoc', 'audio truoc', 'video truoc', 'bai hat truoc',
+      'bai truoc', 'bai truoc do', 'quay lai bai truoc', 'tro ve bai truoc',
+      'mo bai truoc', 'lui ve bai truoc', 'quay ve bai truoc',
     ]) || _matchesExact(norm, ['previous', 'bai truoc', 'lui ve'])) {
       return _buildResult(
         intent: 'control_player',
@@ -323,597 +1276,73 @@ class LocalVoiceRuleMatcher {
       );
     }
 
-    // 2.3 Mở lại / Phát lại bài audio, bài hát, video vừa nghe gần nhất (Lịch sử nghe)
-    final historyRecentRegex = RegExp(
-      r'^(toi muon |cho toi |giup toi |hay |vui long )?(mo lai|phat lai|nghe lai|bat lai|xem lai|mo|phat|nghe|xem)\s+(bai hoc|bai audio|audio|bai hat|video|bai|clip)\s+(toi da nghe|toi da xem|da nghe|da xem|cu|vua nghe|vua xem|vua phat|gan nhat|vua roi)$',
-    );
-    if (historyRecentRegex.hasMatch(norm) ||
-        _matchesPhrase(norm, [
-          // Mở bài hát tôi đã nghe / Video tôi đã nghe / Video đã xem
-          'toi muon mo bai hat toi da nghe', 'toi muon nghe bai hat toi da nghe', 'toi muon phat bai hat toi da nghe',
-          'toi muon mo video toi da nghe', 'toi muon nghe video toi da nghe', 'toi muon xem video toi da xem',
-          'toi muon mo lai bai hat da nghe', 'toi muon nghe lai bai hat da nghe', 'toi muon phat lai bai hat da nghe',
-          'toi muon mo lai video da xem', 'toi muon xem lai video da xem', 'toi muon mo lai video da nghe',
-          'toi muon mo lai bai hoc da nghe', 'toi muon nghe lai bai hoc da nghe', 'toi muon phat lai bai hoc da nghe',
-          'toi muon mo lai bai da nghe', 'toi muon nghe lai bai da nghe', 'toi muon phat lai bai da nghe',
-          'toi muon nghe lai bai audio', 'toi muon nghe lai audio', 'toi muon nghe lai bai cu',
-          'mo bai hat toi da nghe', 'nghe bai hat toi da nghe', 'phat bai hat toi da nghe', 'bat bai hat toi da nghe',
-          'mo video toi da nghe', 'nghe video toi da nghe', 'phat video toi da nghe', 'xem video toi da xem', 'mo video toi da xem',
-          'mo bai hat da nghe', 'nghe bai hat da nghe', 'phat bai hat da nghe', 'bat bai hat da nghe',
-          'mo video da nghe', 'nghe video da nghe', 'phat video da nghe', 'xem video da xem', 'mo video da xem',
-          'mo lai bai hat da nghe', 'nghe lai bai hat da nghe', 'phat lai bai hat da nghe', 'bat lai bai hat da nghe',
-          'mo lai video da nghe', 'nghe lai video da nghe', 'phat lai video da nghe', 'xem lai video da xem',
-          'mo lai bai hoc da nghe', 'nghe lai bai hoc da nghe', 'phat lai bai hoc da nghe', 'bat lai bai hoc da nghe',
-          'mo lai bai da nghe', 'nghe lai bai da nghe', 'phat lai bai da nghe', 'bat lai bai da nghe',
-          'mo lai audio da nghe', 'nghe lai audio da nghe', 'phat lai audio da nghe',
-          'nghe lai bai audio', 'mo lai bai audio', 'phat lai bai audio', 'bat lai bai audio',
-          'nghe lai audio', 'mo lai audio', 'phat lai audio', 'bat lai audio',
-          'nghe lai bai hat', 'mo lai bai hat', 'phat lai bai hat', 'bat lai bai hat',
-          'nghe lai video', 'mo lai video', 'phat lai video', 'xem lai video',
-          'nghe lai bai vua phat', 'mo lai bai vua phat', 'phat lai bai vua phat', 'bat lai bai vua phat',
-          'nghe lai bai vua nghe', 'mo lai bai vua nghe', 'phat lai bai vua nghe', 'bat lai bai vua nghe',
-          'nghe lai audio vua phat', 'mo lai audio vua phat', 'phat lai audio vua phat',
-          'nghe lai audio vua nghe', 'mo lai audio vua nghe', 'phat lai audio vua nghe',
-          'nghe lai video vua xem', 'mo video vua xem', 'xem lai video vua xem',
-          'nghe lai bai hat vua nghe', 'mo bai hat vua nghe', 'phat bai hat vua nghe',
-          'nghe lai bai gan nhat', 'mo lai bai gan nhat', 'phat lai bai gan nhat',
-          'nghe lai video gan nhat', 'mo lai video gan nhat', 'nghe lai bai hat gan nhat',
-          'nghe lai bai cu', 'mo lai bai cu', 'phat lai bai cu', 'bat lai bai cu',
-          'nghe lai audio cu', 'mo lai audio cu', 'phat lai audio cu',
-          'nghe lai video cu', 'mo video cu', 'phat video cu', 'xem video cu',
-          'nghe lai bai hat cu', 'mo bai hat cu', 'phat bai hat cu',
-          'nghe lai bai vua roi', 'mo lai bai vua roi', 'phat lai bai vua roi',
-          'mo bai vua nghe', 'phat bai vua nghe', 'nghe bai vua nghe',
-          'phat bai hoc cu', 'bat bai hoc cu', 'nghe bai hoc cu', 'mo bai hoc cu',
-          'phat bai cu', 'bat bai cu', 'nghe bai cu', 'mo bai cu',
-          'quay lai bai cu', 'nghe lai bai cu', 'lui ve bai cu', 'tro ve bai cu',
-          'bai cu', 'audio cu', 'video cu', 'bai hat cu',
-          'bai da nghe', 'audio da nghe', 'video da nghe', 'video da xem', 'bai hat da nghe',
-        ]) ||
-        _matchesExact(norm, ['bai cu', 'audio cu', 'video cu', 'bai hat cu', 'bai da nghe', 'audio da nghe', 'video da nghe', 'video da xem', 'bai hat da nghe'])) {
-      return _buildResult(
-        intent: 'play_recent_history',
-        parameters: {'index': 0},
-        speechResponse: 'Đang mở lại bài audio bạn nghe gần nhất.',
-        transcript: rawText,
-      );
-    }
-
-    // 2.4 Phát lại từ đầu bài học / bài hát / video hiện tại (Seek to 0s)
-    if (_matchesPhrase(norm, [
-      'phat lai tu dau', 'nghe lai tu dau', 'bat lai tu dau', 'mo lai tu dau', 'xem lai tu dau',
-      'phat lai video tu dau', 'xem lai video tu dau', 'phat lai bai hat tu dau', 'nghe lai bai hat tu dau',
-      'tua ve dau', 'tua ve dau bai', 'quay ve dau bai', 'quay ve tu dau',
-      'tu dau bai', 've dau bai', 'tua ve 0 giay', 'tu dau video', 'tu dau bai hat',
-    ]) || _matchesExact(norm, ['tu dau', 've dau'])) {
-      return _buildResult(
-        intent: 'control_player',
-        parameters: {'action': 'seek', 'value': 0},
-        speechResponse: 'Đã tua về đầu bài học.',
-        transcript: rawText,
-      );
-    }
-
-    // 2.5 Phát / Bật / Mở bài học / bài hát / video
-    if (_matchesPhrase(norm, [
-      'phat bai hoc nay', 'bat bai hoc nay', 'nghe bai hoc nay', 'mo bai hoc nay',
-      'phat bai nay', 'bat bai nay', 'nghe bai nay', 'mo bai nay',
-      'phat video nay', 'bat video nay', 'xem video nay', 'mo video nay',
-      'phat bai hat nay', 'bat bai hat nay', 'nghe bai hat nay', 'mo bai hat nay',
-      'phat tiep', 'nghe tiep', 'tiep tuc phat', 'tiep tuc nghe', 'tiep tuc xem', 'tiep tuc',
-      'bat audio', 'phat audio', 'mo audio', 'chay audio',
-      'bat video', 'phat video', 'mo video', 'xem video', 'chay video',
-      'bat bai hat', 'phat bai hat', 'mo bai hat', 'nghe bai hat', 'chay bai hat',
-      'bat nhac', 'phat nhac', 'mo nhac', 'nghe nhac',
-      'bat len', 'phat len', 'chay tiep',
-    ]) || _matchesExact(norm, ['phat', 'bat', 'play', 'resume', 'nghe tiep', 'chay', 'mo video', 'phat video', 'xem video', 'mo bai hat', 'phat bai hat'])) {
-      return _buildResult(
-        intent: 'control_player',
-        parameters: {'action': 'play'},
-        speechResponse: 'Đang phát bài học.',
-        transcript: rawText,
-      );
-    }
-
-    // 2.6 Tạm dừng / Dừng phát bài học / video / bài hát
-    if (_matchesPhrase(norm, [
-      'tam dung bai hoc', 'dung bai hoc', 'ngung bai hoc', 'tat bai hoc',
-      'tam dung bai nay', 'dung bai nay', 'ngung bai nay', 'tat bai nay',
-      'tam dung audio', 'dung audio', 'ngung audio', 'tat audio',
-      'tam dung video', 'dung video', 'ngung video', 'tat video',
-      'tam dung bai hat', 'dung bai hat', 'ngung bai hat', 'tat bai hat',
-      'tam dung', 'dung lai', 'dung phat', 'ngung phat',
-      'dung nghe', 'nghi nghe', 'thoi nghe', 'tat nhac', 'dung video',
-    ]) || _matchesExact(norm, ['dung', 'ngung', 'pause', 'stop', 'tat'])) {
-      return _buildResult(
-        intent: 'control_player',
-        parameters: {'action': 'pause'},
-        speechResponse: 'Đã tạm dừng bài học.',
-        transcript: rawText,
-      );
-    }
-
-    // 2.3.1 Mở bài cũ theo số thứ tự trong lịch sử (ví dụ: mở bài cũ số 2, mở bài hát cũ số 3, mở video cũ số 1)
-    final historyIndexMatch = RegExp(
-      r'^(nghe lai|mo lai|phat lai|xem lai|mo|xem)\s+(bai cu|bai lich su|audio cu|video cu|bai hat cu)\s*(so)?\s*([0-9]+)$',
-    ).firstMatch(norm);
-    if (historyIndexMatch != null) {
-      final numStr = historyIndexMatch.group(4);
-      final numVal = int.tryParse(numStr ?? '1') ?? 1;
-      if (numVal >= 1) {
-        return _buildResult(
-          intent: 'play_history_index',
-          parameters: {'index': numVal - 1},
-          speechResponse: 'Đang mở lại bài học số $numVal trong lịch sử nghe.',
-          transcript: rawText,
-        );
-      }
-    }
-
-    // 2.6 Tua tới (Seek Forward)
-    final forwardMatch = RegExp(
-      r'(tua toi|tua nhanh|tien len|tua qua|nhanh len)\s*([0-9]+)?\s*(giay|s)?',
-    ).firstMatch(norm);
-    if (forwardMatch != null) {
-      final secsStr = forwardMatch.group(2);
-      final secs = secsStr != null ? (int.tryParse(secsStr) ?? 10) : 10;
-      return _buildResult(
-        intent: 'control_player',
-        parameters: {'action': 'forward', 'value': secs},
-        speechResponse: 'Đã tua tới $secs giây.',
-        transcript: rawText,
-      );
-    }
-
-    // 2.7 Tua lùi (Seek Backward)
-    final rewindMatch = RegExp(
-      r'(tua lui|lui lai|tua lai|quay lai|lui ve)\s*([0-9]+)?\s*(giay|s)?',
-    ).firstMatch(norm);
-    if (rewindMatch != null) {
-      final secsStr = rewindMatch.group(2);
-      final secs = secsStr != null ? (int.tryParse(secsStr) ?? 10) : 10;
-      return _buildResult(
-        intent: 'control_player',
-        parameters: {'action': 'rewind', 'value': secs},
-        speechResponse: 'Đã tua lùi $secs giây.',
-        transcript: rawText,
-      );
-    }
-
-    // 2.8 Chỉnh tốc độ phát (Playback Speed)
-    final speedMatch = RegExp(
-      r'(toc do|phat toc do)\s*([0-9]+(\.[0-9]+)?)\s*x?',
-    ).firstMatch(norm);
-    if (speedMatch != null) {
-      final spdStr = speedMatch.group(2);
-      final spd = double.tryParse(spdStr ?? '1.0') ?? 1.0;
-      const validSpeeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
-      if (validSpeeds.contains(spd)) {
-        return _buildResult(
-          intent: 'control_player',
-          parameters: {'action': 'speed', 'value': spd},
-          speechResponse: 'Đã chỉnh tốc độ phát bài học sang ${spd}x.',
-          transcript: rawText,
-        );
-      }
-    }
-
-    if (_matchesPhrase(norm, ['tang toc do', 'phat nhanh hon', 'tang toc'])) {
-      return _buildResult(
-        intent: 'control_player',
-        parameters: {'action': 'speed', 'value': 1.25},
-        speechResponse: 'Đã tăng tốc độ phát bài học sang 1.25x.',
-        transcript: rawText,
-      );
-    }
-
-    if (_matchesPhrase(norm, ['giam toc do', 'phat cham lai', 'giam toc'])) {
-      return _buildResult(
-        intent: 'control_player',
-        parameters: {'action': 'speed', 'value': 0.75},
-        speechResponse: 'Đã giảm tốc độ phát bài học sang 0.75x.',
-        transcript: rawText,
-      );
-    }
-
     // ─────────────────────────────────────────────────────────────────────────
-    // 3. YÊU THÍCH / BỎ THÍCH BÀI ĐANG PHÁT
+    // 3. CUỘN TRANG & XÓA TÌM KIẾM CƠ BẢN
     // ─────────────────────────────────────────────────────────────────────────
 
+    // 3.1 Cuộn xuống
     if (_matchesPhrase(norm, [
-      'yeu thich bai nay', 'thich bai nay', 'them vao yeu thich',
-      'luu bai nay', 'tha tim', 'luu vao yeu thich', 'them yeu thich',
+      'cuon xuong', 'keo xuong', 'luot xuong', 'truot xuong', 'cuon xuong duoi',
+    ]) || _matchesExact(norm, ['cuon xuong', 'keo xuong', 'xuong duoi'])) {
+      return _buildResult(
+        intent: 'scroll_down',
+        parameters: {},
+        speechResponse: 'Đã cuộn xuống dưới.',
+        transcript: rawText,
+      );
+    }
+
+    // 3.2 Cuộn lên
+    if (_matchesPhrase(norm, [
+      'cuon len', 'keo len', 'luot len', 'truot len', 'cuon len tren',
+    ]) || _matchesExact(norm, ['cuon len', 'keo len', 'len tren'])) {
+      return _buildResult(
+        intent: 'scroll_up',
+        parameters: {},
+        speechResponse: 'Đã cuộn lên trên.',
+        transcript: rawText,
+      );
+    }
+
+    // 3.3 Về đầu trang
+    if (_matchesPhrase(norm, [
+      've dau trang', 'len dau trang', 'dau trang', 'cuon len dau trang',
     ])) {
       return _buildResult(
-        intent: 'add_favorite',
+        intent: 'scroll_top',
         parameters: {},
-        speechResponse: 'Đã thêm bài học vào danh sách yêu thích.',
+        speechResponse: 'Đã cuộn về đầu trang.',
         transcript: rawText,
       );
     }
 
+    // 3.4 Xóa từ khóa tìm kiếm
     if (_matchesPhrase(norm, [
-      'bo thich', 'bo yeu thich', 'xoa khoi yeu thich',
-      'khong thich nua', 'bo tim', 'bo luu', 'xoa yeu thich',
-    ])) {
-      return _buildResult(
-        intent: 'remove_favorite',
-        parameters: {},
-        speechResponse: 'Đã xóa bài học khỏi danh sách yêu thích.',
-        transcript: rawText,
-      );
-    }
-
-    if (_matchesPhrase(norm, [
-      'thich hay chua', 'kiem tra yeu thich', 'trang thai yeu thich',
-    ])) {
-      return _buildResult(
-        intent: 'toggle_favorite',
-        parameters: {},
-        speechResponse: '',
-        transcript: rawText,
-      );
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // 4. TRẮC NGHIỆM & CÂU HỎI KIỂM TRA (QUIZ)
-    // ─────────────────────────────────────────────────────────────────────────
-
-    // 4.0 Đối chiếu trực tiếp nguyên câu đáp án hoặc cụm từ khóa với các đáp án trên màn hình
-    final activeQuiz = AppContextCollector.instance.activeQuiz;
-    if (activeQuiz != null && activeQuiz['options'] is List) {
-      final quizOptions = activeQuiz['options'] as List;
-      String? matchedPrefix;
-      String? matchedText;
-      double bestScore = 0.0;
-
-      // Loại bỏ các từ đệm mở đầu phổ biến
-      String cleanUserNorm = norm;
-      const leadingFillers = [
-        'toi muon chon dap an la', 'toi muon chon dap an', 'toi chon dap an la', 'toi chon dap an',
-        'chon dap an la', 'chon dap an', 'toi muon chon phuong an la', 'toi muon chon phuong an',
-        'toi chon phuong an la', 'toi chon phuong an', 'chon phuong an la', 'chon phuong an',
-        'toi muon chon cau la', 'toi muon chon cau', 'toi chon cau la', 'toi chon cau',
-        'chon cau la', 'chon cau', 'toi muon chon la', 'toi muon chon', 'toi chon la',
-        'toi chon', 'chon la', 'chon', 'dap an la', 'dap an', 'la',
-      ];
-      for (final filler in leadingFillers) {
-        if (cleanUserNorm.startsWith('$filler ')) {
-          cleanUserNorm = cleanUserNorm.substring(filler.length + 1).trim();
-          break;
-        }
-      }
-
-      final userTokens = cleanUserNorm.split(' ').where((w) => w.isNotEmpty).toSet();
-
-      for (int i = 0; i < quizOptions.length; i++) {
-        final optMap = quizOptions[i];
-        if (optMap is Map) {
-          final prefix = optMap['prefix']?.toString() ?? String.fromCharCode(65 + i);
-          final text = optMap['text']?.toString() ?? '';
-          final normOptText = normalize(text);
-
-          if (normOptText.isEmpty) continue;
-
-          // A. Khớp chính xác hoặc chứa trọn vẹn cụm từ
-          if (normOptText == cleanUserNorm ||
-              (cleanUserNorm.length >= 4 && normOptText.contains(cleanUserNorm)) ||
-              (normOptText.length >= 4 && cleanUserNorm.contains(normOptText))) {
-            matchedPrefix = prefix;
-            matchedText = text;
-            bestScore = 1.0;
-            break;
-          }
-
-          // B. Khớp độ tương đồng từ khóa (Overlap Score)
-          final optTokens = normOptText.split(' ').where((w) => w.isNotEmpty).toSet();
-          if (optTokens.isNotEmpty && userTokens.isNotEmpty) {
-            final intersection = userTokens.intersection(optTokens);
-            final scoreUser = intersection.length / userTokens.length;
-            final scoreOpt = intersection.length / optTokens.length;
-            final combinedScore = (scoreUser * 0.6) + (scoreOpt * 0.4);
-
-            if ((intersection.length >= 2 || combinedScore > 0.4) && combinedScore > bestScore) {
-              bestScore = combinedScore;
-              matchedPrefix = prefix;
-              matchedText = text;
-            }
-          }
-        }
-      }
-
-      if (matchedPrefix != null && bestScore >= 0.35) {
-        return _buildResult(
-          intent: 'select_quiz_option',
-          parameters: {
-            'option': matchedPrefix,
-            'matched_text': matchedText,
-          },
-          speechResponse: 'Đã chọn đáp án $matchedPrefix: ${matchedText ?? ''}.',
-          transcript: rawText,
-        );
-      }
-    }
-
-    // 4.1 Đọc lại câu hỏi / Đọc lại đáp án
-    if (_matchesPhrase(norm, [
-      'doc lai cau hoi', 'doc cau hoi', 'nghe lai cau hoi', 'nhac lai cau hoi',
-      'doc lai dap an', 'nghe lai dap an', 'doc lai', 'nghe lai cau hoi nay',
-      'cau hoi la gi', 'doc lai cau hoi kiem tra', 'doc noi dung cau hoi',
-    ])) {
-      return _buildResult(
-        intent: 'read_question',
-        parameters: {},
-        speechResponse: 'Đang đọc lại câu hỏi kiểm tra.',
-        transcript: rawText,
-      );
-    }
-
-    // 4.2 Bỏ qua câu hỏi
-    if (_matchesPhrase(norm, [
-      'bo qua cau hoi', 'bo qua cau nay', 'bo qua trac nghiem',
-      'qua cau tiep theo', 'bo qua', 'bo qua cau', 'qua cau', 'bo qua cau kiem tra',
-    ])) {
-      return _buildResult(
-        intent: 'skip_quiz',
-        parameters: {},
-        speechResponse: 'Đã bỏ qua câu hỏi kiểm tra.',
-        transcript: rawText,
-      );
-    }
-
-    // 4.3 Chọn đáp án A / 1 / Một / Đầu tiên / Thứ nhất
-    if (_matchesPhrase(norm, [
-      'chon dap an a', 'dap an a', 'chon cau a', 'phuong an a', 'cau a', 'chon a', 'toi chon a', 'toi chon dap an a',
-      'chon dap an 1', 'dap an 1', 'chon cau 1', 'phuong an 1', 'cau 1', 'chon 1', 'so 1', 'chon so 1',
-      'chon dap an mot', 'dap an mot', 'chon cau mot', 'phuong an mot', 'cau mot', 'chon mot',
-      'dap an dau tien', 'dap an dau', 'chon dap an dau tien', 'chon dap an dau',
-      'cau dau tien', 'cau dau', 'chon cau dau tien', 'chon cau dau',
-      'phuong an dau tien', 'phuong an dau', 'chon phuong an dau tien', 'chon phuong an dau',
-      'cai dau tien', 'cai dau', 'chon cai dau tien', 'chon cai dau',
-      'dap an thu nhat', 'chon dap an thu nhat', 'cau thu nhat', 'phuong an thu nhat',
-      'dap an thu 1', 'chon dap an thu 1', 'cau thu 1',
-    ]) || _matchesExact(norm, ['a', '1', 'mot', 'dau tien', 'thu nhat', 'dap an a', 'dap an 1', 'cau a', 'cau 1'])) {
-      return _buildResult(
-        intent: 'select_quiz_option',
-        parameters: {'option': 'A'},
-        speechResponse: 'Đã chọn đáp án A.',
-        transcript: rawText,
-      );
-    }
-
-    // 4.4 Chọn đáp án B / 2 / Hai / Nhì / Kế tiếp / Tiếp theo / Thứ hai
-    if (_matchesPhrase(norm, [
-      'chon dap an b', 'dap an b', 'chon cau b', 'phuong an b', 'cau b', 'chon b', 'toi chon b', 'toi chon dap an b',
-      'chon dap an 2', 'dap an 2', 'chon cau 2', 'phuong an 2', 'cau 2', 'chon 2', 'so 2', 'chon so 2',
-      'chon dap an hai', 'dap an hai', 'chon cau hai', 'phuong an hai', 'cau hai', 'chon hai',
-      'dap an thu hai', 'dap an thu 2', 'chon dap an thu hai', 'chon dap an thu 2',
-      'dap an thu nhi', 'chon dap an thu nhi', 'cau thu hai', 'cau thu 2', 'cau thu nhi',
-      'phuong an thu hai', 'phuong an thu 2', 'cai thu hai', 'cai thu 2',
-      'dap an ke', 'dap an ke tiep', 'chon dap an ke', 'chon dap an ke tiep',
-      'dap an tiep theo', 'chon dap an tiep theo', 'cau ke', 'cau ke tiep', 'cau tiep theo',
-      'cai ke', 'cai ke tiep', 'cai tiep theo', 'chon cai ke', 'chon cai tiep theo',
-    ]) || _matchesExact(norm, ['b', '2', 'hai', 'nhi', 'thu hai', 'thu 2', 'ke tiep', 'dap an b', 'dap an 2', 'cau b', 'cau 2'])) {
-      return _buildResult(
-        intent: 'select_quiz_option',
-        parameters: {'option': 'B'},
-        speechResponse: 'Đã chọn đáp án B.',
-        transcript: rawText,
-      );
-    }
-
-    // 4.5 Chọn đáp án C / 3 / Ba / Thứ ba
-    if (_matchesPhrase(norm, [
-      'chon dap an c', 'dap an c', 'chon cau c', 'phuong an c', 'cau c', 'chon c', 'toi chon c', 'toi chon dap an c',
-      'chon dap an 3', 'dap an 3', 'chon cau 3', 'phuong an 3', 'cau 3', 'chon 3', 'so 3', 'chon so 3',
-      'chon dap an ba', 'dap an ba', 'chon cau ba', 'phuong an ba', 'cau ba', 'chon ba',
-      'dap an thu ba', 'dap an thu 3', 'chon dap an thu ba', 'chon dap an thu 3',
-      'cau thu ba', 'cau thu 3', 'phuong an thu ba', 'phuong an thu 3',
-      'cai thu ba', 'cai thu 3', 'chon cai thu ba', 'chon cai thu 3',
-    ]) || _matchesExact(norm, ['c', '3', 'ba', 'thu ba', 'thu 3', 'dap an c', 'dap an 3', 'cau c', 'cau 3'])) {
-      return _buildResult(
-        intent: 'select_quiz_option',
-        parameters: {'option': 'C'},
-        speechResponse: 'Đã chọn đáp án C.',
-        transcript: rawText,
-      );
-    }
-
-    // 4.6 Chọn đáp án D / 4 / Bốn / Tư / Thứ tư / Cuối cùng
-    if (_matchesPhrase(norm, [
-      'chon dap an d', 'dap an d', 'chon cau d', 'phuong an d', 'cau d', 'chon d', 'toi chon d', 'toi chon dap an d',
-      'chon dap an 4', 'dap an 4', 'chon cau 4', 'phuong an 4', 'cau 4', 'chon 4', 'so 4', 'chon so 4',
-      'chon dap an bon', 'dap an bon', 'chon cau bon', 'phuong an bon', 'cau bon', 'chon bon',
-      'chon dap an tu', 'dap an tu', 'chon cau tu', 'phuong an tu', 'cau tu', 'chon tu',
-      'dap an thu tu', 'dap an thu 4', 'dap an thu bon', 'chon dap an thu tu', 'chon dap an thu 4', 'chon dap an thu bon',
-      'cau thu tu', 'cau thu 4', 'cau thu bon', 'phuong an thu tu', 'phuong an thu 4',
-      'cai thu tu', 'cai thu 4', 'cai thu bon', 'chon cai thu tu', 'chon cai thu 4',
-      'dap an cuoi cung', 'dap an cuoi', 'chon dap an cuoi cung', 'chon dap an cuoi',
-      'cau cuoi cung', 'cau cuoi', 'phuong an cuoi cung', 'phuong an cuoi',
-      'cai cuoi cung', 'cai cuoi', 'chon cai cuoi cung', 'chon cai cuoi',
-    ]) || _matchesExact(norm, ['d', '4', 'bon', 'tu', 'thu tu', 'thu 4', 'cuoi cung', 'dap an d', 'dap an 4', 'cau d', 'cau 4'])) {
-      return _buildResult(
-        intent: 'select_quiz_option',
-        parameters: {'option': 'D'},
-        speechResponse: 'Đã chọn đáp án D.',
-        transcript: rawText,
-      );
-    }
-
-    // 4.7 Regex bắt các biến thể: "chọn đáp án [A-F|1-6]", "đáp án [A-F|1-6]", "câu [A-F|1-6]"
-    final quizOptionMatch = RegExp(
-      r'^(toi muon chon |toi chon |chon dap an |dap an |chon cau |cau |chon phuong an |phuong an |chon |so )\s*([abcdef123456])\b$',
-    ).firstMatch(norm);
-    if (quizOptionMatch != null) {
-      final rawOpt = quizOptionMatch.group(2)!.toUpperCase();
-      String opt = rawOpt;
-      if (rawOpt == '1') opt = 'A';
-      if (rawOpt == '2') opt = 'B';
-      if (rawOpt == '3') opt = 'C';
-      if (rawOpt == '4') opt = 'D';
-      if (rawOpt == '5') opt = 'E';
-      if (rawOpt == '6') opt = 'F';
-      return _buildResult(
-        intent: 'select_quiz_option',
-        parameters: {'option': opt},
-        speechResponse: 'Đã chọn đáp án $opt.',
-        transcript: rawText,
-      );
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // 5. XÓA TÌM KIẾM & QUẢN LÝ CHỦ ĐỀ
-    // ─────────────────────────────────────────────────────────────────────────
-
-    // 5.1 Xóa tìm kiếm / Về trang chủ
-    if (_matchesPhrase(norm, [
-      'xoa tim kiem', 'huy tim kiem', 'dong tim kiem', 'xoa tu khoa',
-      'bo tim kiem', 'dong ket qua tim kiem',
+      'xoa tim kiem', 'huy tim kiem', 'xoa tu khoa', 'bo tim kiem',
     ])) {
       return _buildResult(
         intent: 'clear_search',
         parameters: {},
-        speechResponse: 'Đã xóa từ khóa tìm kiếm bài học và quay về trang chủ.',
+        speechResponse: 'Đã xóa từ khóa tìm kiếm.',
         transcript: rawText,
       );
     }
 
-    // 5.2 Mở / Đóng danh sách chủ đề
-    if (_matchesPhrase(norm, [
-      'mo danh sach chu de', 'mo chu de', 'danh sach chu de',
-      'chon chu de', 'xem chu de', 'tat ca chu de', 'bang chu de',
-    ])) {
-      return _buildResult(
-        intent: 'open_topic_list',
-        parameters: {},
-        speechResponse: 'Đã mở danh sách chọn chủ đề.',
-        transcript: rawText,
-      );
-    }
-
-    if (_matchesPhrase(norm, [
-      'dong danh sach chu de', 'dong chu de', 'tat chu de', 'thoat chu de',
-    ])) {
-      return _buildResult(
-        intent: 'close_topic_list',
-        parameters: {},
-        speechResponse: 'Đã đóng danh sách chọn chủ đề.',
-        transcript: rawText,
-      );
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // 6. LỊCH SỬ NGHE & XÓA LỊCH SỬ
-    // ─────────────────────────────────────────────────────────────────────────
-
-    if (_matchesPhrase(norm, [
-      'xoa lich su', 'xoa toan bo lich su', 'xoa het lich su', 'xoa lich su nghe',
-    ])) {
-      return _buildResult(
-        intent: 'clear_history',
-        parameters: {},
-        speechResponse: 'Đã xóa toàn bộ lịch sử nghe.',
-        transcript: rawText,
-      );
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // 7. TRỢ NĂNG & THÔNG TIN VỊ TRÍ MÀN HÌNH
-    // ─────────────────────────────────────────────────────────────────────────
-
-    if (_matchesPhrase(norm, [
-      'toi dang o dau', 'dang o dau', 'dang o trang nao',
-      'vi tri hien tai', 'man hinh nao', 'day la dau', 'vi tri cua toi',
-    ])) {
-      return _buildResult(
-        intent: 'get_screen_location',
-        parameters: {},
-        speechResponse: '',
-        transcript: rawText,
-      );
-    }
-
-    if (_matchesPhrase(norm, [
-      'man hinh co gi', 'doc man hinh', 'doc thong tin man hinh',
-      'hien thi gi', 'doc noi dung man hinh', 'thong tin man hinh',
-    ])) {
-      return _buildResult(
-        intent: 'read_screen_info',
-        parameters: {},
-        speechResponse: '',
-        transcript: rawText,
-      );
-    }
-
-    if (_matchesPhrase(norm, [
-      'trang nay dung de lam gi', 'cong dung trang nay',
-      'muc dich trang nay', 'man hinh nay lam gi',
-    ])) {
-      return _buildResult(
-        intent: 'describe_screen_purpose',
-        parameters: {},
-        speechResponse: '',
-        transcript: rawText,
-      );
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // 8. CHỌN BÀI THEO SỐ THỨ TỰ (BÀI SỐ 1, 2, 3...)
-    // ─────────────────────────────────────────────────────────────────────────
-
-    final indexMatch = RegExp(
-      r'^(bai so|mo bai so|chon bai|phat bai|bai)\s*([0-9]+)$',
-    ).firstMatch(norm);
-    if (indexMatch != null) {
-      final numStr = indexMatch.group(2);
-      final numVal = int.tryParse(numStr ?? '1') ?? 1;
-      if (numVal >= 1) {
-        return _buildResult(
-          intent: 'play_index',
-          parameters: {'index': numVal - 1},
-          speechResponse: 'Đang mở bài học số $numVal.',
-          transcript: rawText,
-        );
-      }
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // 9. THOÁT ỨNG DỤNG
-    // ─────────────────────────────────────────────────────────────────────────
-
-    if (_matchesPhrase(norm, [
-      'thoat ung dung', 'dong ung dung', 'thoat app', 'tat app',
-      'dong app', 'exit app',
-    ])) {
-      return _buildResult(
-        intent: 'exit_app',
-        parameters: {},
-        speechResponse: 'Đang thoát ứng dụng.',
-        transcript: rawText,
-      );
-    }
-
-    // Không khớp bất kỳ luật cứng cơ bản nào -> Chuyển sang AI LLM (Gemini) để phân tích ngữ cảnh
+    // Tất cả các lệnh khác (tua thời gian, đổi tốc độ, tìm kiếm chi tiết, soạn/quản lý bình luận, trắc nghiệm, hỏi đáp, v.v.)
+    // sẽ trả về null để chuyển sang Gemini AI Agent Server xử lý.
     return null;
   }
 
-  /// Khớp chính xác hoàn toàn chuỗi (Toàn bộ câu nói là một trong các từ khóa này)
-  static bool _matchesExact(String normText, List<String> patterns) {
-    for (final pattern in patterns) {
-      if (normText == pattern) return true;
+  static bool _matchesPhrase(String text, List<String> phrases) {
+    for (final phrase in phrases) {
+      if (text.contains(phrase)) return true;
     }
     return false;
   }
 
-  /// Khớp cụm từ lệnh độc lập (Cụm từ đứng ở đầu, cuối hoặc toàn bộ câu nói)
-  static bool _matchesPhrase(String normText, List<String> patterns) {
-    for (final pattern in patterns) {
-      if (normText == pattern ||
-          normText.startsWith('$pattern ') ||
-          normText.endsWith(' $pattern') ||
-          normText.contains(' $pattern ')) {
-        return true;
-      }
+  static bool _matchesExact(String text, List<String> exacts) {
+    for (final exact in exacts) {
+      if (text == exact) return true;
     }
     return false;
   }
@@ -930,5 +1359,57 @@ class LocalVoiceRuleMatcher {
       speechResponse: speechResponse,
       userTranscript: transcript,
     );
+  }
+
+  static int _parseIndexFromWord(String word) {
+    final w = word.trim().toLowerCase();
+    final n = int.tryParse(w);
+    if (n != null) return n - 1;
+    switch (w) {
+      case 'nhat':
+      case 'dau':
+      case 'dau tien':
+        return 0;
+      case 'hai':
+      case 'nhi':
+        return 1;
+      case 'ba':
+        return 2;
+      case 'tu':
+      case 'bon':
+        return 3;
+      case 'nam':
+        return 4;
+      default:
+        return 0;
+    }
+  }
+
+  static int _parse1BasedIndexFromWord(String word) {
+    final w = word.trim().toLowerCase();
+    final n = int.tryParse(w);
+    if (n != null) return n;
+    switch (w) {
+      case 'nhat':
+      case 'dau':
+      case 'dau tien':
+        return 1;
+      case 'hai':
+      case 'nhi':
+        return 2;
+      case 'ba':
+        return 3;
+      case 'tu':
+      case 'bon':
+        return 4;
+      case 'nam':
+        return 5;
+      case 'sau':
+        return 6;
+      case 'bay':
+        return 7;
+      default:
+        return 1;
+    }
   }
 }

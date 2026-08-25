@@ -17,6 +17,7 @@ import '../../config/routes/app_routes.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/voice_command_service.dart';
 import '../../core/utils/app_navigator.dart';
+import '../screens/onboarding/interactive_onboarding_screen.dart';
 import '../screens/settings/settings_tab.dart';
 import 'voice_command_overlay.dart';
 
@@ -45,6 +46,9 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     'favorite_tab': 2,
     'favorite': 2,
     'favorites': 2,
+    'playlist_tab': 2,
+    'playlist': 2,
+    'playlists': 2,
     'settings_tab': 3,
     'settings': 3,
   };
@@ -79,6 +83,7 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
     _authSubscription = SupabaseService.client.auth.onAuthStateChange.listen((data) async {
       _onRouteOrAuthChanged();
       if (data.event == AuthChangeEvent.signedOut) {
+        await SupabaseService.clearAllUserCaches();
         final navState = AppNavigator.navigatorKey.currentState;
         if (navState != null) {
           navState.pushNamedAndRemoveUntil(AppRoutes.login, (route) => false);
@@ -194,11 +199,12 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
   }
 
   bool _isLoginScreen() {
+    if (InteractiveOnboardingScreen.isActive.value) return true;
     final currentRoute = AppNavigator.observer.currentRouteName.value;
-    if (currentRoute == AppRoutes.login || currentRoute == '/login') {
-      return true;
-    }
-    if (SupabaseService.currentUser == null) {
+    if (currentRoute == AppRoutes.login ||
+        currentRoute == '/login' ||
+        currentRoute == AppRoutes.onboarding ||
+        currentRoute == '/onboarding') {
       return true;
     }
     return false;
@@ -248,7 +254,7 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
               (target == 'channel_tab' && (currentScreen == 'channel_tab' || currentScreen == 'channel')) ||
               (target == 'notification_tab' && (currentScreen == 'notification_tab' || currentRoute == AppRoutes.notification)) ||
               (target == 'profile_tab' && (currentScreen == 'profile_tab' || currentRoute == AppRoutes.profile)) ||
-              (target == 'playlist_tab' && (currentScreen == 'playlist_tab' || currentRoute == AppRoutes.playlist));
+              ((target == 'playlist_tab' || target == 'playlist') && (currentScreen == 'playlist_tab' || currentScreen == 'favorite_tab' || currentRoute == AppRoutes.playlist || currentRoute == AppRoutes.favorites));
 
           if (isAlreadyOnScreen) {
             SystemSettingsManager.instance.speak('Bạn đang ở màn hình $targetName.');
@@ -280,6 +286,9 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
               'playlist': AppRoutes.playlist,
               'history_tab': AppRoutes.history,
               'history': AppRoutes.history,
+              'onboarding': AppRoutes.onboarding,
+              'guide': AppRoutes.onboarding,
+              'huong_dan': AppRoutes.onboarding,
             };
             if (routeMap.containsKey(target) && navState != null) {
               navState.pushNamed(routeMap[target]!);
@@ -323,6 +332,9 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
       'playlist_tab': 'danh sách phát',
       'playlist': 'danh sách phát',
       'quiz_tab': 'trắc nghiệm kiểm tra',
+      'onboarding': 'hướng dẫn sử dụng',
+      'guide': 'hướng dẫn sử dụng',
+      'huong_dan': 'hướng dẫn sử dụng',
     };
     return map[target] ?? target;
   }
@@ -400,6 +412,7 @@ class _GlobalVoiceWrapperState extends State<GlobalVoiceWrapper> implements Voic
               _voiceController,
               SystemSettingsManager.instance,
               AppNavigator.observer.currentRouteName,
+              InteractiveOnboardingScreen.isActive,
             ]),
             builder: (context, _) {
               final isLogin = _isLoginScreen();

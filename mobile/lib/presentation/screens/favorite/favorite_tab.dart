@@ -19,11 +19,19 @@ class FavoriteTab extends StatefulWidget {
   static bool isDirty = false;
   static final ValueNotifier<int> refreshNotifier = ValueNotifier<int>(0);
   static List<PlaylistModel>? _cachedPlaylists;
+  static String? _cachedUserId;
 
   static void markDirty() {
     isDirty = true;
     _cachedPlaylists = null;
+    _cachedUserId = null;
     refreshNotifier.value++;
+  }
+
+  static void clearCache() {
+    isDirty = true;
+    _cachedPlaylists = null;
+    _cachedUserId = null;
   }
 
   @override
@@ -43,13 +51,17 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
   static const Color _textDark = Color(0xFF111827);
   static const Color _favoriteRed = Color(0xFFDC2626);
 
-  bool _isLoading = FavoriteTab._cachedPlaylists == null;
+  bool _isLoading = FavoriteTab._cachedPlaylists == null || FavoriteTab._cachedUserId != SupabaseService.currentUserId;
   String? _error;
-  List<PlaylistModel> _playlists = FavoriteTab._cachedPlaylists ?? <PlaylistModel>[];
+  List<PlaylistModel> _playlists = (FavoriteTab._cachedUserId == SupabaseService.currentUserId ? FavoriteTab._cachedPlaylists : null) ?? <PlaylistModel>[];
+
+  final ScrollController _scrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
+    AppContextCollector.instance.setCurrentTabScreen('favorite_tab');
+    AppContextCollector.instance.registerScrollController(_scrollController, screenKey: 'favorite_tab');
     FavoriteTab.refreshNotifier.addListener(_onRefreshSignal);
     _loadPlaylists();
   }
@@ -63,26 +75,65 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
   @override
   void dispose() {
     FavoriteTab.refreshNotifier.removeListener(_onRefreshSignal);
+    AppContextCollector.instance.unregisterScrollController(_scrollController, screenKey: 'favorite_tab');
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  void _syncPlaylistsToContext(List<PlaylistModel> playlists) {
+    AppContextCollector.instance.setCurrentTabScreen('favorite_tab');
+    final mapped = playlists.map((p) => {
+      'id': p.id,
+      'name': p.name,
+      'itemCount': p.itemCount,
+      'isDefaultFavorite': p.isDefaultFavorite,
+    }).toList();
+    AppContextCollector.instance.setVisiblePlaylists(mapped);
+    AppContextCollector.instance.setVisibleAudioItems(mapped.map((e) => {
+      'id': e['id'],
+      'title': e['name'],
+      'itemCount': e['itemCount'],
+    }).toList());
   }
 
   Future<void> _loadPlaylists({bool forceFetch = false}) async {
     final userId = SupabaseService.currentUserId;
     if (userId == null) {
-      setState(() {
-        _isLoading = false;
-        _error = 'Vui lòng đăng nhập để xem danh sách phát.';
-      });
+      FavoriteTab.clearCache();
+      if (mounted) {
+        setState(() {
+          _playlists = [];
+          _isLoading = false;
+          _error = 'Vui lòng đăng nhập để xem danh sách phát.';
+        });
+      }
       return;
     }
 
-    // Nếu không ép buộc fetch mới (forceFetch == false) và cache còn sạch (isDirty == false) -> Dùng cache
-    if (!forceFetch && FavoriteTab._cachedPlaylists != null && !FavoriteTab.isDirty) {
+    // Nếu người dùng hiện tại khác với người dùng trong cache -> Xóa sạch cache cũ
+    if (FavoriteTab._cachedUserId != userId) {
+      FavoriteTab._cachedPlaylists = null;
+      FavoriteTab._cachedUserId = null;
+      FavoriteTab.isDirty = true;
+      if (mounted && _playlists.isNotEmpty) {
+        setState(() {
+          _playlists = [];
+          _isLoading = true;
+        });
+      }
+    }
+
+    // Nếu không ép buộc fetch mới (forceFetch == false) và cache còn sạch (isDirty == false) và đúng user -> Dùng cache
+    if (!forceFetch &&
+        FavoriteTab._cachedPlaylists != null &&
+        FavoriteTab._cachedUserId == userId &&
+        !FavoriteTab.isDirty) {
       if (mounted) {
         setState(() {
           _playlists = List.from(FavoriteTab._cachedPlaylists!);
           _isLoading = false;
         });
+        _syncPlaylistsToContext(_playlists);
       }
       return;
     }
@@ -148,26 +199,14 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
 
       if (!mounted) return;
       FavoriteTab._cachedPlaylists = items;
+      FavoriteTab._cachedUserId = userId;
       FavoriteTab.isDirty = false;
       setState(() {
         _playlists = items;
         _isLoading = false;
       });
 
-      AppContextCollector.instance.setVisiblePlaylists(
-        _playlists.map((p) => {
-          'id': p.id,
-          'name': p.name,
-          'itemCount': p.itemCount,
-          'isDefaultFavorite': p.isDefaultFavorite,
-        }).toList(),
-      );
-      AppContextCollector.instance.setVisibleAudioItems(
-        _playlists.map((p) => {
-          'id': p.id,
-          'title': p.name,
-        }).toList(),
-      );
+      _syncPlaylistsToContext(_playlists);
 
       SemanticsService.announce(
         'Đã tải ${_playlists.length} danh sách phát yêu thích.',
@@ -396,6 +435,7 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    _syncPlaylistsToContext(_playlists);
     final textTheme = Theme.of(context).textTheme;
 
     return RefreshIndicator(
@@ -471,6 +511,7 @@ class _FavoriteTabState extends State<FavoriteTab> with AutomaticKeepAliveClient
     );
 
     return ListView(
+      controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       children: [

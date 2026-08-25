@@ -1,4 +1,6 @@
+import 'package:flutter/widgets.dart';
 import '../core/services/supabase_service.dart';
+import '../presentation/screens/notification/notification_screen.dart';
 import 'system_settings_manager.dart';
 
 /// Class quản lý và thu thập ngữ cảnh ứng dụng (Screen, List Audio, Player State)
@@ -13,6 +15,142 @@ class AppContextCollector {
   List<Map<String, dynamic>> _visibleAudioItems = [];
   String? _continueListeningLessonId;
   Map<String, dynamic>? _activePlayingLesson;
+
+  ScrollController? _activeScrollController;
+  final Map<String, ScrollController> _screenScrollControllers = {};
+  final List<ScrollController> _scrollControllerStack = [];
+
+  /// Đăng ký ScrollController của màn hình hiện tại đang hiển thị
+  void registerScrollController(ScrollController controller, {String? screenKey}) {
+    _activeScrollController = controller;
+    if (screenKey != null && screenKey.isNotEmpty) {
+      _screenScrollControllers[screenKey] = controller;
+    }
+    if (!_scrollControllerStack.contains(controller)) {
+      _scrollControllerStack.add(controller);
+    }
+  }
+
+  /// Hủy đăng ký ScrollController khi màn hình đóng/dispose
+  void unregisterScrollController(ScrollController controller, {String? screenKey}) {
+    if (screenKey != null && screenKey.isNotEmpty) {
+      _screenScrollControllers.remove(screenKey);
+    }
+    _scrollControllerStack.remove(controller);
+    if (_activeScrollController == controller) {
+      _activeScrollController = _scrollControllerStack.isNotEmpty ? _scrollControllerStack.last : null;
+    }
+  }
+
+  /// Lấy ScrollController đang hiển thị trên màn hình hiện tại
+  ScrollController? get activeScrollController {
+    // 1. Ưu tiên controller của màn hình hiện tại (currentScreen)
+    if (_screenScrollControllers.containsKey(_currentScreen)) {
+      final ctrl = _screenScrollControllers[_currentScreen];
+      if (ctrl != null && ctrl.hasClients) return ctrl;
+    }
+    // 2. Ưu tiên controller của tab hiện tại (currentTabScreen)
+    if (_screenScrollControllers.containsKey(_currentTabScreen)) {
+      final ctrl = _screenScrollControllers[_currentTabScreen];
+      if (ctrl != null && ctrl.hasClients) return ctrl;
+    }
+    // 3. Fallback controller gần nhất có clients
+    for (final ctrl in _scrollControllerStack.reversed) {
+      if (ctrl.hasClients) return ctrl;
+    }
+    for (final ctrl in _screenScrollControllers.values.toList().reversed) {
+      if (ctrl.hasClients) return ctrl;
+    }
+    return _activeScrollController;
+  }
+
+  /// Cuộn trang xuống dưới
+  Future<bool> scrollDown({double delta = 450}) async {
+    final controller = activeScrollController;
+    if (controller != null && controller.hasClients) {
+      final max = controller.position.maxScrollExtent;
+      final current = controller.offset;
+      if (current >= max - 5) {
+        debugPrint('[AppContextCollector] Already at bottom (offset=$current, max=$max)');
+        return false;
+      }
+      final target = (current + delta).clamp(0.0, max);
+      debugPrint('[AppContextCollector] Scrolling down from $current to $target (max=$max)');
+      await controller.animateTo(
+        target,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+      );
+      return true;
+    }
+    debugPrint('[AppContextCollector] scrollDown failed: activeScrollController=$controller hasClients=${controller?.hasClients}');
+    return false;
+  }
+
+  /// Cuộn trang lên trên
+  Future<bool> scrollUp({double delta = 450}) async {
+    final controller = activeScrollController;
+    if (controller != null && controller.hasClients) {
+      final max = controller.position.maxScrollExtent;
+      final current = controller.offset;
+      if (current <= 5) {
+        debugPrint('[AppContextCollector] Already at top (offset=$current)');
+        return false;
+      }
+      final target = (current - delta).clamp(0.0, max);
+      debugPrint('[AppContextCollector] Scrolling up from $current to $target');
+      await controller.animateTo(
+        target,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  /// Cuộn về đầu trang
+  Future<bool> scrollToTop() async {
+    final controller = activeScrollController;
+    if (controller != null && controller.hasClients) {
+      await controller.animateTo(
+        0.0,
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeOutCubic,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  /// Cuộn xuống cuối cùng của trang
+  Future<bool> scrollToBottom() async {
+    final controller = activeScrollController;
+    if (controller != null && controller.hasClients) {
+      await controller.animateTo(
+        controller.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeOutCubic,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  /// Lấy mô tả chi tiết vị trí cuộn hiện tại của màn hình
+  String getScrollPositionDescription() {
+    final controller = activeScrollController;
+    if (controller != null && controller.hasClients) {
+      final max = controller.position.maxScrollExtent;
+      final offset = controller.offset;
+      if (max <= 0) return 'Toàn bộ nội dung đang nằm trọn trên màn hình.';
+      if (offset <= 15) return 'Bạn đang ở ngay đầu trang.';
+      if (offset >= max - 15) return 'Bạn đã cuộn xuống cuối cùng của trang.';
+      final percent = ((offset / max) * 100).round();
+      return 'Bạn đang ở vị trí $percent% của trang (khu vực giữa trang).';
+    }
+    return 'Vị trí bình thường.';
+  }
 
   final Map<String, dynamic> _playerState = {
     'isPlaying': false,
@@ -43,17 +181,19 @@ class AppContextCollector {
     _currentScreen = _currentTabScreen;
   }
 
-  String get currentTabScreen => _currentTabScreen;
+  int lastReadAudioIndex = 0;
 
   /// Cập nhật danh sách audio item hiển thị đầy đủ
   void setVisibleAudioItems(List<Map<String, dynamic>> items) {
     _visibleAudioItems = List.from(items);
     _visibleAudioTitles = items.map((e) => (e['title'] ?? '').toString()).where((t) => t.isNotEmpty).toList();
+    lastReadAudioIndex = 0;
   }
 
   /// Cập nhật danh sách tiêu đề audio đang hiển thị trên màn hình hiện tại
   void setVisibleAudioTitles(List<String> titles) {
     _visibleAudioTitles = List.from(titles);
+    lastReadAudioIndex = 0;
   }
 
   /// Lấy ID bài học theo vị trí chỉ số 0-indexed trong danh sách hiển thị hoặc lịch sử
@@ -262,6 +402,9 @@ class AppContextCollector {
     _userProfileName = name;
   }
 
+  String? get userProfileName => _userProfileName;
+  List<Map<String, dynamic>> get recentHistoryList => _recentHistoryList;
+
   /// Lấy toàn bộ Map ngữ cảnh để gửi lên Server Gemini AI (Rút gọn tối ưu dung lượng)
   Map<String, dynamic> collectPayload() {
     final now = DateTime.now();
@@ -288,9 +431,24 @@ class AppContextCollector {
       },
     };
 
-    if (_visibleAudioItems.isNotEmpty) {
+  String formatDuration(int seconds) {
+    if (seconds <= 0) return '0 giây';
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    if (m == 0) return '$s giây';
+    if (s == 0) return '$m phút';
+    return '$m phút $s giây';
+  }
+
+    final playerSecs = (_playerState['durationSeconds'] as num?)?.toInt() ?? 0;
+    if (playerSecs > 0) {
+      _playerState['formattedDuration'] = formatDuration(playerSecs);
+    }
+
+    if (_visibleAudioItems.isNotEmpty && _currentScreen != 'favorite_tab' && _currentScreen != 'playlist_tab') {
       int idx = 1;
       payload['visibleAudioDetails'] = _visibleAudioItems.take(15).map((item) {
+        final durationSecs = (item['durationSeconds'] ?? item['duration_seconds'] as num?)?.toInt() ?? 0;
         return {
           'orderIndex': idx++,
           'id': item['id']?.toString() ?? '',
@@ -298,7 +456,8 @@ class AppContextCollector {
           'creatorName': item['creatorName']?.toString() ?? item['creator_name']?.toString() ?? (item['profiles'] is Map ? item['profiles']['full_name']?.toString() : null) ?? 'Tác giả',
           'listenCount': (item['listenCount'] ?? item['listen_count'] as num?)?.toInt() ?? 0,
           'likeCount': (item['likeCount'] ?? item['like_count'] as num?)?.toInt() ?? 0,
-          'durationSeconds': (item['durationSeconds'] ?? item['duration_seconds'] as num?)?.toInt() ?? 0,
+          'durationSeconds': durationSecs,
+          'formattedDuration': formatDuration(durationSecs),
         };
       }).toList();
     }
@@ -314,8 +473,65 @@ class AppContextCollector {
     payload['userSettings'] = {
       'speechRate': SystemSettingsManager.instance.speechRate,
       'notificationsEnabled': SystemSettingsManager.instance.isNotificationsEnabled,
+      'aiVoiceEnabled': SystemSettingsManager.instance.isAiVoiceEnabled,
+      'showFloatingMic': SystemSettingsManager.instance.showFloatingMic,
       'appLanguage': 'Tiếng Việt',
     };
+
+    if (_currentScreen == 'settings_tab') {
+      payload['settingsScreenInfo'] = {
+        'userName': _userProfileName ?? currentUser?.userMetadata?['full_name'] ?? currentUser?.email?.split('@')[0] ?? 'Người dùng Audify',
+        'userEmail': currentUser?.email ?? '',
+        'aiVoiceEnabled': SystemSettingsManager.instance.isAiVoiceEnabled,
+        'showFloatingMic': SystemSettingsManager.instance.showFloatingMic,
+        'notificationsEnabled': SystemSettingsManager.instance.isNotificationsEnabled,
+        'speechRate': SystemSettingsManager.instance.speechRate,
+        'sections': [
+          'Hồ sơ người dùng (Tên hiển thị và Email, Nút đổi tên tài khoản)',
+          'Kênh nội dung (Xem danh sách các kênh bạn đang theo dõi)',
+          'Lịch sử nghe (Xem lại các bài giảng đã nghe gần đây)',
+          'Cài đặt giọng nói phản hồi (Bật/tắt giọng AI phản hồi, Bật/tắt nút Mic AI ở giữa thanh điều hướng, Bật/tắt thông báo bài học & lộ trình, Tùy chỉnh tốc độ đọc AI)',
+          'Đăng xuất tài khoản'
+        ]
+      };
+    }
+
+    if (_currentScreen == 'channel_tab') {
+      payload['followedChannelsScreenInfo'] = {
+        'count': _followedChannels.length,
+        'channels': _followedChannels.take(15).map((c) => {
+          'id': c['id']?.toString() ?? '',
+          'name': (c['name'] ?? c['title'] ?? '').toString(),
+          'followerCount': c['followerCount'] ?? 0,
+          'lessonCount': c['lessonCount'] ?? 0,
+          'bio': c['bio']?.toString() ?? '',
+        }).toList(),
+      };
+    }
+
+    if (_currentScreen == 'history_tab') {
+      payload['historyScreenInfo'] = {
+        'recentHistoryCount': _recentHistoryList.length,
+        'groupedDates': _historyGroupedContext?.keys.toList() ?? [],
+        'historyGrouped': _historyGroupedContext ?? {},
+        'recentHistory': _recentHistoryList.take(15).toList(),
+      };
+    }
+
+    if (_currentScreen == 'notification_screen') {
+      final activeList = NotificationScreen.activeGetNotificationsHandler?.call() ?? [];
+      payload['notificationScreenInfo'] = {
+        'totalCount': activeList.length,
+        'unreadCount': activeList.where((n) => !n.isRead).length,
+        'notifications': activeList.take(15).map((n) => {
+          'id': n.id,
+          'title': n.title,
+          'body': n.body ?? '',
+          'isRead': n.isRead,
+          'createdAt': n.createdAt.toIso8601String(),
+        }).toList(),
+      };
+    }
 
     if (_searchQuery != null) {
       payload['searchQuery'] = _searchQuery;
@@ -341,7 +557,7 @@ class AppContextCollector {
         'creatorName': item['creatorName']?.toString() ?? '',
       }).toList();
     }
-    if (_visiblePlaylists.isNotEmpty) {
+    if (_visiblePlaylists.isNotEmpty && _currentScreen != 'settings_tab') {
       payload['visiblePlaylists'] = _visiblePlaylists.take(10).map((p) => {
         'id': p['id']?.toString() ?? '',
         'name': (p['name'] ?? p['title'] ?? '').toString(),
@@ -426,6 +642,23 @@ class AppContextCollector {
     }
 
     return payload;
+  }
+
+  /// Đặt lại toàn bộ ngữ cảnh khi đăng xuất hoặc đổi tài khoản
+  void reset() {
+    _currentScreen = 'home_tab';
+    _currentTabScreen = 'home_tab';
+    _visibleAudioTitles = [];
+    _visibleAudioItems = [];
+    _continueListeningLessonId = null;
+    _activePlayingLesson = null;
+    _visiblePlaylists = [];
+    _visibleTopics = [];
+    _userProfileName = null;
+    _followedChannels = [];
+    _visibleCommunities = [];
+    _historyGroupedContext = null;
+    _activeQuiz = null;
   }
 
   String get currentScreen => _currentScreen;

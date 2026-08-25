@@ -6,9 +6,11 @@ import '../../../accessibility/global_search_controller.dart';
 import '../../../accessibility/system_settings_manager.dart';
 import '../../../config/routes/app_routes.dart';
 import '../../../core/utils/app_navigator.dart';
+import '../../../core/services/notification_service.dart';
 import '../community/community_tab.dart';
 import '../settings/settings_tab.dart';
 import '../favorite/favorite_tab.dart';
+import '../notification/notification_screen.dart';
 
 import 'home_page_model.dart';
 import 'home_tab.dart';
@@ -48,6 +50,7 @@ class _HomePageWidgetState extends State<HomePageWidget> {
 
     AppNavigator.homeTabIndexNotifier.addListener(_onHomeTabNotifierChanged);
     SystemSettingsManager.instance.addListener(_onSettingsChanged);
+    NotificationService.instance.init();
   }
 
   void _onSettingsChanged() {
@@ -141,6 +144,75 @@ class _HomePageWidgetState extends State<HomePageWidget> {
                             );
                           },
                         ),
+
+                        // Nút Chuông Thông Báo với Badge Số lượng Chưa đọc Realtime
+                        ValueListenableBuilder<int>(
+                          valueListenable: NotificationService.instance.unreadCountNotifier,
+                          builder: (context, unreadCount, _) {
+                            final label = unreadCount > 0
+                                ? 'Thông báo. Có $unreadCount thông báo mới chưa đọc. Chạm hai lần để mở.'
+                                : 'Thông báo. Không có thông báo mới. Chạm hai lần để mở.';
+                            return Semantics(
+                              button: true,
+                              label: label,
+                              child: Material(
+                                color: Colors.transparent,
+                                shape: const CircleBorder(),
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  onTap: () {
+                                    HapticFeedback.lightImpact();
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => const NotificationScreen(),
+                                      ),
+                                    );
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(8.0),
+                                    child: Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        const Icon(
+                                          Icons.notifications_rounded,
+                                          color: Color(0xFF111827),
+                                          size: 26,
+                                        ),
+                                        if (unreadCount > 0)
+                                          Positioned(
+                                            top: -4,
+                                            right: -4,
+                                            child: Container(
+                                              padding: const EdgeInsets.all(3),
+                                              decoration: const BoxDecoration(
+                                                color: Color(0xFFDC2626),
+                                                shape: BoxShape.circle,
+                                              ),
+                                              constraints: const BoxConstraints(
+                                                minWidth: 18,
+                                                minHeight: 18,
+                                              ),
+                                              child: Center(
+                                                child: Text(
+                                                  unreadCount > 99 ? '99+' : '$unreadCount',
+                                                  style: GoogleFonts.inter(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w900,
+                                                    color: Colors.white,
+                                                    height: 1,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ],
                     ),
                   ),
@@ -226,11 +298,12 @@ class _HomePageWidgetState extends State<HomePageWidget> {
     final tabLabel = label == 'Kênh follow' ? 'Kênh nội dung' : label;
 
     void selectTab() {
+      HapticFeedback.lightImpact();
       if (index == 0) {
         GlobalSearchController.instance.clearSearch();
+        AppNavigator.refreshHomeNotifier.value++;
       }
       if (_currentTabIndex == index) return;
-      HapticFeedback.lightImpact();
       _syncTabScreenContext(index);
       setState(() {
         _currentTabIndex = index;
@@ -241,10 +314,7 @@ class _HomePageWidgetState extends State<HomePageWidget> {
       container: true,
       button: true,
       selected: isSelected,
-      label: tabLabel,
-      hint: isSelected
-          ? 'Đang chọn'
-          : 'Chạm đúp để chọn',
+      label: 'Tab $tabLabel',
       onTap: selectTab,
       child: ExcludeSemantics(
         child: InkWell(

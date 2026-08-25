@@ -23,6 +23,7 @@ import '../../../data/models/comment_model.dart';
 import '../../../data/models/lesson_model.dart';
 import '../../../data/models/quiz_question_model.dart';
 import '../../../data/repositories/quiz_repository.dart';
+import '../../widgets/report_audio_dialog.dart';
 
 /// Màn hình phát Audio CHUYÊN BIỆT dành riêng cho Lộ Trình / Chặng Nhiệm Vụ Cộng Đồng
 /// - Cấm tua audio (isSeekDisabled)
@@ -40,6 +41,8 @@ class CommunityAudioScreenWidget extends StatefulWidget {
   final String lessonId;
   final String roadmapId;
   final String? missionTitle;
+
+  static Future<String> Function()? activeReportAudioHandler;
 
   @override
   State<CommunityAudioScreenWidget> createState() => _CommunityAudioScreenWidgetState();
@@ -160,11 +163,37 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
       }
     });
 
+    CommunityAudioScreenWidget.activeReportAudioHandler = () async {
+      if (_lesson == null) return 'no_lesson';
+      return await ReportAudioDialog.show(
+        context,
+        lessonId: _lesson!.id,
+        lessonTitle: _lesson!.title,
+      );
+    };
+
     _loadLessonById(_currentLessonId, restoreFromSession: false, addToHistory: true);
+  }
+
+  Future<void> _showReportAudioModal() async {
+    if (_lesson == null) return;
+    final wasPlaying = GlobalAudioController.instance.isPlaying;
+    if (wasPlaying) {
+      GlobalAudioController.instance.pause();
+    }
+    await ReportAudioDialog.show(
+      context,
+      lessonId: _lesson!.id,
+      lessonTitle: _lesson!.title,
+    );
+    if (wasPlaying) {
+      GlobalAudioController.instance.play();
+    }
   }
 
   @override
   void dispose() {
+    CommunityAudioScreenWidget.activeReportAudioHandler = null;
     GlobalAudioController.instance.unregisterDelegate(this);
     _tabController.dispose();
 
@@ -180,9 +209,17 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
 
   // Implementation of GlobalAudioDelegate
   @override
-  void onPlay() => _togglePlayPause();
+  void onPlay() {
+    if (!_isPlaying) {
+      _togglePlayPause();
+    }
+  }
   @override
-  void onPause() => _togglePlayPause();
+  void onPause() {
+    if (_isPlaying) {
+      _togglePlayPause();
+    }
+  }
   @override
   void onSeekTo(Duration position) {}
   @override
@@ -684,6 +721,28 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
           lessonId: _lesson!.id,
           totalSeconds: durationSeconds,
         ));
+
+        // Tự động ghi nhận hoàn thành Chặng nhiệm vụ vào community_mission_completions
+        try {
+          final missionQuery = await SupabaseService.client
+              .from('community_missions')
+              .select('id')
+              .eq('lesson_id', _lesson!.id);
+          for (final m in (missionQuery as List)) {
+            final mId = m['id']?.toString();
+            if (mId != null && mId.isNotEmpty) {
+              await SupabaseService.client
+                  .from('community_mission_completions')
+                  .upsert({
+                'user_id': userId,
+                'mission_id': mId,
+                'completed_at': DateTime.now().toUtc().toIso8601String(),
+              });
+            }
+          }
+        } catch (mErr) {
+          debugPrint('[CommunityAudioScreen] Error updating mission completion: $mErr');
+        }
       }
     } catch (error) {
       debugPrint('Save current progress error: $error');
@@ -708,6 +767,13 @@ class _CommunityAudioScreenWidgetState extends State<CommunityAudioScreenWidget>
           style: GoogleFonts.lexend(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
         ),
         centerTitle: true,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.flag_outlined, color: Colors.black),
+            tooltip: 'Báo cáo vi phạm',
+            onPressed: _showReportAudioModal,
+          ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator(color: _amberDark))

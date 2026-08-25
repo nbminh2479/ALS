@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'supabase_service.dart';
 
@@ -9,9 +10,68 @@ class InteractionTracker {
   InteractionTracker._();
   static final InteractionTracker instance = InteractionTracker._();
 
+  /// Bộ nhớ phiên toàn cục lưu thông tin bài học vừa nghe trước đó (dùng để nhận diện chuỗi Audio A -> Audio B trên toàn app)
+  static Map<String, dynamic>? lastListenedLessonInfo;
+
   /// Bộ nhớ đệm (In-memory Cache) lưu trữ bản đồ `topicId -> parentTopicId`
   /// Giúp tra cứu động cho các ID bài học / chủ đề mới phát sinh từ Supabase CSDL mà không bị bỏ sót.
   static final Map<int, int> topicParentCache = {};
+
+  /// Ghi nhận khi người dùng bắt đầu phát một bài Audio mới.
+  /// Tự động kiểm tra nếu trước đó đã từng nghe một bài Audio khác -> Lập tức ghi log chuỗi `next_audio` vào database!
+  void recordAudioPlaybackStart({
+    required String lessonId,
+    required int topicId,
+    String? topicName,
+    String source = 'app',
+  }) {
+    if (lastListenedLessonInfo != null &&
+        lastListenedLessonInfo!['lesson_id'] != lessonId &&
+        (lastListenedLessonInfo!['listened_seconds'] as int? ?? 0) >= 3) {
+      final prevLessonId = lastListenedLessonInfo!['lesson_id'] as String;
+      final prevTopicId = lastListenedLessonInfo!['topic_id'] as int;
+      final prevTopicName = lastListenedLessonInfo!['topic_name'] as String?;
+      final prevListenedSecs = lastListenedLessonInfo!['listened_seconds'] as int? ?? 0;
+      final prevTotalSecs = lastListenedLessonInfo!['total_seconds'] as int? ?? 0;
+      final prevRatio = prevTotalSecs > 0 ? (prevListenedSecs / prevTotalSecs) : 0.0;
+
+      // Ghi log chuyển tiếp từ bài Audio trước (A) sang bài Audio hiện tại (B)
+      unawaited(logNextAudioTransition(
+        sourceLessonId: prevLessonId,
+        sourceTopicId: prevTopicId,
+        sourceTopicName: prevTopicName,
+        nextLessonId: lessonId,
+        nextTopicId: topicId,
+        nextTopicName: topicName,
+        completionRate: prevRatio,
+        listenedSeconds: prevListenedSecs,
+        totalSeconds: prevTotalSecs,
+        transitionTrigger: source,
+      ));
+    }
+
+    // Thiết lập bài hiện tại làm bài mốc cho lần nghe kế tiếp
+    lastListenedLessonInfo = {
+      'lesson_id': lessonId,
+      'topic_id': topicId,
+      'topic_name': topicName,
+      'listened_seconds': 0,
+      'total_seconds': 0,
+      'started_at': DateTime.now(),
+    };
+  }
+
+  /// Cập nhật tiến trình nghe bài hiện tại trong phiên toàn cục
+  void updateCurrentPlaybackProgress({
+    required String lessonId,
+    required int listenedSeconds,
+    required int totalSeconds,
+  }) {
+    if (lastListenedLessonInfo != null && lastListenedLessonInfo!['lesson_id'] == lessonId) {
+      lastListenedLessonInfo!['listened_seconds'] = listenedSeconds;
+      lastListenedLessonInfo!['total_seconds'] = totalSeconds;
+    }
+  }
 
   /// Tra cứu hoặc truy vấn động `parent_topic_id` của một topicId:
   /// 1. Ưu tiên lấy từ explicitParentTopicId nếu được truyền vào.
@@ -181,9 +241,23 @@ class InteractionTracker {
       };
 
       await SupabaseService.client.from('user_interaction_logs').insert(payload);
-      debugPrint('[InteractionTracker] Successfully logged "$interactionType" for lesson $lessonId');
+      
+      debugPrint('═══════════════════════════════════════════════════════════════');
+      debugPrint('[UserInteractionLogs] 📝 ĐÃ GHI NHẬN VÀO BẢNG user_interaction_logs:');
+      debugPrint('  • Loại tương tác (interaction_type): "$interactionType"');
+      debugPrint('  • Bài học hiện tại (lesson_id): $lessonId');
+      debugPrint('  • Chủ đề bài học (source_topic_id): ${interactionData?['source_topic_id']} (${interactionData?['source_topic_name']})');
+      if (interactionData?['next_audio'] != null || interactionType == 'recommendation_click') {
+        debugPrint('  • 🎯 BÀI HỌC KẾ TIẾP (next_audio): ${interactionData?['next_audio']} (Topic: ${interactionData?['next_topic_id']} - ${interactionData?['next_topic_name']})');
+      } else if (interactionType == 'listen') {
+        debugPrint('  • 🎧 Tiến trình nghe: ${interactionData?['listened_seconds']}s | Tỉ lệ hoàn thành: ${( (interactionData?['completion_ratio'] as num? ?? 0) * 100).toStringAsFixed(1)}%');
+      }
+      debugPrint('  • Trạng thái: ✅ LƯU THÀNH CÔNG VÀO DATABASE (user_interaction_logs)');
+      debugPrint('═══════════════════════════════════════════════════════════════');
     } catch (e) {
-      debugPrint('[InteractionTracker] Error recording interaction: $e');
+      debugPrint('═══════════════════════════════════════════════════════════════');
+      debugPrint('[UserInteractionLogs] ❌ LỖI GHI NHẬN VÀO user_interaction_logs: $e');
+      debugPrint('═══════════════════════════════════════════════════════════════');
     }
   }
 
@@ -231,9 +305,66 @@ class InteractionTracker {
 
     await trackInteraction(
       lessonId: sourceTopicId.toString(),
-      interactionType: 'recommendation_transition',
+      interactionType: 'recommendation_click',
       interactionData: interactionData,
     );
+  }
+
+  /// Ghi nhận chuỗi hành vi chuyển tiếp từ Audio A (nguồn) sang Audio B (kế tiếp).
+  /// Trong cột `interaction_data` lưu đầy đủ thông tin:
+  /// - `next_audio`: ID của bài Audio B
+  /// - `next_topic_id`: Topic ID của bài Audio B
+  /// - `next_parent_topic_id`: Nhóm chủ đề cha của Audio B
+  /// - `is_same_group`, `is_related_group`: Tương quan nhóm chủ đề giữa A và B
+  /// Phục vụ việc xuất file dữ liệu huấn luyện (Retrain) mô hình AI đề xuất bài học tiếp theo.
+  Future<void> logNextAudioTransition({
+    required String sourceLessonId,
+    required int sourceTopicId,
+    String? sourceTopicName,
+    required String nextLessonId,
+    required int nextTopicId,
+    String? nextTopicName,
+    int? nextParentTopicId,
+    double completionRate = 0.0,
+    int listenedSeconds = 0,
+    int totalSeconds = 0,
+    String transitionTrigger = 'click_next',
+  }) async {
+    final parentA = await fetchParentTopicIdAsync(sourceTopicId);
+    final parentB = nextParentTopicId ?? await fetchParentTopicIdAsync(nextTopicId);
+    final sameGroup = (parentA == parentB) ? 1 : 0;
+    final relatedGroup = (sameGroup == 1) ? 1 : ((parentA - parentB).abs() <= 2 ? 1 : 0);
+
+    final interactionData = buildDatasetSchemaData(
+      sourceTopicId: sourceTopicId,
+      sourceTopicName: sourceTopicName,
+      parentTopicId: parentA,
+      sourceCompletionRate: completionRate > 0 ? completionRate : 0.85,
+      recommendedTopicId: nextTopicId,
+      targetTopicGroup: parentB,
+      isSameGroup: sameGroup,
+      isRelatedGroup: relatedGroup,
+      extraData: {
+        'source_lesson_id': sourceLessonId,
+        'next_audio': nextLessonId,
+        'next_audio_id': nextLessonId,
+        'next_topic_id': nextTopicId,
+        'next_audio_topic_id': nextTopicId,
+        'next_topic_name': nextTopicName ?? 'Chu de $nextTopicId',
+        'next_parent_topic_id': parentB,
+        'listened_seconds': listenedSeconds,
+        'total_seconds': totalSeconds,
+        'completion_ratio': double.parse(completionRate.toStringAsFixed(4)),
+        'transition_trigger': transitionTrigger,
+      },
+    );
+
+    await trackInteraction(
+      lessonId: sourceLessonId,
+      interactionType: 'recommendation_click',
+      interactionData: interactionData,
+    );
+    debugPrint('[InteractionTracker] 🎯 Đã lưu log Next Audio (recommendation_click): Audio A [$sourceLessonId (Topic $sourceTopicId)] ➔ Audio B [$nextLessonId (Topic $nextTopicId)]');
   }
 
   /// 1. Log tương tác Nghe bài học (Listen duration & completion ratio)

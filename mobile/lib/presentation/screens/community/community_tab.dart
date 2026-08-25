@@ -8,7 +8,10 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../accessibility/app_context_collector.dart';
+import '../../../accessibility/system_settings_manager.dart';
+import '../../../config/routes/app_routes.dart';
 import '../../../core/services/community_service.dart';
+import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/app_formatter.dart';
 import 'community_detail_screen.dart';
 
@@ -22,6 +25,12 @@ class CommunityTab extends StatefulWidget {
   static void Function(String tier)? activeFilterTierHandler;
   static void Function(String? query, String? tier)? activeSearchCommunityHandler;
   static bool Function(String? name, int? index, bool onlyJoined)? activeOpenCommunityDetailHandler;
+  static Future<Map<String, dynamic>> Function()? activeCheckInHandler;
+  static Future<void> Function()? activeReloadDataHandler;
+  static List<JoinedCommunityDetail> Function()? activeGetJoinedCommunitiesHandler;
+  static List<CommunityInfo> Function()? activeGetDiscoveryCommunitiesHandler;
+  static List<CommunityInfo> Function()? activeGetTopLeaderboardHandler;
+  static List<CommunityTopMember> Function()? activeGetStreakLeaderboardHandler;
 
   @override
   State<CommunityTab> createState() => _CommunityTabState();
@@ -48,11 +57,15 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
 
   List<CommunityInfo> _communities = [];
   List<JoinedCommunityDetail> _joinedCommunities = [];
+  List<CommunityTopMember> _globalStreakLeaders = [];
   Set<String> _joinedCommunityIds = {};
+  CommunitySeasonInfo? _activeSeason;
   bool _isLoading = true;
+  bool _isCheckingInQuick = false;
   String _selectedTier = 'Tất cả';
   String _searchQuery = '';
   String? _actionLoadingCommunityId;
+  String _topLeaderboardMode = 'community'; // 'community' | 'streak'
 
   bool _isJoinedExpanded = false;
   bool _isTop10Expanded = false;
@@ -92,19 +105,31 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
     };
 
     CommunityTab.activeLeaveCommunityHandler = (idOrName) async {
-      CommunityInfo? target;
-      for (final c in _communities) {
-        if (c.id == idOrName || c.name.toLowerCase().contains(idOrName.toLowerCase())) {
-          target = c;
+      String? targetId;
+      for (final j in _joinedCommunities) {
+        if (j.community.id == idOrName || j.community.name.toLowerCase().contains(idOrName.toLowerCase())) {
+          targetId = j.community.id;
           break;
         }
       }
-      if (target != null) {
-        final res = await CommunityService.instance.leaveCommunity(target.id);
+      if (targetId == null) {
+        for (final c in _communities) {
+          if (c.id == idOrName || c.name.toLowerCase().contains(idOrName.toLowerCase())) {
+            targetId = c.id;
+            break;
+          }
+        }
+      }
+      if (targetId != null) {
+        final res = await CommunityService.instance.leaveCommunity(targetId);
         await _loadData();
         return res;
       }
       return {'success': false, 'error': 'Không tìm thấy cộng đồng "$idOrName".'};
+    };
+
+    CommunityTab.activeReloadDataHandler = () async {
+      if (mounted) await _loadData();
     };
 
     CommunityTab.activeFilterTierHandler = (tier) {
@@ -155,7 +180,38 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
       return false;
     };
 
-    _loadData();
+    CommunityTab.activeCheckInHandler = () async {
+      final activeUnchecked = _joinedCommunities
+          .where((item) => !item.community.isFrozen && !item.memberStatus.hasCheckedInToday)
+          .toList();
+
+      if (activeUnchecked.isEmpty) {
+        final anyActive = _joinedCommunities.any((item) => !item.community.isFrozen);
+        if (!anyActive && _joinedCommunities.isNotEmpty) {
+          final msg = 'Cộng đồng bạn tham gia đang bị tạm khóa nên không thể điểm danh.';
+          await SystemSettingsManager.instance.speakAndWait(msg);
+          return {'success': false, 'error': msg};
+        }
+        final msg = 'Bạn đã điểm danh tất cả cộng đồng hôm nay rồi.';
+        await SystemSettingsManager.instance.speakAndWait(msg);
+        return {'success': false, 'error': msg};
+      }
+
+      await _handleQuickCheckIn();
+      return {'success': true};
+    };
+
+    CommunityTab.activeGetJoinedCommunitiesHandler = () => _joinedCommunities;
+    CommunityTab.activeGetDiscoveryCommunitiesHandler = () => _communities;
+    CommunityTab.activeGetTopLeaderboardHandler = () {
+      final list = List<CommunityInfo>.from(_communities);
+      list.sort((a, b) => b.memberCount.compareTo(a.memberCount));
+      return list.take(10).toList();
+    };
+    CommunityTab.activeGetStreakLeaderboardHandler = () => _globalStreakLeaders;
+
+    _loadData(isInitial: true);
+    AppContextCollector.instance.registerScrollController(_scrollController, screenKey: 'community_tab');
   }
 
   @override
@@ -165,6 +221,13 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
     CommunityTab.activeFilterTierHandler = null;
     CommunityTab.activeSearchCommunityHandler = null;
     CommunityTab.activeOpenCommunityDetailHandler = null;
+    CommunityTab.activeCheckInHandler = null;
+    CommunityTab.activeReloadDataHandler = null;
+    CommunityTab.activeGetJoinedCommunitiesHandler = null;
+    CommunityTab.activeGetDiscoveryCommunitiesHandler = null;
+    CommunityTab.activeGetTopLeaderboardHandler = null;
+    CommunityTab.activeGetStreakLeaderboardHandler = null;
+    AppContextCollector.instance.unregisterScrollController(_scrollController, screenKey: 'community_tab');
     _debounceTimer?.cancel();
     _searchController.removeListener(_onSearchChanged);
     _searchController.dispose();
@@ -185,7 +248,27 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
     });
   }
 
-  Future<void> _loadData() async {
+  // In-memory cache for instant 0ms tab switching
+  static List<CommunityInfo>? _cachedCommunities;
+  static List<JoinedCommunityDetail>? _cachedJoined;
+  static List<CommunityTopMember>? _cachedStreakLeaders;
+  static CommunitySeasonInfo? _cachedActiveSeason;
+
+  Future<void> _loadData({bool isInitial = false}) async {
+    // Nếu có cache, render ngay lập tức cho người dùng
+    if (_cachedCommunities != null && isInitial) {
+      final joined = _cachedJoined ?? [];
+      final joinedIds = joined.map((j) => j.community.id).toSet();
+      setState(() {
+        _communities = _cachedCommunities!;
+        _joinedCommunities = joined;
+        _joinedCommunityIds = joinedIds;
+        _globalStreakLeaders = _cachedStreakLeaders ?? [];
+        _activeSeason = _cachedActiveSeason;
+        _isLoading = false;
+      });
+    }
+
     try {
       final results = await Future.wait([
         CommunityService.instance.getAllCommunities(
@@ -193,19 +276,30 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
           tierFilter: _selectedTier,
         ),
         CommunityService.instance.getJoinedCommunitiesWithStatus(),
-        CommunityService.instance.getUserJoinedCommunityIds(),
+        CommunityService.instance.getGlobalStreakLeaderboard(limit: 10),
+        CommunityService.instance.getActiveSeason(),
       ]);
 
       if (!mounted) return;
 
       final communities = results[0] as List<CommunityInfo>;
       final joined = results[1] as List<JoinedCommunityDetail>;
-      final joinedIds = results[2] as Set<String>;
+      final joinedIds = joined.map((j) => j.community.id).toSet();
+      final streakLeaders = results[2] as List<CommunityTopMember>;
+      final activeSeason = results[3] as CommunitySeasonInfo?;
+
+      // Lưu cache
+      _cachedCommunities = communities;
+      _cachedJoined = joined;
+      _cachedStreakLeaders = streakLeaders;
+      _cachedActiveSeason = activeSeason;
 
       setState(() {
         _communities = communities;
         _joinedCommunities = joined;
         _joinedCommunityIds = joinedIds;
+        _globalStreakLeaders = streakLeaders;
+        _activeSeason = activeSeason;
         _isLoading = false;
       });
 
@@ -249,8 +343,84 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
     }
   }
 
+  /// Hiển thị hộp thoại yêu cầu đăng nhập đối với tài khoản Khách
+  void _showGuestLoginPromptDialog(String action) {
+    HapticFeedback.mediumImpact();
+    SemanticsService.announce('Bạn đang ở chế độ Khách. Vui lòng đăng nhập để $action.', TextDirection.ltr);
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF3C7),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.lock_outline_rounded, color: Color(0xFFD97706), size: 24),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Yêu Cầu Đăng Nhập',
+                style: GoogleFonts.inter(fontSize: 17, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Tài khoản Khách chỉ có thể nghe audio bài học. Vui lòng đăng nhập bằng tài khoản Google để $action!',
+          style: GoogleFonts.inter(fontSize: 14, color: const Color(0xFF4B5563), height: 1.45),
+        ),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: Text('Để sau', style: GoogleFonts.inter(color: Colors.grey.shade600, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).pushNamed(AppRoutes.login);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFACC15),
+                    foregroundColor: const Color(0xFF0F172A),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  child: Text('Đăng nhập', style: GoogleFonts.inter(fontWeight: FontWeight.w800)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _handleJoinLeave(CommunityInfo comm) async {
     final isJoined = _joinedCommunityIds.contains(comm.id);
+
+    // Chặn tài khoản Khách tham gia Cộng đồng
+    if (!isJoined && SupabaseService.currentUserId == null) {
+      _showGuestLoginPromptDialog('tham gia Cộng đồng và đóng góp điểm thi đua');
+      return;
+    }
+
     setState(() => _actionLoadingCommunityId = comm.id);
 
     if (isJoined) {
@@ -411,13 +581,22 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
     }
 
     HapticFeedback.lightImpact();
-    SemanticsService.announce('Mở chi tiết Cộng đồng ${comm.name}', TextDirection.ltr);
+    CommunityMemberStatus? memberStatus;
+    for (final j in _joinedCommunities) {
+      if (j.community.id == comm.id) {
+        memberStatus = j.memberStatus;
+        break;
+      }
+    }
+
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => CommunityDetailScreen(
           communityId: comm.id,
           creatorId: comm.creatorId,
           communityName: comm.name,
+          initialCommunity: comm,
+          initialMemberStatus: memberStatus,
         ),
       ),
     ).then((_) => _loadData());
@@ -613,85 +792,332 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
     );
   }
 
-  /// ⚡ Khối Tiến Độ XP Cá Nhân Hàng Ngày
-  Widget _buildPersonalDailyProgressCard() {
-    int totalTodayXp = 0;
-    for (final item in _joinedCommunities) {
-      totalTodayXp += item.memberStatus.todayXpContributed;
+  /// Xử lý Điểm danh nhanh từ màn hình chính Cộng đồng (Chỉ điểm danh cho các cộng đồng KHÔNG BỊ KHÓA)
+  Future<void> _handleQuickCheckIn() async {
+    if (_isCheckingInQuick) return;
+
+    if (SupabaseService.currentUserId == null) {
+      _showGuestLoginPromptDialog('thực hiện điểm danh và nhận điểm thưởng');
+      return;
     }
-    final isLimitReached = totalTodayXp >= 15000;
-    final progress = (totalTodayXp / 15000.0).clamp(0.0, 1.0);
 
-    final semanticsLabel =
-        'Báo cáo tiến độ học tập hôm nay. Tổng số XP tích lũy: ${formatNumber(totalTodayXp)} trên 15,000 XP giới hạn. ${isLimitReached ? "Bạn đã đạt giới hạn cày điểm hôm nay." : "Hãy tiếp tục nghe audio bài học để đóng góp điểm cho cộng đồng."}';
+    // Lọc ra các cộng đồng hợp lệ đã tham gia mà KHÔNG BỊ KHÓA và CHƯA ĐIỂM DANH HÔM NAY
+    final activeUnchecked = _joinedCommunities
+        .where((item) => !item.community.isFrozen && !item.memberStatus.hasCheckedInToday)
+        .toList();
 
-    return MergeSemantics(
-      child: Semantics(
-        container: true,
-        label: semanticsLabel,
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: _darkCardBg,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: _amberDark.withValues(alpha: 0.3), width: 1.2),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.08),
-                blurRadius: 8,
-                offset: const Offset(0, 3),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    if (activeUnchecked.isEmpty) {
+      final anyActive = _joinedCommunities.any((item) => !item.community.isFrozen);
+      final msg = (!anyActive && _joinedCommunities.isNotEmpty)
+          ? '🔒 Cộng đồng bạn tham gia đang bị tạm khóa nên không thể điểm danh.'
+          : '✅ Bạn đã điểm danh hôm nay rồi!';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: (!anyActive && _joinedCommunities.isNotEmpty) ? const Color(0xFFDC2626) : Colors.grey.shade800,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      SystemSettingsManager.instance.speak(msg);
+      return;
+    }
+
+    setState(() => _isCheckingInQuick = true);
+
+    int totalXpEarned = 0;
+    int successCount = 0;
+    bool hasStreakBonus = false;
+    String lastMessage = '';
+
+    for (final item in activeUnchecked) {
+      final res = await CommunityService.instance.checkIn(item.community.id);
+      if (res.success) {
+        successCount++;
+        totalXpEarned += res.xpEarned;
+        if (res.isStreakBonus) hasStreakBonus = true;
+        lastMessage = res.message ?? '';
+      }
+    }
+
+    if (!mounted) return;
+    setState(() => _isCheckingInQuick = false);
+
+    if (successCount > 0) {
+      HapticFeedback.heavyImpact();
+      SystemSound.play(SystemSoundType.click);
+      final msg = successCount == 1 && lastMessage.isNotEmpty
+          ? lastMessage
+          : (hasStreakBonus
+              ? '🔥 Điểm danh thành công $successCount cộng đồng! Nhận x2 thưởng: +${formatNumber(totalXpEarned)} XP!'
+              : '🎉 Điểm danh thành công $successCount cộng đồng! Nhận +${formatNumber(totalXpEarned)} XP!');
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: _amberDark.withValues(alpha: 0.2),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.bolt_rounded, color: _yellowPrimary, size: 22),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'TIẾN ĐỘ TÍCH LŨY XP HÔM NAY',
-                      style: GoogleFonts.inter(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                        letterSpacing: 0.4,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    '${formatNumber(totalTodayXp)} / 15K',
-                    style: GoogleFonts.inter(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w900,
-                      color: isLimitReached ? const Color(0xFF4ADE80) : _yellowPrimary,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 8,
-                  backgroundColor: Colors.white12,
-                  color: isLimitReached ? const Color(0xFF4ADE80) : _yellowPrimary,
+              Text(hasStreakBonus ? '🔥 ' : '🎉 ', style: const TextStyle(fontSize: 18)),
+              Expanded(
+                child: Text(
+                  msg,
+                  style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: Colors.white),
                 ),
               ),
             ],
           ),
+          backgroundColor: hasStreakBonus ? const Color(0xFFEA580C) : _tealAccent,
+          behavior: SnackBarBehavior.floating,
         ),
+      );
+      SemanticsService.announce(msg, TextDirection.ltr);
+      SystemSettingsManager.instance.speak(msg);
+      _loadData();
+    } else {
+      HapticFeedback.vibrate();
+      final msg = 'Không thể điểm danh do cộng đồng đang bị tạm khóa hoặc đã điểm danh.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg), backgroundColor: const Color(0xFFDC2626), behavior: SnackBarBehavior.floating),
+      );
+      SemanticsService.announce(msg, TextDirection.ltr);
+      SystemSettingsManager.instance.speak(msg);
+    }
+  }
+
+  /// ⚡ Khối Tiến Độ XP Cá Nhân Hàng Ngày & Chuỗi Điểm Danh
+  Widget _buildPersonalDailyProgressCard() {
+    int totalTodayXp = 0;
+    int maxStreak = 0;
+
+    // Phân loại cộng đồng đang hoạt động vs bị khóa
+    final activeJoined = _joinedCommunities.where((item) => !item.community.isFrozen).toList();
+    final frozenJoined = _joinedCommunities.where((item) => item.community.isFrozen).toList();
+    final activeUnchecked = activeJoined.where((item) => !item.memberStatus.hasCheckedInToday).toList();
+
+    for (final item in _joinedCommunities) {
+      totalTodayXp += item.memberStatus.todayXpContributed;
+    }
+
+    for (final item in (activeJoined.isNotEmpty ? activeJoined : frozenJoined)) {
+      if (item.memberStatus.streakCount > maxStreak) {
+        maxStreak = item.memberStatus.streakCount;
+      }
+    }
+
+    final isLimitReached = totalTodayXp >= 15000;
+    final progress = (totalTodayXp / 15000.0).clamp(0.0, 1.0);
+    final bool isAllJoinedFrozen = activeJoined.isEmpty && frozenJoined.isNotEmpty;
+    final bool isAllActiveCheckedIn = activeJoined.isNotEmpty && activeUnchecked.isEmpty;
+    final bool canCheckIn = activeUnchecked.isNotEmpty;
+    final bool hasAnyStreakBonus = activeUnchecked.any((item) {
+      final nextStreak = item.memberStatus.streakCount + 1;
+      return nextStreak >= 7 && (nextStreak % 7 == 0);
+    });
+
+    final semanticsLabel =
+        'Báo cáo tiến độ học tập hôm nay. Tổng số XP tích lũy: ${formatNumber(totalTodayXp)} trên 15,000 XP giới hạn. Chuỗi điểm danh: $maxStreak ngày. ${isLimitReached ? "Bạn đã đạt giới hạn cày điểm hôm nay." : "Hãy tiếp tục nghe audio bài học để đóng góp điểm cho cộng đồng."}';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _darkCardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _amberDark.withValues(alpha: 0.3), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            label: semanticsLabel,
+            excludeSemantics: true,
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: _amberDark.withValues(alpha: 0.2),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.bolt_rounded, color: _yellowPrimary, size: 22),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'TIẾN ĐỘ TÍCH LŨY XP HÔM NAY',
+                    style: GoogleFonts.inter(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${formatNumber(totalTodayXp)} / 15K',
+                  style: GoogleFonts.inter(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                    color: isLimitReached ? const Color(0xFF4ADE80) : _yellowPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          ExcludeSemantics(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 8,
+                backgroundColor: Colors.white12,
+                color: isLimitReached ? const Color(0xFF4ADE80) : _yellowPrimary,
+              ),
+            ),
+          ),
+          if (_joinedCommunities.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Divider(color: Colors.white10, height: 1),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Semantics(
+                  label: 'Chuỗi điểm danh $maxStreak ngày liên tiếp',
+                  excludeSemantics: true,
+                  child: Row(
+                    children: [
+                      const Icon(Icons.local_fire_department_rounded, color: Color(0xFFFB923C), size: 18),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Chuỗi: $maxStreak ngày',
+                        style: GoogleFonts.inter(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                          color: maxStreak >= 7 ? const Color(0xFFFB923C) : Colors.white,
+                        ),
+                      ),
+                      if (maxStreak >= 7) ...[
+                        const SizedBox(width: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEA580C).withValues(alpha: 0.3),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'x2 XP',
+                            style: GoogleFonts.inter(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                              color: const Color(0xFFFB923C),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (isAllJoinedFrozen)
+                  Semantics(
+                    label: 'Tất cả cộng đồng của bạn hiện đang bị khóa',
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDC2626).withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFDC2626).withValues(alpha: 0.5)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.lock_rounded, color: Color(0xFFF87171), size: 14),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Cộng đồng bị khóa',
+                            style: GoogleFonts.inter(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: const Color(0xFFF87171),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (isAllActiveCheckedIn)
+                  Semantics(
+                    label: 'Đã điểm danh hôm nay',
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.4)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.check_circle_rounded, color: Color(0xFF4ADE80), size: 14),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Đã điểm danh',
+                            style: GoogleFonts.inter(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: const Color(0xFF4ADE80),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (canCheckIn)
+                  Semantics(
+                    button: true,
+                    label: hasAnyStreakBonus ? 'Điểm danh hằng ngày, nhận nhân hai XP' : 'Điểm danh hằng ngày, nhận cộng một nghìn XP',
+                    child: SizedBox(
+                      height: 32,
+                      child: ElevatedButton.icon(
+                        onPressed: _isCheckingInQuick ? null : _handleQuickCheckIn,
+                        icon: _isCheckingInQuick
+                            ? const SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                              )
+                            : Icon(
+                                hasAnyStreakBonus ? Icons.card_giftcard_rounded : Icons.local_fire_department_rounded,
+                                size: 14,
+                                color: Colors.black,
+                              ),
+                        label: Text(
+                          hasAnyStreakBonus ? 'Điểm danh (x2 XP)' : 'Điểm danh (+1K)',
+                          style: GoogleFonts.inter(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.black,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: hasAnyStreakBonus ? const Color(0xFFFB923C) : _yellowPrimary,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          elevation: 1,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -789,156 +1215,176 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
                       ? 'Cộng đồng ${comm.name}. ĐÃ BỊ KHÓA. Lý do: ${comm.freezeReason ?? "Vi phạm quy chế"}.'
                       : 'Cộng đồng ${comm.name}, Đã gia nhập. Hạng ${comm.tier}. Tiến độ cày XP hôm nay $todayXp trên 15000 XP.';
 
-                  return MergeSemantics(
-                    child: Semantics(
-                      container: true,
-                      label: semanticsText,
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: comm.isFrozen ? const Color(0xFF1E0B13) : _darkCardBg,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: comm.isFrozen ? const Color(0xFFDC2626) : _yellowPrimary.withValues(alpha: 0.3),
-                            width: comm.isFrozen ? 1.5 : 1.0,
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  comm.isFrozen ? Icons.lock_rounded : Icons.emoji_events_rounded,
-                                  color: comm.isFrozen ? const Color(0xFFDC2626) : _yellowPrimary,
-                                  size: 22,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        comm.name,
-                                        style: GoogleFonts.inter(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.bold,
-                                          color: Colors.white,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      if (comm.isFrozen && comm.freezeReason != null)
-                                        Text(
-                                          'Lý do: ${comm.freezeReason}',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 11,
-                                            color: const Color(0xFFF87171),
-                                            fontStyle: FontStyle.italic,
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: comm.isFrozen ? const Color(0xFF1E0B13) : _darkCardBg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: comm.isFrozen ? const Color(0xFFDC2626) : _yellowPrimary.withValues(alpha: 0.3),
+                        width: comm.isFrozen ? 1.5 : 1.0,
+                      ),
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => _openCommunityDetail(comm),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Semantics(
+                                label: semanticsText,
+                                excludeSemantics: true,
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      comm.isFrozen ? Icons.lock_rounded : Icons.emoji_events_rounded,
+                                      color: comm.isFrozen ? const Color(0xFFDC2626) : _yellowPrimary,
+                                      size: 22,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            comm.name,
+                                            style: GoogleFonts.inter(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.bold,
+                                              color: Colors.white,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                           ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                          if (comm.isFrozen && comm.freezeReason != null)
+                                            Text(
+                                              'Lý do: ${comm.freezeReason}',
+                                              style: GoogleFonts.inter(
+                                                fontSize: 11,
+                                                color: const Color(0xFFF87171),
+                                                fontStyle: FontStyle.italic,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: _yellowPrimary.withValues(alpha: 0.2),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: _yellowPrimary, width: 1),
+                                      ),
+                                      child: Text(
+                                        comm.tier,
+                                        style: GoogleFonts.inter(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: _yellowPrimary,
                                         ),
-                                    ],
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: _yellowPrimary.withValues(alpha: 0.2),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: _yellowPrimary, width: 1),
-                                  ),
-                                  child: Text(
-                                    comm.tier,
-                                    style: GoogleFonts.inter(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: _yellowPrimary,
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                              ],
-                            ),
-
-                            const SizedBox(height: 10),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  'Tích lũy hôm nay:',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: _yellowPrimary,
-                                  ),
-                                ),
-                                Text(
-                                  '${formatNumber(todayXp)} / 15,000 XP',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: isLimitReached ? const Color(0xFF4ADE80) : Colors.white,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(4),
-                              child: LinearProgressIndicator(
-                                value: xpProgress,
-                                minHeight: 6,
-                                backgroundColor: Colors.white12,
-                                color: isLimitReached ? const Color(0xFF4ADE80) : _yellowPrimary,
                               ),
-                            ),
 
-                            const SizedBox(height: 12),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                SizedBox(
-                                  height: 48,
-                                  child: TextButton.icon(
-                                    onPressed: () => _handleJoinLeave(comm),
-                                    icon: const Icon(Icons.logout_rounded, size: 16, color: Colors.grey),
-                                    label: Text(
-                                      'Rời khỏi',
+                              const SizedBox(height: 10),
+                              ExcludeSemantics(
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Tích lũy hôm nay:',
                                       style: GoogleFonts.inter(
-                                        fontSize: 12.5,
-                                        color: Colors.grey.shade400,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                SizedBox(
-                                  height: 48,
-                                  child: ElevatedButton.icon(
-                                    onPressed: () => _openCommunityDetail(comm),
-                                    icon: const Icon(Icons.arrow_forward_rounded, size: 16, color: Colors.black),
-                                    label: Text(
-                                      'Vào Kênh',
-                                      style: GoogleFonts.inter(
-                                        fontSize: 13.5,
+                                        fontSize: 11,
                                         fontWeight: FontWeight.bold,
-                                        color: Colors.black,
+                                        color: _yellowPrimary,
                                       ),
                                     ),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: _yellowPrimary,
-                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
+                                    Text(
+                                      '${formatNumber(todayXp)} / 15,000 XP',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                        color: isLimitReached ? const Color(0xFF4ADE80) : Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              ExcludeSemantics(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: LinearProgressIndicator(
+                                    value: xpProgress,
+                                    minHeight: 6,
+                                    backgroundColor: Colors.white12,
+                                    color: isLimitReached ? const Color(0xFF4ADE80) : _yellowPrimary,
+                                  ),
+                                ),
+                              ),
+
+                              const SizedBox(height: 12),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  Semantics(
+                                    button: true,
+                                    label: 'Rời khỏi cộng đồng ${comm.name}',
+                                    child: SizedBox(
+                                      height: 48,
+                                      child: TextButton.icon(
+                                        onPressed: () => _handleJoinLeave(comm),
+                                        icon: const Icon(Icons.logout_rounded, size: 16, color: Colors.grey),
+                                        label: Text(
+                                          'Rời khỏi',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 12.5,
+                                            color: Colors.grey.shade400,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ],
+                                  const SizedBox(width: 8),
+                                  Semantics(
+                                    button: true,
+                                    label: 'Vào kênh cộng đồng ${comm.name}',
+                                    child: SizedBox(
+                                      height: 48,
+                                      child: ElevatedButton.icon(
+                                        onPressed: () => _openCommunityDetail(comm),
+                                        icon: const Icon(Icons.arrow_forward_rounded, size: 16, color: Colors.black),
+                                        label: Text(
+                                          'Vào Kênh',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.black,
+                                          ),
+                                        ),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: _yellowPrimary,
+                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -985,12 +1431,14 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
     );
   }
 
-  /// 🏆 Phần Bảng Xếp Hạng Top 10 Cộng Đồng Thi Đua
+  /// 🏆 Phần Bảng Xếp Hạng Top 10 (Hỗ trợ 2 chế độ: 🏆 Cộng Đồng XP & 🔥 Chiến Thần Điểm Danh)
   Widget _buildTop10LeaderboardSection() {
-    final top10 = _communities.take(10).toList();
-    if (top10.isEmpty) return const SizedBox.shrink();
+    final top10Communities = _communities.take(10).toList();
+    if (top10Communities.isEmpty && _globalStreakLeaders.isEmpty) return const SizedBox.shrink();
 
-    final displayList = _isTop10Expanded ? top10 : top10.take(3).toList();
+    final isStreakMode = _topLeaderboardMode == 'streak';
+    final displayCommunityList = _isTop10Expanded ? top10Communities : top10Communities.take(3).toList();
+    final displayStreakList = _isTop10Expanded ? _globalStreakLeaders : _globalStreakLeaders.take(3).toList();
 
     return Container(
       width: double.infinity,
@@ -1010,6 +1458,7 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Header + Icon
           Row(
             children: [
               Container(
@@ -1018,7 +1467,11 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
                   color: const Color(0xFFF59E0B).withValues(alpha: 0.2),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.emoji_events_rounded, color: Color(0xFFFBBF24), size: 22),
+                child: Icon(
+                  isStreakMode ? Icons.local_fire_department_rounded : Icons.emoji_events_rounded,
+                  color: const Color(0xFFFBBF24),
+                  size: 22,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1026,7 +1479,7 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'BẢNG XẾP HẠNG TOP 10 CỘNG ĐỒNG',
+                      isStreakMode ? 'TOP CHIẾN THẦN ĐIỂM DANH' : 'BẢNG XẾP HẠNG TOP 10 CỘNG ĐỒNG',
                       style: GoogleFonts.inter(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w800,
@@ -1035,7 +1488,9 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
                       ),
                     ),
                     Text(
-                      'Thứ hạng các Cộng đồng đua Top toàn mạng lưới Audify',
+                      isStreakMode
+                          ? 'Hội viên giữ chuỗi điểm danh dài nhất toàn hệ thống'
+                          : 'Thứ hạng các Cộng đồng đua Top toàn mạng lưới Audify',
                       style: GoogleFonts.inter(
                         fontSize: 11,
                         color: Colors.grey.shade400,
@@ -1046,147 +1501,453 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
               ),
             ],
           ),
-          const SizedBox(height: 14),
-
-          Column(
-            children: [
-              ...List.generate(displayList.length, (idx) {
-                final comm = displayList[idx];
-                final rank = idx + 1;
-
-                final rankColor = rank == 1
-                    ? const Color(0xFFFBBF24)
-                    : rank == 2
-                        ? const Color(0xFFE2E8F0)
-                        : rank == 3
-                            ? const Color(0xFFF97316)
-                            : Colors.grey.shade400;
-
-                final semanticsText =
-                    'Hạng $rank: Cộng đồng ${comm.name}. Hạng Rank ${comm.tier}. Có ${comm.memberCount} hội viên. Tổng ${formatNumber(comm.seasonPoints)} XP.';
-
-                return MergeSemantics(
-                  child: Semantics(
-                    container: true,
-                    label: semanticsText,
-                    hint: comm.isFrozen
-                        ? 'Cộng đồng này đang bị khóa, không thể truy cập'
-                        : 'Chạm hai lần để xem Kênh tác giả',
-                    child: InkWell(
-                      onTap: () => _openCommunityDetail(comm),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: comm.isFrozen
-                              ? const Color(0xFF2E1065).withValues(alpha: 0.4)
-                              : (rank <= 3 ? Colors.white.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.03)),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: comm.isFrozen
-                                ? const Color(0xFFDC2626)
-                                : (rank <= 3 ? rankColor.withValues(alpha: 0.4) : Colors.white10),
-                            width: comm.isFrozen ? 1.5 : 1.0,
-                          ),
-                        ),
-                        child: Row(
+          if (_activeSeason != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    const Color(0xFFF59E0B).withValues(alpha: 0.15),
+                    const Color(0xFF8B5CF6).withValues(alpha: 0.12),
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.25),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.military_tech_rounded,
+                      color: Color(0xFFFBBF24),
+                      size: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           children: [
-                            Container(
-                              width: 46,
-                              alignment: Alignment.center,
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              decoration: BoxDecoration(
-                                color: rankColor.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: rankColor, width: 1),
-                              ),
-                              child: Text(
-                                '#$rank',
-                                style: GoogleFonts.inter(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w900,
-                                  color: rankColor,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    comm.name,
-                                    style: GoogleFonts.inter(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${comm.memberCount} hội viên • Hạng ${comm.tier}',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 11,
-                                      color: Colors.grey.shade400,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
                             Text(
-                              '${formatNumber(comm.seasonPoints)} XP',
+                              'MÙA ${_activeSeason!.seasonNumber}: ${_activeSeason!.name.toUpperCase()}',
                               style: GoogleFonts.inter(
-                                fontSize: 12.5,
+                                fontSize: 11.5,
                                 fontWeight: FontWeight.w900,
                                 color: const Color(0xFFFBBF24),
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF10B981).withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.4)),
+                              ),
+                              child: Text(
+                                'LIVE',
+                                style: GoogleFonts.inter(
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: const Color(0xFF34D399),
+                                ),
                               ),
                             ),
                           ],
                         ),
-                      ),
+                        Text(
+                          _activeSeason!.endDate != null
+                              ? '⏳ Kết thúc: ${_activeSeason!.endDate!.day.toString().padLeft(2, '0')}/${_activeSeason!.endDate!.month.toString().padLeft(2, '0')}/${_activeSeason!.endDate!.year}'
+                              : '⏳ Đang diễn ra trực tiếp toàn mạng lưới',
+                          style: GoogleFonts.inter(
+                            fontSize: 10,
+                            color: Colors.grey.shade300,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                );
-              }),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
 
-              if (top10.length > 3)
-                Semantics(
-                  button: true,
-                  label: _isTop10Expanded
-                      ? 'Thu gọn danh sách Top 10 cộng đồng'
-                      : 'Mở rộng xem tất cả Top 10 cộng đồng thi đua',
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: TextButton.icon(
-                      onPressed: () {
-                        HapticFeedback.lightImpact();
-                        setState(() {
-                          _isTop10Expanded = !_isTop10Expanded;
-                        });
-                      },
-                      icon: Icon(
-                        _isTop10Expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                        color: const Color(0xFFFBBF24),
+          // Segmented Toggle Filter
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.3),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: () {
+                      if (_topLeaderboardMode != 'community') {
+                        HapticFeedback.selectionClick();
+                        setState(() => _topLeaderboardMode = 'community');
+                        SemanticsService.announce('Đã chuyển sang bảng xếp hạng Top Cộng Đồng', TextDirection.ltr);
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(9),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      decoration: BoxDecoration(
+                        color: !isStreakMode ? _yellowPrimary : Colors.transparent,
+                        borderRadius: BorderRadius.circular(9),
                       ),
-                      label: Text(
-                        _isTop10Expanded
-                            ? 'Thu gọn Top 10'
-                            : 'Mở rộng xem đầy đủ Top 10',
-                        style: GoogleFonts.inter(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.bold,
-                          color: const Color(0xFFFBBF24),
+                      child: Center(
+                        child: Text(
+                          '🏆 Cộng Đồng (XP)',
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: !isStreakMode ? Colors.black : Colors.grey.shade400,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-            ],
+                const SizedBox(width: 4),
+                Expanded(
+                  child: InkWell(
+                    onTap: () {
+                      if (_topLeaderboardMode != 'streak') {
+                        HapticFeedback.selectionClick();
+                        setState(() => _topLeaderboardMode = 'streak');
+                        SemanticsService.announce('Đã chuyển sang bảng xếp hạng Chuỗi Điểm Danh', TextDirection.ltr);
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(9),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isStreakMode ? const Color(0xFFFB923C) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: Center(
+                        child: Text(
+                          '🔥 Chuỗi Ngày (Top)',
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: isStreakMode ? Colors.black : Colors.grey.shade400,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
+          const SizedBox(height: 14),
+
+          // List Body
+          if (!isStreakMode) ...[
+            // Mode 1: Community Top List
+            Column(
+              children: [
+                ...List.generate(displayCommunityList.length, (idx) {
+                  final comm = displayCommunityList[idx];
+                  final rank = idx + 1;
+
+                  final rankColor = rank == 1
+                      ? const Color(0xFFFBBF24)
+                      : rank == 2
+                          ? const Color(0xFFE2E8F0)
+                          : rank == 3
+                              ? const Color(0xFFF97316)
+                              : Colors.grey.shade400;
+
+                  final semanticsText =
+                      'Hạng $rank: Cộng đồng ${comm.name}. Hạng Rank ${comm.tier}. Có ${comm.memberCount} hội viên. Tổng ${formatNumber(comm.seasonPoints)} XP.';
+
+                  return MergeSemantics(
+                    child: Semantics(
+                      container: true,
+                      label: semanticsText,
+                      hint: comm.isFrozen
+                          ? 'Cộng đồng này đang bị khóa, không thể truy cập'
+                          : 'Chạm hai lần để xem chi tiết cộng đồng',
+                      child: InkWell(
+                        onTap: () => _openCommunityDetail(comm),
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: comm.isFrozen
+                                ? const Color(0xFF2E1065).withValues(alpha: 0.4)
+                                : (rank <= 3 ? Colors.white.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.03)),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: comm.isFrozen
+                                  ? const Color(0xFFDC2626)
+                                  : (rank <= 3 ? rankColor.withValues(alpha: 0.4) : Colors.white10),
+                              width: comm.isFrozen ? 1.5 : 1.0,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 46,
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: rankColor.withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: rankColor, width: 1),
+                                ),
+                                child: Text(
+                                  '#$rank',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w900,
+                                    color: rankColor,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      comm.name,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.white,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${comm.memberCount} hội viên • Hạng ${comm.tier}',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 11,
+                                        color: Colors.grey.shade400,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                '${formatNumber(comm.seasonPoints)} XP',
+                                style: GoogleFonts.inter(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: const Color(0xFFFBBF24),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+
+                if (top10Communities.length > 3)
+                  Semantics(
+                    button: true,
+                    label: _isTop10Expanded
+                        ? 'Thu gọn danh sách Top 10 cộng đồng'
+                        : 'Mở rộng xem tất cả Top 10 cộng đồng thi đua',
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 44,
+                      child: TextButton.icon(
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          setState(() {
+                            _isTop10Expanded = !_isTop10Expanded;
+                          });
+                        },
+                        icon: Icon(
+                          _isTop10Expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                          color: const Color(0xFFFBBF24),
+                        ),
+                        label: Text(
+                          _isTop10Expanded ? 'Thu gọn Top 10' : 'Mở rộng xem đầy đủ Top 10',
+                          style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: const Color(0xFFFBBF24),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ] else ...[
+            // Mode 2: Streak Leaders List
+            if (_globalStreakLeaders.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(20),
+                alignment: Alignment.center,
+                child: Text(
+                  'Chưa có hội viên nào điểm danh hôm nay.\nHãy trở thành Chiến thần điểm danh đầu tiên!',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.inter(fontSize: 13, color: Colors.grey.shade400),
+                ),
+              )
+            else
+              Column(
+                children: [
+                  ...List.generate(displayStreakList.length, (idx) {
+                    final leader = displayStreakList[idx];
+                    final rank = idx + 1;
+
+                    final rankColor = rank == 1
+                        ? const Color(0xFFFBBF24)
+                        : rank == 2
+                            ? const Color(0xFFE2E8F0)
+                            : rank == 3
+                                ? const Color(0xFFF97316)
+                                : Colors.grey.shade400;
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: rank <= 3 ? Colors.white.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.03),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: rank <= 3 ? rankColor.withValues(alpha: 0.4) : Colors.white10,
+                          width: 1.0,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 46,
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            decoration: BoxDecoration(
+                              color: rankColor.withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: rankColor, width: 1),
+                            ),
+                            child: Text(
+                              '#$rank',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w900,
+                                color: rankColor,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  leader.fullName,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  leader.communityName ?? 'Cộng đồng thi đua',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 11,
+                                    color: Colors.grey.shade400,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '${leader.streakCount} ngày 🔥',
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w900,
+                                  color: const Color(0xFFFB923C),
+                                ),
+                              ),
+                              if (leader.streakCount >= 7) ...[
+                                const SizedBox(width: 4),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEA580C).withValues(alpha: 0.3),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    'x2',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w900,
+                                      color: const Color(0xFFFB923C),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+
+                  if (_globalStreakLeaders.length > 3)
+                    SizedBox(
+                      width: double.infinity,
+                      height: 44,
+                      child: TextButton.icon(
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          setState(() {
+                            _isTop10Expanded = !_isTop10Expanded;
+                          });
+                        },
+                        icon: Icon(
+                          _isTop10Expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                          color: const Color(0xFFFB923C),
+                        ),
+                        label: Text(
+                          _isTop10Expanded ? 'Thu gọn' : 'Xem đầy đủ Top Chiến Thần',
+                          style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: const Color(0xFFFB923C),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+          ],
         ],
       ),
     );
@@ -1290,41 +2051,43 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
         ? 'Cộng đồng thứ ${index + 1}: ${comm.name}. ĐÃ BỊ KHÓA. Lý do: ${comm.freezeReason ?? "Vi phạm quy chế"}. Không thể truy cập.'
         : 'Cộng đồng thứ ${index + 1}: ${comm.name}. Hạng ${comm.tier}. Có ${comm.memberCount} hội viên. Tổng điểm ${formatNumber(comm.seasonPoints)} XP. ${isJoined ? "Đã gia nhập." : "Chưa gia nhập."}';
 
-    return MergeSemantics(
-      child: Semantics(
-        container: true,
-        label: semanticsText,
-        hint: comm.isFrozen
-            ? 'Cộng đồng này đang bị khóa, không thể truy cập'
-            : (isJoined ? 'Chạm hai lần để xem chi tiết Kênh' : 'Chạm hai lần để xem chi tiết hoặc bấm nút Gia nhập bên dưới'),
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 14),
-          decoration: BoxDecoration(
-            color: comm.isFrozen ? const Color(0xFF1E0B13) : _darkCardBg,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: comm.isFrozen
-                  ? const Color(0xFFDC2626)
-                  : (isJoined ? _tealAccent : _yellowPrimary.withValues(alpha: 0.3)),
-              width: comm.isFrozen ? 1.5 : 1.0,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.08),
-                blurRadius: 8,
-                offset: const Offset(0, 3),
-              ),
-            ],
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: comm.isFrozen ? const Color(0xFF1E0B13) : _darkCardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: comm.isFrozen
+              ? const Color(0xFFDC2626)
+              : (isJoined ? _tealAccent : _yellowPrimary.withValues(alpha: 0.3)),
+          width: comm.isFrozen ? 1.5 : 1.0,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
           ),
-          child: InkWell(
-            onTap: () => _openCommunityDetail(comm),
-            borderRadius: BorderRadius.circular(16),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: () => _openCommunityDetail(comm),
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  label: semanticsText,
+                  excludeSemantics: true,
+                  hint: comm.isFrozen
+                      ? 'Cộng đồng này đang bị khóa, không thể truy cập'
+                      : (isJoined ? 'Chạm hai lần để xem chi tiết Kênh' : 'Chạm hai lần để xem chi tiết hoặc bấm nút Gia nhập bên dưới'),
+                  child: Row(
                     children: [
                       Container(
                         width: 48,
@@ -1397,8 +2160,9 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
                       ),
                     ],
                   ),
+                ),
 
-                  if (comm.description != null && comm.description!.isNotEmpty) ...[
+                if (comm.description != null && comm.description!.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     Text(
                       comm.description!,
@@ -1498,8 +2262,7 @@ class _CommunityTabState extends State<CommunityTab> with AutomaticKeepAliveClie
             ),
           ),
         ),
-      ),
-    );
+      );
   }
 }
 

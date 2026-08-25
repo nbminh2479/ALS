@@ -45,6 +45,9 @@ class PlaylistDetailScreen extends StatefulWidget {
   final String playlistName;
   final bool isDefaultFavorite;
 
+  static VoidCallback? activeRefreshHandler;
+  static void Function(String lessonId)? activeRemoveItemHandler;
+
   @override
   State<PlaylistDetailScreen> createState() => _PlaylistDetailScreenState();
 }
@@ -57,16 +60,44 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   String? _error;
   List<_PlaylistItem> _items = <_PlaylistItem>[];
 
+  final ScrollController _scrollController = ScrollController();
+
   @override
   void initState() {
     super.initState();
+    AppContextCollector.instance.registerScrollController(_scrollController, screenKey: 'playlist_detail');
     AppContextCollector.instance.setCurrentScreen('playlist_detail', channelName: widget.playlistName);
+    PlaylistDetailScreen.activeRefreshHandler = () {
+      if (mounted) {
+        _loadPlaylistItems();
+      }
+    };
+    PlaylistDetailScreen.activeRemoveItemHandler = (String lessonId) {
+      if (mounted) {
+        setState(() {
+          _items.removeWhere((item) => item.lessonId == lessonId);
+        });
+        final updatedMaps = _items.map((e) => {
+          'id': e.lessonId,
+          'title': e.title,
+          'creatorName': e.creatorName,
+          'playlistItemId': e.playlistItemId,
+        }).toList();
+        AppContextCollector.instance.setVisibleAudioItems(updatedMaps);
+        AppContextCollector.instance.setActivePlaylist(widget.playlistName, updatedMaps, id: widget.playlistId);
+      }
+    };
     _loadPlaylistItems();
   }
 
   @override
   void dispose() {
+    PlaylistDetailScreen.activeRefreshHandler = null;
+    PlaylistDetailScreen.activeRemoveItemHandler = null;
+    AppContextCollector.instance.unregisterScrollController(_scrollController, screenKey: 'playlist_detail');
+    _scrollController.dispose();
     AppContextCollector.instance.setActivePlaylist(null, []);
+    AppContextCollector.instance.resetToCurrentTabScreen();
     super.dispose();
   }
 
@@ -526,6 +557,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     }
 
     return ListView.builder(
+      controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       itemCount: _items.length + 1,
